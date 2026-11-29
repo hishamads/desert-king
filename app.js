@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.5';
+const APP_VERSION = '3.2.6';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -358,7 +358,18 @@ const Car3D = {
   active() {
     return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map && ['car', 'pickup', 'suv'].includes(S.settings.meStyle || 'car'));
   },
+  /** Size follows the zoom (bigger close up, smaller zoomed out), within sensible limits. */
+  scale() {
+    const z = MapView.map ? MapView.map.getZoom() : 16;
+    return Math.max(0.45, Math.min(1.8, Math.pow(2, (z - 16) * 0.6)));
+  },
+  scale3d() {                      // the tilted view shrinks things: a bit larger there
+    const z = MapView.map ? MapView.map.getZoom() : 16;
+    return Math.max(0.7, Math.min(2.4, 1.4 * Math.pow(2, (z - 16) * 0.6)));
+  },
   update() {
+    const sc = this.scale();
+    const mi = document.querySelector('.me'); if (mi) mi.style.setProperty('--mes', sc.toFixed(3));   // flat marker too
     if (!this.el) this.build(); if (!this.el) return;
     const on = this.active();
     this.el.style.display = on ? 'block' : 'none';
@@ -367,7 +378,8 @@ const Car3D = {
     const m = MapView.map, p = m.latLngToContainerPoint([S.pos.lat, S.pos.lon]);
     this.car.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     const hd = (MapView._lastHd || S.heading || 0) - MapView.screenRot();
-    this.car.firstElementChild.style.transform = `rotateZ(${hd.toFixed(1)}deg)`;
+    const s3 = this.scale3d().toFixed(3);
+    this.car.firstElementChild.style.transform = `rotateZ(${hd.toFixed(1)}deg) scale3d(${s3}, ${s3}, ${s3})`;
   }
 };
 

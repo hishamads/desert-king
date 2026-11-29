@@ -577,3 +577,6 @@ html.night .me-pick button.on { background: #18335c; color: #8ab4f8; }
 .car-colors { display: flex; flex-wrap: wrap; margin: 0 0 10px; }
 .car-colors button { width: 30px; height: 30px; margin: 3px; border-radius: 50%; border: 2px solid rgba(0,0,0,.15); }
 .car-colors button.on { box-shadow: 0 0 0 3px var(--blue); }
+
+/* marker size follows the zoom (set by Car3D.update → --mes) */
+.me { transform: scale(var(--mes, 1)); transform-origin: 35px 35px; transition: transform .25s; }
