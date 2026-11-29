@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.1.1';
+const APP_VERSION = '3.1.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4238,7 +4238,7 @@ const Search = {
 
   async fetchOnline(q) {
     q = (q || '').trim();
-    if (/^[A-Za-z]{4}\s?\d{4}$/.test(q)) return this.fetchShort(q.replace(/\s/g, '').toUpperCase());
+    if (/^[A-Za-z]{4}\s?\d{4}$/.test(q) && (S.settings.natKey || DEFAULT_NAT_KEY)) return this.fetchShort(q.replace(/\s/g, '').toUpperCase());
     if (q.length < 3 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
     if (q === this.onlineQ && this.online.length) return;
     this.onlineBusy = true; this.render();
