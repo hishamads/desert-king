@@ -1,0 +1,19 @@
+# Builds the offline place layers (fuel, health, pharmacies; supermarkets, groceries, cafes)
+# from OpenStreetMap. Runs only when started by hand (Actions → Build place layers → Run).
+name: Build place layers
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python tools/build_pois.py
+      - run: |
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add vector/pois-core.json vector/pois-extra.json
+          git diff --cached --quiet || (git commit -m "Update offline place layers" && git pull --rebase -q && git push)
