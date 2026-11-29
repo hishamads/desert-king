@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -446,15 +446,53 @@ const BG_SAT_MAX_ZOOM = 11;   // whole-Kingdom satellite pack (≈350 MB) — up
 
 /* Waypoint categories: key → Arabic label, emoji icon, Garmin GPX <sym>. */
 const CATS = {
-  camp:   { label: 'مخيم',        icon: '⛺', sym: 'Campground' },
-  well:   { label: 'بئر',         icon: '💧', sym: 'Drinking Water' },
-  sand:   { label: 'غراز',        icon: '🏜️', sym: 'Danger Area' },
-  meet:   { label: 'نقطة التقاء', icon: '🚩', sym: 'Flag, Blue' },
-  danger: { label: 'خطر',         icon: '⚠️', sym: 'Skull and Crossbones' },
-  car:    { label: 'سيارة',       icon: '🚙', sym: 'Car' },
-  home:   { label: 'منزل',        icon: '🏠', sym: 'Residence' },
-  farm:   { label: 'مزرعة',       icon: '🌴', sym: 'Farm' },
-  other:  { label: 'عامة',        icon: '📍', sym: 'Waypoint' }
+  // البر والطبيعة
+  camp:     { label: 'مخيم',          icon: '⛺', sym: 'Campground' },
+  rest:     { label: 'استراحة',       icon: '🏕️', sym: 'Picnic Area' },
+  well:     { label: 'بئر / ماء',      icon: '💧', sym: 'Drinking Water' },
+  sand:     { label: 'غراز / رمل',     icon: '🏜️', sym: 'Danger Area' },
+  dune:     { label: 'كثبان',         icon: '🐪', sym: 'Summit' },
+  mountain: { label: 'جبل',           icon: '⛰️', sym: 'Summit' },
+  valley:   { label: 'وادي / شعيب',    icon: '🏞️', sym: 'Scenic Area' },
+  rawdah:   { label: 'روضة',          icon: '🌿', sym: 'Park' },
+  tree:     { label: 'شجرة',          icon: '🌳', sym: 'Forest' },
+  cave:     { label: 'كهف / دحل',      icon: '🕳️', sym: 'Mine' },
+  view:     { label: 'مطل / منظر',     icon: '🌄', sym: 'Scenic Area' },
+  beach:    { label: 'شاطئ',          icon: '🏖️', sym: 'Swimming Area' },
+  hunt:     { label: 'صيد / مقناص',    icon: '🦅', sym: 'Hunting Area' },
+  stars:    { label: 'رصد نجوم',       icon: '🌌', sym: 'Scenic Area' },
+  // طرق ومركبات
+  meet:     { label: 'نقطة التقاء',    icon: '🚩', sym: 'Flag, Blue' },
+  car:      { label: 'سيارة',         icon: '🚙', sym: 'Car' },
+  parking:  { label: 'موقف',          icon: '🅿️', sym: 'Parking Area' },
+  fuel:     { label: 'محطة وقود',      icon: '⛽', sym: 'Gas Station' },
+  repair:   { label: 'ورشة / بنشر',    icon: '🔧', sym: 'Car Repair' },
+  gate:     { label: 'بوابة / مدخل',   icon: '🚧', sym: 'Crossing' },
+  checkpoint: { label: 'نقطة تفتيش',   icon: '🛂', sym: 'Police Station' },
+  danger:   { label: 'خطر',           icon: '⚠️', sym: 'Skull and Crossbones' },
+  // مبانٍ وخدمات
+  home:     { label: 'منزل / بيت',     icon: '🏠', sym: 'Residence' },
+  farm:     { label: 'مزرعة',         icon: '🌴', sym: 'Farm' },
+  mosque:   { label: 'مسجد',          icon: '🕌', sym: 'Church' },
+  museum:   { label: 'متحف',          icon: '🏛️', sym: 'Museum' },
+  heritage: { label: 'موقع أثري / تراثي', icon: '🏺', sym: 'Ruins' },
+  restaurant: { label: 'مطعم',        icon: '🍽️', sym: 'Restaurant' },
+  cafe:     { label: 'مقهى',          icon: '☕', sym: 'Restaurant' },
+  shop:     { label: 'بقالة / سوق',    icon: '🛒', sym: 'Shopping Center' },
+  hotel:    { label: 'فندق / سكن',     icon: '🏨', sym: 'Lodging' },
+  hospital: { label: 'مستشفى',        icon: '🏥', sym: 'Medical Facility' },
+  pharmacy: { label: 'صيدلية',        icon: '💊', sym: 'Pharmacy' },
+  school:   { label: 'مدرسة / جامعة',  icon: '🏫', sym: 'School' },
+  work:     { label: 'عمل / مكتب',     icon: '🏢', sym: 'Building' },
+  bank:     { label: 'بنك / صرّاف',    icon: '🏦', sym: 'Bank' },
+  police:   { label: 'شرطة / دفاع مدني', icon: '🚓', sym: 'Police Station' },
+  airport:  { label: 'مطار',          icon: '✈️', sym: 'Airport' },
+  park:     { label: 'حديقة',         icon: '🎡', sym: 'Park' },
+  sport:    { label: 'رياضة / ملعب',   icon: '🏟️', sym: 'Stadium' },
+  village:  { label: 'قرية / هجرة',    icon: '🏘️', sym: 'City (Small)' },
+  family:   { label: 'أهل / أقارب',    icon: '👪', sym: 'Residence' },
+  fav:      { label: 'مفضّل',          icon: '⭐', sym: 'Flag, Green' },
+  other:    { label: 'عامة',          icon: '📍', sym: 'Waypoint' }
 };
 
 /* Road routing (paved part). OSRM public server — fine for personal use;
@@ -2423,7 +2461,33 @@ const MapView = {
     this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 60000; });
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
     // Long-press (iOS/Android) or right-click: drop a pin there.
-    this.map.on('contextmenu', e => Place.openPin(e.latlng.lat, e.latlng.lng));
+    // Long-press anywhere (with or without a place there) → card with «الاتجاه إلى هنا»,
+    // «حفظ النقطة», … Works on every device: our own timer, plus the browser's
+    // context menu where it exists (de-duplicated).
+    this.map.on('contextmenu', e => { if (Date.now() - (this._lpAt || 0) > 900) Place.openAt(e.latlng.lat, e.latlng.lng); });
+    (() => {
+      const el = this.map.getContainer(); let timer = null, sx = 0, sy = 0, ptrs = 0, ev0 = null;
+      const cancel = () => { clearTimeout(timer); timer = null; };
+      el.addEventListener('pointerdown', e => {
+        ptrs++; if (ptrs > 1 || (e.pointerType === 'mouse' && e.button !== 0)) { cancel(); return; }
+        sx = e.clientX; sy = e.clientY; ev0 = e;
+        cancel();
+        timer = setTimeout(() => {
+          timer = null;
+          try {
+            const ll = this.map.mouseEventToLatLng(ev0);
+            this._lpAt = Date.now();
+            if (navigator.vibrate) try { navigator.vibrate(25); } catch (x) {}
+            Place.openAt(ll.lat, ll.lng);
+          } catch (x) {}
+        }, 550);
+      }, { passive: true });
+      el.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancel(); }, { passive: true });
+      const up = () => { ptrs = Math.max(0, ptrs - 1); cancel(); };
+      el.addEventListener('pointerup', up, { passive: true });
+      el.addEventListener('pointercancel', up, { passive: true });
+      this.map.on('movestart zoomstart', cancel);
+    })();
     // Reset tile counters each time the view changes (for radar fallback).
     this.map.on('movestart zoomstart', () => { this.tileOk = 0; this.tileErr = 0; });
     // Markers scale with zoom (small when zoomed out, full size up close).
@@ -3226,6 +3290,33 @@ const Place = {
 
   openWp(w) { this.cur = { type: 'wp', w }; S.pin = null; this.redrawPin(); this.render(); },
   openPin(lat, lon) { this.cur = { type: 'pin', lat, lon }; S.pin = { lat, lon }; this.redrawPin(); this.render(); },
+
+  /** Long-press: a saved place right there → its card; a named place nearby (map label,
+   *  fuel station) → card with its name; otherwise an unnamed dropped pin. */
+  async openAt(lat, lon) {
+    const near = (a, b) => haversine(lat, lon, a, b);
+    const wp = S.waypoints.filter(w => near(w.lat, w.lon) < 35).sort((a, b) => near(a.lat, a.lon) - near(b.lat, b.lon))[0];
+    if (wp) { this.openWp(wp); return; }
+    this.openPin(lat, lon);                                   // show at once; name it if we find one
+    let best = null, bd = 60;
+    if (typeof Fuel !== 'undefined' && Fuel.pts) for (const p of Fuel.pts) { const d = near(p[0], p[1]); if (d < bd) { bd = d; best = { name: p[2] || p[3] || 'محطة وقود', icon: '⛽', label: 'محطة وقود', lat: p[0], lon: p[1] }; } }
+    try {
+      const j = await Search.load();
+      if (j) {
+        const dLat = 0.0006, dLon = 0.0007;
+        for (let i = 0; i < j.d.length; i++) {
+          const r = j.d[i];
+          if (Math.abs(r[2] - lat) > dLat || Math.abs(r[3] - lon) > dLon) continue;
+          const d = near(r[2], r[3]);
+          if (d < bd) { const [lbl, ico] = Search.label(j.kindKey[r[4]], j.kindLayer[r[4]]); bd = d; best = { name: r[0], icon: ico, label: lbl, lat, lon }; }
+        }
+      }
+    } catch (e) {}
+    if (best && this.cur && this.cur.type === 'pin' && this.cur.lat === lat && this.cur.lon === lon) {
+      this.cur = { type: 'pin', lat, lon, name: best.name, icon: best.icon, label: best.label };
+      this.render();
+    }
+  },
   /** A named place from the offline search (not saved yet). */
   openNamed(r) { this.cur = { type: 'pin', lat: r.lat, lon: r.lon, name: r.name, icon: r.icon, label: r.label }; S.pin = { lat: r.lat, lon: r.lon }; this.redrawPin(); this.render(); },
 
@@ -3277,7 +3368,33 @@ const Place = {
   },
   save() {
     UI._keepPin = true; const i = this.info(); Waypoints.openForm(i.lat, i.lon);
+    const g = this.guessCat(i);
+    if (g) Waypoints.selectCat(g);
     if (this.cur && this.cur.name) $('#wp-name').value = this.cur.name.slice(0, 40);
+    const sel = $('#wp-cats .cat.sel'); if (sel && sel.scrollIntoView) try { sel.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  },
+  /** Pick the closest save-category from the place's type/name (mosque, museum, fuel …). */
+  guessCat(i) {
+    if (!i || i.w) return null;
+    const t = `${i.label || ''} ${i.name || ''} ${i.icon || ''}`;
+    const rules = [['mosque', /مسجد|جامع|mosque|🕌/i], ['museum', /متحف|museum|🏛/i], ['fuel', /وقود|بنزين|محطة|fuel|⛽/i],
+      ['hospital', /مستشفى|طوارئ|hospital|🏥/i], ['pharmacy', /صيدلي|pharmacy|💊/i], ['school', /مدرس|جامعة|كلية|school|🏫|🎓/i],
+      ['restaurant', /مطعم|restaurant|🍽/i], ['cafe', /مقهى|كوفي|قهوة|cafe|☕/i], ['hotel', /فندق|شقق|نزل|hotel|🏨/i],
+      ['shop', /سوق|متجر|بقال|مركز تسوق|shop|mall|🛒|🛍/i], ['bank', /بنك|مصرف|صراف|bank|atm|🏦/i], ['police', /شرطة|أمن|police|🚓/i],
+      ['airport', /مطار|airport|✈/i], ['park', /حديقة|منتزه|park|🌳/i], ['heritage', /أثر|قلعة|قصر|تراث|حصن|heritage|🏰/i],
+      ['mountain', /جبل|mountain|⛰/i], ['valley', /وادي|شعيب|valley/i], ['rawdah', /روضة|رياض/i], ['well', /بئر|عين|well/i],
+      ['village', /قرية|هجرة|حي |مدينة|village|town|🏘/i], ['farm', /مزرعة|farm/i], ['repair', /ورشة|تشليح|إطارات|repair/i]];
+    const byType = `${i.label || ''} ${i.icon || ''}`;          // the place's type wins over words in its name
+    for (const [k, re] of rules) if (CATS[k] && re.test(byType)) return k;
+    for (const [k, re] of rules) if (CATS[k] && re.test(t)) return k;
+    return null;
+  },
+  share() {
+    const i = this.info(), url = `https://maps.google.com/?q=${i.lat.toFixed(6)},${i.lon.toFixed(6)}`;
+    const text = `${i.name || 'موقع'}\n${url}`;
+    if (navigator.share) navigator.share({ title: i.name || 'موقع', text, url }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => UI.toast('تم نسخ رابط الموقع'), () => UI.toast(url));
+    else UI.toast(url);
   },
   copy() {
     const i = this.info(), txt = `${i.lat.toFixed(6)}, ${i.lon.toFixed(6)}`;
@@ -3570,6 +3687,14 @@ const GPX = {
     if (s.includes('flag')) return 'meet';
     if (s.includes('residence') || s.includes('house') || s.includes('home')) return 'home';
     if (s.includes('farm')) return 'farm';
+    const bySym = Object.keys(CATS).find(k => CATS[k].sym.toLowerCase() === s);
+    if (bySym) return bySym;
+    if (s.includes('gas') || s.includes('fuel')) return 'fuel';
+    if (s.includes('restaurant')) return 'restaurant';
+    if (s.includes('lodging') || s.includes('hotel')) return 'hotel';
+    if (s.includes('medical') || s.includes('hospital')) return 'hospital';
+    if (s.includes('church') || s.includes('mosque')) return 'mosque';
+    if (s.includes('park')) return 'park';
     return 'other';
   },
 
@@ -4473,6 +4598,7 @@ const Actions = {
   'pl-direct'() { Place.direct(); },
   'pl-save'() { Place.save(); },
   'pl-copy'() { Place.copy(); },
+  'pl-share'() { Place.share(); },
   'wp-cat'(el) { Waypoints.selectCat(el.dataset.cat); },
   'wp-guide'(el) {
     const w = findWp(el.dataset.id);
