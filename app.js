@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.1.3';
+const APP_VERSION = '3.2.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -58,80 +58,207 @@ const DEFAULT_NAT_KEY = '';
 
 
 /* =========================================================================
- * Fuel stations — shown on the map by default. All stations in Saudi Arabia
- * (OpenStreetMap, amenity=fuel) are downloaded once when online (~1 MB),
- * kept in IndexedDB and drawn offline afterwards; refreshed every 30 days.
+ * Place layers on the map («الأماكن على الخريطة»).
+ *  • Core (bundled with the app, work offline from the first run, on by default):
+ *    fuel, hospitals, health centres, clinics, pharmacies — ./vector/pois-core.json
+ *  • Extra (downloaded once, then offline; off by default):
+ *    supermarkets, groceries, cafes — ./vector/pois-extra.json
+ *  Each kind can be shown/hidden in Settings. If a data file isn't available the
+ *  same data is fetched once from OpenStreetMap (Overpass) and kept in IndexedDB.
  * ========================================================================= */
-const Fuel = {
-  KEY: '__fuel', pts: null, t: 0, loading: false, group: null,
-  on() { return S.settings.showFuel !== false; },
+const POI_KINDS = {
+  fuel:        { label: 'محطة وقود',        plural: 'محطات الوقود',          icon: '⛽', color: '#e8590c', core: true,  minZ: 9 },
+  hospital:    { label: 'مستشفى',           plural: 'المستشفيات',            icon: '🏥', color: '#d6336c', core: true,  minZ: 8 },
+  hc:          { label: 'مركز صحي',         plural: 'المراكز والوحدات الصحية', icon: '⚕️', color: '#0ca678', core: true,  minZ: 10 },
+  clinic:      { label: 'عيادة / مستوصف',   plural: 'العيادات الطبية',         icon: '🩺', color: '#1c7ed6', core: true,  minZ: 11 },
+  pharmacy:    { label: 'صيدلية',           plural: 'الصيدليات',             icon: '💊', color: '#2f9e44', core: true,  minZ: 11 },
+  supermarket: { label: 'سوبرماركت',        plural: 'السوبرماركت',           icon: '🛒', color: '#7048e8', core: false, minZ: 11 },
+  grocery:     { label: 'بقالة',            plural: 'البقالات',              icon: '🏪', color: '#f08c00', core: false, minZ: 12 },
+  cafe:        { label: 'مقهى',             plural: 'المقاهي',               icon: '☕', color: '#8d5524', core: false, minZ: 12 }
+};
+const POI_OVERPASS = {
+  fuel: 'nwr["amenity"="fuel"](area.a);',
+  hospital: 'nwr["amenity"="hospital"](area.a);',
+  hc: 'nwr["healthcare"="centre"](area.a);',
+  clinic: 'nwr["amenity"~"^(clinic|doctors|dentist)$"](area.a);',
+  pharmacy: 'nwr["amenity"="pharmacy"](area.a);',
+  supermarket: 'nwr["shop"~"^(supermarket|hypermarket|wholesale)$"](area.a);',
+  grocery: 'nwr["shop"~"^(convenience|grocery|general)$"](area.a);',
+  cafe: 'nwr["amenity"="cafe"](area.a);nwr["shop"="coffee"](area.a);'
+};
+
+const Poi = {
+  data: {},            // kind → [[lat, lon, name, brand], …]
+  t: { core: 0, extra: 0 },
+  group: null, loading: {},
+
+  on(k) {
+    const s = S.settings.poi || {};
+    if (k in s) return !!s[k];
+    if (k === 'fuel' && S.settings.showFuel === false) return false;
+    return !!POI_KINDS[k].core;
+  },
+  set(k, v) { S.settings.poi = Object.assign({}, S.settings.poi || {}, { [k]: !!v }); saveSettings(); },
+  has(k) { return !!(this.data[k] && this.data[k].length); },
+  count(k) { return this.data[k] ? this.data[k].length : 0; },
+  get pts() { return this.data.fuel || null; },          // old name, still used here and there
+
+  /** All loaded points of the shown kinds near (lat, lon) within r metres, nearest first. */
+  near(lat, lon, r, kinds) {
+    const out = [], dLat = r / 111000, dLon = r / (111000 * Math.cos(lat * Math.PI / 180));
+    for (const k of kinds || Object.keys(POI_KINDS)) {
+      for (const p of this.data[k] || []) {
+        if (Math.abs(p[0] - lat) > dLat || Math.abs(p[1] - lon) > dLon) continue;
+        const d = haversine(lat, lon, p[0], p[1]); if (d <= r) out.push({ k, p, d });
+      }
+    }
+    return out.sort((a, b) => a.d - b.d);
+  },
+  title(k, p) { return p[2] || p[3] || POI_KINDS[k].label; },
+  sub(k, p) { return POI_KINDS[k].label + (p[2] && p[3] ? ' · ' + p[3] : ''); },
+  open(k, p) { Place.openNamed({ lat: p[0], lon: p[1], name: this.title(k, p), icon: POI_KINDS[k].icon, label: this.sub(k, p) }); },
 
   async init() {
-    try { const rec = await Vector.get(this.KEY); if (rec && rec.pts) { this.pts = rec.pts; this.t = rec.t || 0; } } catch (e) {}
+    try {
+      for (const key of ['__poi_core', '__poi_extra']) {
+        const rec = await Vector.get(key);
+        if (rec && rec.data) { Object.assign(this.data, rec.data); this.t[key === '__poi_core' ? 'core' : 'extra'] = rec.t || 0; }
+      }
+      if (!this.has('fuel')) { const old = await Vector.get('__fuel'); if (old && old.pts) this.data.fuel = old.pts; }
+    } catch (e) {}
     if (MapView.map) {
       if (!MapView.map.getPane('fuel')) { const pn = MapView.map.createPane('fuel'); pn.style.zIndex = 450; }
       this.group = L.layerGroup().addTo(MapView.map);
       MapView.map.on('moveend zoomend', () => this.draw());
     }
-    this.draw();
-    const stale = !this.pts || Date.now() - this.t > 30 * 864e5;
-    if (stale && this.on()) setTimeout(() => this.fetch(), 4000);
-    addEventListener('online', () => { if (!this.pts && this.on()) this.fetch(); });
+    // Core layers ship with the app: read them from the bundled file the first time (no internet needed).
+    if (!this.t.core) await this.loadFile('core', true);
+    this.draw(); this.refreshUI();
+    if (!this.t.core) { setTimeout(() => this.fromOverpass('core', false), 5000); addEventListener('online', () => { if (!this.t.core) this.fromOverpass('core', false); }); }
   },
 
-  async fetch(manual) {
-    if (this.loading) return;
-    if (navigator.onLine === false) { if (manual) UI.toast('تحميل محطات الوقود يحتاج إنترنت أول مرة'); return; }
-    this.loading = true;
-    if (manual) UI.toast('⛽ جارٍ تحميل محطات الوقود…', 4000);
-    const q = '[out:csv(::lat,::lon,name,"name:ar",brand;false;"|")][timeout:180];'
-      + 'area["ISO3166-1"="SA"][admin_level=2]->.a;(node["amenity"="fuel"](area.a);way["amenity"="fuel"](area.a););out center;';
+  /** Read ./vector/pois-<set>.json (bundled / same site). */
+  async loadFile(set, silent) {
+    try {
+      const r = await fetch(`./vector/pois-${set}.json`, { cache: 'no-cache' });
+      if (!r.ok) return false;
+      const j = await r.json(); if (!j || !j.d || !j.kinds) return false;
+      const data = {}; j.kinds.forEach(k => { data[k] = []; });
+      for (const row of j.d) data[j.kinds[row[2]]].push([row[0], row[1], row[3] || '', row[4] || '']);
+      await this.store(set, data, (j.t || 0) * 1000 || Date.now());
+      if (!silent) this.doneToast(set, data);
+      return true;
+    } catch (e) { return false; }
+  },
+
+  async store(set, data, t) {
+    Object.assign(this.data, data); this.t[set] = t;
+    try { await Vector.put({ name: set === 'core' ? '__poi_core' : '__poi_extra', data, t }); } catch (e) {}
+    this.draw(); this.refreshUI();
+  },
+  doneToast(set, data) {
+    const n = Object.values(data).reduce((a, b) => a + b.length, 0);
+    UI.toast(`✓ تم حفظ ${n.toLocaleString('ar')} مكان — تظهر على الخريطة بدون إنترنت`, 4000);
+  },
+
+  /** Download a set once (extra = supermarkets, groceries, cafes). */
+  async download(set) {
+    if (this.loading[set]) return;
+    if (navigator.onLine === false) { UI.toast('التنزيل يحتاج إنترنت مرة واحدة فقط'); return; }
+    this.loading[set] = true; this.refreshUI();
+    UI.toast('⏳ جارٍ تنزيل الأماكن…', 4000);
+    const ok = (await this.loadFile(set, false)) || (await this.fromOverpass(set, true));
+    this.loading[set] = false; this.refreshUI();
+    if (!ok) UI.toast('تعذّر التنزيل — حاول لاحقاً');
+  },
+
+  /** Fallback: build a set straight from OpenStreetMap. */
+  async fromOverpass(set, loud) {
+    if (navigator.onLine === false) return false;
+    const kinds = Object.keys(POI_KINDS).filter(k => !!POI_KINDS[k].core === (set === 'core'));
+    const q = '[out:json][timeout:300];area["ISO3166-1"="SA"][admin_level=2]->.a;(' + kinds.map(k => POI_OVERPASS[k]).join('') + ');out center tags;';
+    const kindOf = t => {
+      const a = t.amenity, s = t.shop, h = t.healthcare;
+      if (a === 'fuel') return 'fuel'; if (a === 'pharmacy') return 'pharmacy'; if (a === 'hospital') return 'hospital';
+      if (h === 'centre' || /مركز\s*(الرعاية|صحي|الصحي)|رعاية\s*صحية/.test(t.name || '')) return 'hc';
+      if (/^(clinic|doctors|dentist)$/.test(a || '')) return 'clinic';
+      if (/^(supermarket|hypermarket|wholesale)$/.test(s || '')) return 'supermarket';
+      if (/^(convenience|grocery|general)$/.test(s || '')) return 'grocery';
+      if (a === 'cafe' || s === 'coffee') return 'cafe';
+      return null;
+    };
     for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter']) {
       try {
         const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
         if (!r.ok) continue;
-        const pts = [];
-        for (const line of (await r.text()).split('\n')) {
-          const a = line.split('|'); const la = parseFloat(a[0]), lo = parseFloat(a[1]);
-          if (!isFinite(la) || !isFinite(lo)) continue;
-          pts.push([Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5, (a[3] || a[2] || '').trim(), (a[4] || '').trim()]);
+        const j = await r.json(); const data = {}; kinds.forEach(k => { data[k] = []; });
+        for (const e of j.elements || []) {
+          const t = e.tags || {}, k = kindOf(t); if (!k || !data[k]) continue;
+          const c = e.lat != null ? e : (e.center || {}); if (c.lat == null) continue;
+          const name = (t['name:ar'] || t.name || t['name:en'] || '').trim(), br = (t['brand:ar'] || t.brand || '').trim();
+          data[k].push([Math.round(c.lat * 1e5) / 1e5, Math.round(c.lon * 1e5) / 1e5, name, br === name ? '' : br]);
         }
-        if (pts.length < 100) continue;
-        this.pts = pts; this.t = Date.now();
-        try { await Vector.put({ name: this.KEY, pts, t: this.t }); } catch (e) {}
-        this.loading = false; this.draw(); this.refreshUI();
-        UI.toast(`⛽ تم حفظ ${pts.length.toLocaleString('ar')} محطة وقود — تظهر على الخريطة بدون إنترنت`, 4000);
-        return;
+        if (Object.values(data).reduce((a, b) => a + b.length, 0) < 50) continue;
+        await this.store(set, data, Date.now());
+        if (loud) this.doneToast(set, data);
+        return true;
       } catch (e) {}
     }
-    this.loading = false;
-    if (manual) UI.toast('تعذّر تحميل محطات الوقود — حاول لاحقاً');
+    return false;
   },
 
   draw() {
     const m = MapView.map; if (!m || !this.group) return;
     this.group.clearLayers();
-    if (!this.on() || !this.pts || S.view !== 'map') return;
-    const z = m.getZoom(); if (z < 9) return;
-    const b = m.getBounds().pad(0.2);
-    const big = z >= 13, max = big ? 400 : 1500;
-    let n = 0;
-    for (const p of this.pts) {
-      if (!b.contains([p[0], p[1]])) continue;
-      if (++n > max) break;
-      const mk = big
-        ? L.marker([p[0], p[1]], { pane: 'fuel', icon: L.divIcon({ className: 'fuel-ic', html: '⛽', iconSize: [26, 26], iconAnchor: [13, 13] }) })
-        : L.circleMarker([p[0], p[1]], { pane: 'fuel', radius: z >= 11 ? 5 : 3.5, color: '#fff', weight: 1.5, fillColor: '#e8590c', fillOpacity: 1 });
-      mk.on('click', () => Place.openNamed({ lat: p[0], lon: p[1], name: p[2] || p[3] || 'محطة وقود', icon: '⛽', label: 'محطة وقود' + (p[2] && p[3] ? ' · ' + p[3] : '') }));
-      this.group.addLayer(mk);
+    if (S.view !== 'map') return;
+    const z = m.getZoom(), b = m.getBounds().pad(0.15), big = z >= 13;
+    let budget = big ? 500 : 1500;
+    for (const k of Object.keys(POI_KINDS)) {
+      const K = POI_KINDS[k];
+      if (!this.on(k) || !this.data[k] || z < K.minZ) continue;
+      for (const p of this.data[k]) {
+        if (budget <= 0) return;
+        if (!b.contains([p[0], p[1]])) continue;
+        budget--;
+        const mk = big
+          ? L.marker([p[0], p[1]], { pane: 'fuel', icon: L.divIcon({ className: 'fuel-ic poi-ic', html: K.icon, iconSize: [26, 26], iconAnchor: [13, 13] }) })
+          : L.circleMarker([p[0], p[1]], { pane: 'fuel', radius: z >= 11 ? 5 : 3.5, color: '#fff', weight: 1.5, fillColor: K.color, fillOpacity: 1 });
+        mk.on('click', () => this.open(k, p));
+        this.group.addLayer(mk);
+      }
     }
   },
 
+  /** Settings: one switch per kind + download button for the extra set. */
+  renderSettings() {
+    const box = document.getElementById('poi-switches'); if (!box) return;
+    box.innerHTML = Object.keys(POI_KINDS).map(k => {
+      const K = POI_KINDS[k], n = this.count(k);
+      const note = n ? `${n.toLocaleString('ar')} مكان محفوظ` : (K.core ? 'مدمجة مع البرنامج' : 'تحتاج تنزيلاً مرة واحدة');
+      return `<label class="switch-row"><span>${K.icon} ${K.plural}<small class="muted" style="display:block;font-size:11px">${note}</small></span><input type="checkbox" data-poi="${k}"${this.on(k) ? ' checked' : ''}></label>`;
+    }).join('');
+    box.querySelectorAll('input[data-poi]').forEach(i => i.addEventListener('change', () => {
+      const k = i.dataset.poi; this.set(k, i.checked);
+      if (i.checked && !this.has(k)) this.download(POI_KINDS[k].core ? 'core' : 'extra');
+      this.draw();
+    }));
+  },
   refreshUI() {
-    const h = document.getElementById('fuel-hint'); if (!h) return;
-    h.textContent = this.pts ? `محفوظة على الجهاز: ${this.pts.length.toLocaleString('ar')} محطة (تحديث تلقائي كل شهر)` : 'تُحمَّل تلقائياً أول مرة يتوفر فيها إنترنت';
+    this.renderSettings();
+    const h = document.getElementById('fuel-hint');
+    if (h) {
+      const nc = ['fuel', 'hospital', 'hc', 'clinic', 'pharmacy'].reduce((a, k) => a + this.count(k), 0);
+      h.textContent = nc ? `المدمجة: ${nc.toLocaleString('ar')} مكان على الجهاز — تعمل بدون إنترنت.` : 'جارٍ تجهيز الأماكن المدمجة…';
+    }
+    const bx = document.getElementById('btn-poi-extra');
+    if (bx) {
+      const ne = ['supermarket', 'grocery', 'cafe'].reduce((a, k) => a + this.count(k), 0);
+      bx.disabled = !!this.loading.extra;
+      bx.textContent = this.loading.extra ? '⏳ جارٍ التنزيل…' : ne ? `🔄 تحديث السوبرماركت والبقالات والمقاهي (${ne.toLocaleString('ar')})` : '⬇ تنزيل السوبرماركت والبقالات والمقاهي (مرة واحدة)';
+    }
   }
 };
+const Fuel = Poi;      // older code paths
 
 
 /* =========================================================================
@@ -575,6 +702,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
+  meStyle: 'car',    // position marker: car | arrow | dot | bike | walk
   natKey: '',        // Saudi National Address (SPL) API subscription key
   voiceVol: 1        // 0.3 … 1
 };
@@ -2597,13 +2725,20 @@ const MapView = {
     return { lat: c.lat, lon: c.lng };
   },
 
+  /** Rebuild the live marker after the user picks another position-marker style. */
+  resetMe() {
+    if (this.me) { this.me.remove(); this.me = null; }
+    if (this.acc) { this.acc.remove(); this.acc = null; }
+    this.onPos(); this.updateHeading();
+  },
+
   /** Update the live marker & accuracy circle; follow if enabled. */
   onPos() {
     if (!this.map || !S.pos) return;
     const ll = [S.pos.lat, S.pos.lon];
     if (!this.me) {
       this.me = L.marker(ll, {
-        icon: L.divIcon({ className: '', html: '<div class="me no-heading"><div class="me-cone"></div><div class="me-dot"></div></div>', iconSize: [70, 70], iconAnchor: [35, 35] }),
+        icon: L.divIcon({ className: '', html: meMarkerHtml(), iconSize: [70, 70], iconAnchor: [35, 35] }),
         interactive: false, zIndexOffset: 1000, keyboard: false
       }).addTo(this.map);
       this.acc = L.circle(ll, { radius: S.pos.acc, color: '#1a73e8', weight: 1, fillOpacity: .1, interactive: false }).addTo(this.map);
@@ -2711,7 +2846,9 @@ const MapView = {
     const cone = me && me.firstElementChild;
     if (!cone) return;
     me.classList.toggle('no-heading', S.heading == null);
-    if (S.heading != null) cone.style.transform = `rotate(${S.heading - this.screenRot()}deg)`;
+    if (S.heading != null) { this._lastHd = S.heading; cone.style.transform = `rotate(${S.heading - this.screenRot()}deg)`; }
+    const ic = me.querySelector('.me-ic');            // car / arrow / motorbike turn with the travel direction
+    if (ic && ic.dataset.turn) ic.style.transform = `rotate(${(this._lastHd || 0) - this.screenRot()}deg)`;
   },
 
   /* ---- current recording polyline ---- */
@@ -3323,7 +3460,7 @@ const Place = {
     if (wp) { this.openWp(wp); return; }
     this.openPin(lat, lon);                                   // show at once; name it if we find one
     let best = null, bd = 60;
-    if (typeof Fuel !== 'undefined' && Fuel.pts) for (const p of Fuel.pts) { const d = near(p[0], p[1]); if (d < bd) { bd = d; best = { name: p[2] || p[3] || 'محطة وقود', icon: '⛽', label: 'محطة وقود', lat: p[0], lon: p[1] }; } }
+    if (typeof Poi !== 'undefined') { const h = Poi.near(lat, lon, bd, Object.keys(POI_KINDS).filter(k => Poi.on(k)))[0]; if (h) { bd = h.d; best = { name: Poi.title(h.k, h.p), icon: POI_KINDS[h.k].icon, label: Poi.sub(h.k, h.p), lat: h.p[0], lon: h.p[1] }; } }
     try {
       const j = await Search.load();
       if (j) {
@@ -3447,6 +3584,11 @@ const Offline = {
 
   currentBounds() {
     if (S.view === 'map' && MapView.map) {
+      const st = $('#stage');
+      if (st && st.classList.contains('v3d')) {        // 3D: the visible screen, not the enlarged tilted map
+        const r = st.getBoundingClientRect(), pts = [[r.left, r.top + r.height * 0.2], [r.right, r.top + r.height * 0.2], [r.left, r.bottom], [r.right, r.bottom]].map(p => MapView.screenToLatLng(p[0], p[1]));
+        return { n: Math.max(...pts.map(p => p.lat)), s: Math.min(...pts.map(p => p.lat)), w: Math.min(...pts.map(p => p.lng)), e: Math.max(...pts.map(p => p.lng)) };
+      }
       const b = MapView.map.getBounds();
       return { n: b.getNorth(), s: b.getSouth(), w: b.getWest(), e: b.getEast() };
     }
@@ -3492,6 +3634,20 @@ const Offline = {
     this.bounds = this.currentBounds();
     this.estimate();
     UI.openSheet('sheet-dl');
+  },
+
+  /** «حفظ المعروض على الشاشة فقط»: exactly the area on screen, the current map type,
+   *  from the current zoom to two levels closer — and start right away. */
+  presetScreen() {
+    this.bounds = this.currentBounds();
+    const z = MapView.map ? Math.floor(MapView.map.getZoom()) : 13;
+    const lay = LAYER_ORDER.includes(S.settings.layer) ? S.settings.layer : 'sat';
+    $('#dl-layer').value = lay;
+    $('#dl-zmin').value = Math.min(17, Math.max(5, z));
+    $('#dl-zmax').value = Math.min(17, Math.max(5, z + 2));
+    const { tooMany } = this.estimate();
+    $('#dl-status').textContent = `المنطقة: المعروض على الشاشة فقط (${LAYERS[lay].name} · تكبير ${$('#dl-zmin').value}–${$('#dl-zmax').value})`;
+    if (!tooMany) this.start();
   },
 
   /** Preset: coarse terrain for the whole Kingdom (background layer). */
@@ -4155,16 +4311,23 @@ const Search = {
       }
       out.push(...shown);
     }
-    // 3b. Fuel stations layer: "محطة / بنزين / وقود" lists the nearest ones; a brand or name matches directly.
-    if (Fuel.pts && Fuel.pts.length) {
-      const generic = /وقود|بنزين|ديزل|محط|fuel|petrol|gas/i.test(q);
-      const fh = [];
-      for (const p of Fuel.pts) {
-        if (!generic && !(p[2] && match(normAr(p[2]))) && !(p[3] && match(normAr(p[3])))) continue;
-        fh.push({ p, d: dist(p[0], p[1]) });
+    // 3b. Place layers (fuel, health, pharmacies, shops, cafes): a generic word lists the nearest
+    //     of that kind ("صيدلية", "مستشفى", "بنزين" …); a name or brand matches directly.
+    {
+      const GEN = { fuel: /وقود|بنزين|ديزل|محط|fuel|petrol|gas/i, hospital: /مستشف|hospital/i, hc: /مركز صحي|صحي|رعاي|health/i,
+        clinic: /عياد|مستوصف|طبيب|اسنان|أسنان|clinic|doctor|dent/i, pharmacy: /صيدل|pharm/i,
+        supermarket: /سوبر|ماركت|هايبر|تموين|supermarket|market/i, grocery: /بقال|تموين|grocery|mini/i, cafe: /قهو|مقهى|كوفي|كافي|cafe|coffee/i };
+      for (const k of Object.keys(POI_KINDS)) {
+        const arr = Poi.data[k]; if (!arr || !arr.length) continue;
+        const generic = GEN[k].test(q), fh = [];
+        for (const p of arr) {
+          if (!generic && !(p[2] && match(normAr(p[2]))) && !(p[3] && match(normAr(p[3])))) continue;
+          fh.push({ p, d: dist(p[0], p[1]) });
+          if (fh.length > 20000) break;
+        }
+        fh.sort((a, b) => a.d - b.d);
+        for (const h of fh.slice(0, generic ? 12 : 6)) out.push({ name: Poi.title(k, h.p), lat: h.p[0], lon: h.p[1], icon: POI_KINDS[k].icon, label: Poi.sub(k, h.p), type: 'idx', d: h.d });
       }
-      fh.sort((a, b) => a.d - b.d);
-      for (const h of fh.slice(0, 12)) out.push({ name: h.p[2] || h.p[3] || 'محطة وقود', lat: h.p[0], lon: h.p[1], icon: '⛽', label: 'محطة وقود' + (h.p[2] && h.p[3] ? ' · ' + h.p[3] : ''), type: 'idx', d: h.d });
     }
     // Everything (saved places, saved tracks, index) nearest first; a typed coordinate stays on top.
     out.sort((a, b) => (a.type === 'coord' ? -1 : 0) - (b.type === 'coord' ? -1 : 0) || (a.d || 0) - (b.d || 0));
@@ -4505,6 +4668,86 @@ function updateLayerCards() {
 }
 
 /** Bottom bar: which tab looks active. */
+/* Position marker styles («شكل مؤشر موقعي»): dot (classic), arrow (like Google), car (default:
+ * headlights shining ahead, red tail lights), motorbike, walking. */
+const ME_STYLES = { car: 'سيارة', arrow: 'سهم', dot: 'نقطة', bike: 'دباب', walk: 'مشي' };
+function meMarkerHtml() {
+  const st = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
+  const beam = `<defs><linearGradient id="mehb" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff6b0" stop-opacity=".95"/><stop offset="1" stop-color="#fff6b0" stop-opacity="0"/></linearGradient>
+    <radialGradient id="metl"><stop offset="0" stop-color="#ff3030" stop-opacity=".9"/><stop offset="1" stop-color="#ff3030" stop-opacity="0"/></radialGradient></defs>`;
+  const svg = {
+    car: `<svg viewBox="0 0 70 70" width="70" height="70">${beam}
+      <path d="M27 19 L17 0 L33 0 Z" fill="url(#mehb)"/><path d="M43 19 L37 0 L53 0 Z" fill="url(#mehb)"/>
+      <ellipse cx="28" cy="56" rx="6" ry="4" fill="url(#metl)"/><ellipse cx="42" cy="56" rx="6" ry="4" fill="url(#metl)"/>
+      <rect x="23.5" y="17" width="23" height="39" rx="8" fill="#1a73e8" stroke="#fff" stroke-width="2.2"/>
+      <path d="M26.5 27 Q35 23.5 43.5 27 L42 33 Q35 31 28 33 Z" fill="#d6e8ff"/>
+      <path d="M28 46 Q35 47.5 42 46 L43 50.5 Q35 52.5 27 50.5 Z" fill="#d6e8ff"/>
+      <rect x="27.5" y="35" width="15" height="9" rx="2" fill="#1559b8"/>
+      <ellipse cx="28.5" cy="19.3" rx="2.6" ry="1.6" fill="#fffbe0"/><ellipse cx="41.5" cy="19.3" rx="2.6" ry="1.6" fill="#fffbe0"/>
+      <rect x="25.5" y="53.2" width="5" height="2.2" rx="1" fill="#ff2020"/><rect x="39.5" y="53.2" width="5" height="2.2" rx="1" fill="#ff2020"/></svg>`,
+    bike: `<svg viewBox="0 0 70 70" width="70" height="70">${beam}
+      <path d="M35 20 L27 2 L43 2 Z" fill="url(#mehb)"/><ellipse cx="35" cy="56" rx="5" ry="4" fill="url(#metl)"/>
+      <rect x="32" y="18" width="6" height="11" rx="3" fill="#222"/><rect x="32" y="44" width="6" height="11" rx="3" fill="#222"/>
+      <rect x="30" y="26" width="10" height="21" rx="4.5" fill="#1a73e8" stroke="#fff" stroke-width="2"/>
+      <path d="M24 28 H46" stroke="#333" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="35" cy="36" r="5.2" fill="#ffd8a8" stroke="#fff" stroke-width="1.6"/>
+      <circle cx="35" cy="20" r="1.8" fill="#fffbe0"/><rect x="33" y="53.5" width="4" height="2" rx="1" fill="#ff2020"/></svg>`,
+    arrow: `<svg viewBox="0 0 70 70" width="70" height="70"><path d="M35 13 L52 55 L35 46 L18 55 Z" fill="#1a73e8" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/></svg>`,
+    walk: `<div class="me-walk">🚶</div>`
+  }[st];
+  if (st === 'dot') return '<div class="me no-heading"><div class="me-cone"></div><div class="me-dot"></div></div>';
+  const turn = st === 'walk' ? '' : ' data-turn="1"';
+  return `<div class="me me-${st} no-heading"><div class="me-cone"></div><div class="me-ic"${turn}>${svg}</div></div>`;
+}
+
+/* «استكشاف» — nearby places around you (or the map centre without GPS), nearest first:
+ * fuel, hospitals, health centres, clinics, pharmacies, shops, cafes and your saved places. */
+const Explore = {
+  kind: 'all', items: [],
+  open() {
+    UI.openSheet('sheet-explore'); setTabActive('tab-explore');
+    this.render();
+  },
+  from() {
+    if (S.pos) return { lat: S.pos.lat, lon: S.pos.lon, txt: 'من موقعك الحالي' };
+    const c = MapView.map ? MapView.map.getCenter() : null;
+    return c ? { lat: c.lat, lon: c.lng, txt: 'لا توجد إشارة GPS — من وسط الخريطة' } : null;
+  },
+  render() {
+    const kinds = Object.keys(POI_KINDS).filter(k => Poi.has(k));
+    const chip = (k, t) => `<button type="button" class="chip${this.kind === k ? ' on' : ''}" data-act="ex-kind" data-k="${k}">${t}</button>`;
+    $('#ex-chips').innerHTML = chip('all', 'الكل') + chip('saved', '⭐ محفوظاتي') + kinds.map(k => chip(k, POI_KINDS[k].icon + ' ' + POI_KINDS[k].plural)).join('');
+    const f = this.from(); const list = $('#ex-list');
+    if (!f) { list.innerHTML = '<p class="muted">بانتظار الخريطة…</p>'; return; }
+    $('#ex-from').textContent = f.txt;
+    let items = [];
+    if (this.kind === 'all' || this.kind === 'saved')
+      for (const w of S.waypoints) { const c = CATS[w.cat] || CATS.other; items.push({ name: w.name, icon: c.icon, label: c.label, lat: w.lat, lon: w.lon, w, d: haversine(f.lat, f.lon, w.lat, w.lon) }); }
+    if (this.kind !== 'saved') {
+      const ks = this.kind === 'all' ? kinds.filter(k => Poi.on(k)) : [this.kind];
+      for (const r of [5000, 20000, 60000, 200000]) {             // widen until there's enough to show
+        const hits = Poi.near(f.lat, f.lon, r, ks);
+        if (hits.length >= 25 || r === 200000) { items.push(...hits.slice(0, 80).map(h => ({ name: Poi.title(h.k, h.p), icon: POI_KINDS[h.k].icon, label: Poi.sub(h.k, h.p), lat: h.p[0], lon: h.p[1], d: h.d, k: h.k, p: h.p }))); break; }
+      }
+    }
+    items.sort((a, b) => a.d - b.d); items = items.slice(0, 60); this.items = items;
+    if (!items.length) { list.innerHTML = `<p class="muted" style="padding:12px">${this.kind === 'saved' ? 'لا توجد مواقع محفوظة بعد.' : 'لا توجد أماكن قريبة من هذا النوع.'}</p>`; return; }
+    list.innerHTML = items.map((it, i) => {
+      const b = bearing(f.lat, f.lon, it.lat, it.lon);
+      return `<button type="button" class="list-item ex-item" data-act="ex-go" data-i="${i}">
+        <span class="ex-ic">${it.icon}</span>
+        <span class="ex-tx"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(it.label)}</small></span>
+        <span class="ex-d"><b class="ltr">${fmtDist(it.d)}</b><small>${cardinal(b)}</small></span></button>`;
+    }).join('');
+  },
+  pick(i) {
+    const it = this.items[i]; if (!it) return;
+    UI.closeSheet();
+    if (S.view === 'map' && MapView.map) { setFollow(false); MapView.map.setView([it.lat, it.lon], Math.max(MapView.map.getZoom(), 15)); }
+    if (it.w) Place.openWp(it.w); else Poi.open(it.k, it.p);
+  }
+};
+
 function setTabActive(act) {
   $$('#toolbar .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.act === act));
 }
@@ -4780,7 +5023,13 @@ const Actions = {
   /* ----- sheets ----- */
   'open-lists'() { Lists.render(); UI.openSheet('sheet-lists'); setTabActive('open-lists'); },
   'open-menu'() { syncSettingsForm(); updateStorageInfo(); UI.openSheet('sheet-menu'); setTabActive('open-menu'); },
-  'tab-explore'() { UI.closeSheet(); },
+  'tab-explore'() {
+    // Second press (list already open) → back to the map.
+    if (UI._openSheet && UI._openSheet.id === 'sheet-explore') { UI.closeSheet(); return; }
+    Explore.open();
+  },
+  'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
+  'ex-go'(el) { Explore.pick(+el.dataset.i); },
   'open-layers'() { updateLayerCards(); syncSettingsForm(); UI.openSheet('sheet-layers'); },
   'layer-set'(el) {
     const k = el.dataset.layer;
@@ -4812,6 +5061,7 @@ const Actions = {
   },
   'dl-open'() { Offline.openSheet(); },
   'dl-start'() { Offline.start(); },
+  'dl-screen'() { Offline.presetScreen(); },
   'dl-ksa'() { Offline.presetKSA(); },
   'dl-ksa-sat'() { Offline.presetKSASat(); },
   'vec-dl'() { Vector.download(); },
@@ -4884,11 +5134,9 @@ function bindUI() {
   $('#set-vlang').addEventListener('change', e => { S.settings.voiceLang = e.target.value; saveSettings(); Voice.warned = false; Voice.refreshUI(); Voice.test(); });
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });
-  const fz = $('#set-fuel');
-  if (fz) {
-    fz.checked = S.settings.showFuel !== false;
-    fz.addEventListener('change', e => { S.settings.showFuel = e.target.checked; saveSettings(); if (e.target.checked && !Fuel.pts) Fuel.fetch(true); Fuel.draw(); });
-  }
+  const ms = $('#set-mestyle');
+  if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => { S.settings.meStyle = ms.value; saveSettings(); MapView.resetMe(); }); }
+  const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
   const rp = $('#set-routepref');
   if (rp) { rp.value = S.settings.routePref || 'fastest'; rp.addEventListener('change', () => { S.settings.routePref = rp.value; saveSettings(); }); }
   const rs = $('#set-routesrc');
@@ -4909,7 +5157,6 @@ function bindUI() {
   const zp = $('#set-zpace');
   if (zp) { zp.value = S.settings.zoomPace || 'normal'; zp.addEventListener('change', () => { S.settings.zoomPace = zp.value; saveSettings(); }); }
   const c3 = $('#set-3d'); if (c3) c3.addEventListener('change', () => { if (c3.checked !== View3D.on()) View3D.toggle(); });
-  const fb = $('#btn-fuel-refresh'); if (fb) fb.addEventListener('click', () => Fuel.fetch(true));
   $('#set-headingup').addEventListener('change', e => {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });

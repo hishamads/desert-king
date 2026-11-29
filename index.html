@@ -149,7 +149,7 @@
        BOTTOM BAR — 3 tabs like Google Maps
        ===================================================================== -->
   <nav id="toolbar">
-    <button class="tab-btn active" data-act="tab-explore"><span class="tb-ico">🗺️</span><span>استكشاف</span></button>
+    <button class="tab-btn active" data-act="tab-explore"><span class="tb-ico">🧭</span><span>استكشاف</span></button>
     <button class="tab-btn" data-act="open-lists"><span class="tb-ico">⭐</span><span>محفوظاتي</span></button>
     <button class="tab-btn" data-act="open-menu"><span class="tb-ico">⚙️</span><span>الإعدادات</span></button>
   </nav>
@@ -271,6 +271,14 @@
   </section>
 
   <!-- 4c. Lists: waypoints / tracks / offline regions -->
+  <!-- Explore: nearby places, nearest first (works offline) -->
+  <section class="sheet sheet-tall" id="sheet-explore" aria-label="قريب مني">
+    <div class="sheet-head"><h2>🧭 قريب مني</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div class="chips" id="ex-chips"></div>
+    <p class="hint" id="ex-from"></p>
+    <div class="tab-body" id="ex-list"></div>
+  </section>
+
   <section class="sheet sheet-tall" id="sheet-lists" aria-label="النقاط والمسارات">
     <div class="sheet-head"><h2>المواقع والمسارات</h2><button class="x" data-act="close-sheet">✕</button></div>
     <div class="tabs">
@@ -326,6 +334,9 @@
       <label class="fld">🌙 العرض الليلي
         <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>
       </label>
+      <label class="fld">شكل مؤشر موقعي على الخريطة
+        <select id="set-mestyle"><option value="car">🚙 سيارة (مصابيح مضاءة)</option><option value="arrow">➤ سهم مثل جوجل</option><option value="dot">🔵 نقطة</option><option value="bike">🏍️ دباب</option><option value="walk">🚶 مشي</option></select>
+      </label>
       <label class="switch-row"><span>🏔️ عرض ثلاثي الأبعاد (مثل وضع القيادة في قوقل)</span><input type="checkbox" id="set-3d"></label>
       <label class="fld">ميلان العرض ثلاثي الأبعاد
         <select id="set-tilt"><option value="50">خفيف</option><option value="58">متوسط</option><option value="64">قوي</option></select>
@@ -337,9 +348,6 @@
       <label class="fld">سرعة استجابة التكبير التلقائي
         <select id="set-zpace"><option value="calm">هادئ (أقل تغيير)</option><option value="normal">عادي</option><option value="fast">سريع</option></select>
       </label>
-      <label class="switch-row"><span>⛽ محطات الوقود على الخريطة</span><input type="checkbox" id="set-fuel"></label>
-      <p class="hint" id="fuel-hint"></p>
-      <button class="btn btn-block" type="button" id="btn-fuel-refresh">⛽ تحديث محطات الوقود الآن</button>
       <button class="btn btn-block" data-act="compass-enable">🧭 تفعيل / معايرة البوصلة</button>
     </div>
 
@@ -372,6 +380,13 @@
         <input id="set-natkey" type="text" class="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API key">
       </label>
       <p class="muted" style="font-size:12px;margin:0">للبحث بالرمز المختصر مثل EMMA4120. احصل على المفتاح من api.address.gov.sa (اشتراك مجاني).</p>
+    </div>
+
+    <div class="menu-group">
+      <h3>📍 الأماكن على الخريطة</h3>
+      <div id="poi-switches"></div>
+      <p class="hint" id="fuel-hint"></p>
+      <button class="btn btn-block" type="button" id="btn-poi-extra">⬇ تنزيل السوبرماركت والبقالات والمقاهي (مرة واحدة)</button>
     </div>
 
     <div class="menu-group">
@@ -445,7 +460,8 @@
   <!-- 4e. Offline area download -->
   <section class="sheet" id="sheet-dl" aria-label="حفظ المنطقة">
     <div class="sheet-head"><h2>حفظ المنطقة الظاهرة</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <p class="hint">سيتم تنزيل مربعات الخريطة للمنطقة الظاهرة على الشاشة الآن وتخزينها على الجهاز.</p>
+    <button class="btn btn-block btn-primary" data-act="dl-screen">📱 حفظ المعروض على الشاشة فقط</button>
+    <p class="hint">يحفظ ما تراه الآن بنفس نوع الخريطة، مع مستويين تكبير أقرب. أو اختر الإعدادات يدوياً:</p>
     <label class="fld">نوع الخريطة
       <select id="dl-layer"></select>
     </label>
@@ -453,7 +469,7 @@
       <label class="fld">من مستوى تكبير<select id="dl-zmin" class="ltr"></select></label>
       <label class="fld">إلى مستوى تكبير<select id="dl-zmax" class="ltr"></select></label>
     </div>
-    <button class="btn btn-block btn-primary" id="vec-dl" data-act="vec-dl">🗺️ الخريطة الرسومية للمملكة كاملة (≈255 م.ب)</button>
+    <button class="btn btn-block" id="vec-dl" data-act="vec-dl">🗺️ الخريطة الرسومية للمملكة كاملة (≈255 م.ب)</button>
     <button class="btn btn-block" id="vec-rm" data-act="vec-rm" hidden>حذف الخريطة الرسومية</button>
     <button class="btn btn-block" data-act="dl-ksa-sat">🛰️ المملكة كاملة — قمر صناعي (تكبير 5–11 · ≈350 م.ب)</button>
     <button class="btn btn-block" data-act="dl-ksa">🏜️ خلفية تضاريس المملكة كاملة (تكبير 5–9 · ≈35 م.ب)</button>
