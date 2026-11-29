@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '2.9.6';
+const APP_VERSION = '2.9.7';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -2100,7 +2100,11 @@ const MapView = {
     this.map = L.map('map', {
       zoomControl: false,
       attributionControl: true,
-      zoomSnap: 0.05, zoomDelta: 1,
+      // Smooth, Google-like zooming: continuous pinch (no snapping to whole levels),
+      // gentle wheel steps, a soft glide after a flick.
+      zoomSnap: 0, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, wheelDebounceTime: 20,
+      inertia: true, inertiaDeceleration: 2200, inertiaMaxSpeed: 3000, easeLinearity: 0.2,
+      bounceAtZoomLimits: false,
       center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lon],
       zoom: 6,
       maxZoom: 19,
@@ -2183,8 +2187,9 @@ const MapView = {
       maxZoom: 19,
       attribution: cacheOnly ? '' : def.attr,
       errorTileUrl: TRANSPARENT_PX,    // never show broken gray tiles
-      keepBuffer: 3,
+      keepBuffer: 4,
       updateWhenIdle: true,
+      updateWhenZooming: false,           // keep the old tiles scaled during a zoom → no flashing
       zIndex
     });
     // A real image counts as "loaded"; the transparent error pixel does not.
@@ -3564,7 +3569,7 @@ const Vector = {
       };
       const apkLayer = protomapsL.leafletLayer({
         url: new pmtiles.PMTiles(apkSource), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
-        attribution: '© OpenStreetMap · Protomaps'
+        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3
       });
       if (apkLayer.setZIndex) apkLayer.setZIndex(4);
       return apkLayer;
@@ -3595,7 +3600,7 @@ const Vector = {
     const archive = new pmtiles.PMTiles(source);
     const layer = protomapsL.leafletLayer({
       url: archive, flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: meta.maxzoom || 13,
-      attribution: '© OpenStreetMap · Protomaps'
+      attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3
     });
     if (layer.setZIndex) layer.setZIndex(4);
     return layer;
@@ -4331,8 +4336,8 @@ const Actions = {
     if (!S.pos) { UI.toast('بانتظار إشارة GPS…'); return; }
     setFollow(true);
   },
-  'zoom-in'() { if (S.view === 'map' && MapView.map) MapView.map.zoomIn(); else Radar.zoom(1 / 1.5); },
-  'zoom-out'() { if (S.view === 'map' && MapView.map) MapView.map.zoomOut(); else Radar.zoom(1.5); },
+  'zoom-in'() { if (S.view === 'map' && MapView.map) MapView.map.zoomIn(1); else Radar.zoom(1 / 1.5); },
+  'zoom-out'() { if (S.view === 'map' && MapView.map) MapView.map.zoomOut(1); else Radar.zoom(1.5); },
   'copy-coords'() {
     if (!S.pos) return;
     const txt = `${S.pos.lat.toFixed(6)}, ${S.pos.lon.toFixed(6)}`;
