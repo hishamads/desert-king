@@ -30,6 +30,8 @@
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
 const APP_VERSION = '3.1.1';
+/** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
+const DEFAULT_NAT_KEY = '';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -4174,8 +4176,24 @@ const Search = {
   /** Online lookup (OpenStreetMap Nominatim) for any place in the world — only when connected.
    *  Rate-limited by the caller (≥ 900 ms after typing stops, min 3 chars). */
   /** Saudi short address (4 letters + 4 digits, e.g. EMMA4120) via the official SPL API (needs a free key). */
+  /** GET JSON — through the Android app's native HTTP when available (no CORS limits),
+   *  otherwise the browser's fetch. Returns { status, json }. */
+  natGet(url, key) {
+    if (window.AndroidApp && AndroidApp.httpGet) return new Promise(res => {
+      const id = 'h' + Date.now() + Math.random().toString(36).slice(2, 6);
+      const map = window.__httpWait || (window.__httpWait = {});
+      window.__nativeHttp = window.__nativeHttp || ((i, st, body) => { const f = map[i]; delete map[i]; if (f) f(st, body); });
+      const to = setTimeout(() => { delete map[id]; res({ status: 0, json: null }); }, 20000);
+      map[id] = (st, body) => { clearTimeout(to); let j = null; try { j = JSON.parse(body); } catch (e) {} res({ status: st, json: j }); };
+      try { AndroidApp.httpGet(id, url, key || ''); } catch (e) { clearTimeout(to); delete map[id]; res({ status: 0, json: null }); }
+    });
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 12000);
+    return fetch(url, { signal: ctl.signal }).then(async r => { clearTimeout(to); return { status: r.status, json: await r.json().catch(() => null) }; })
+      .catch(() => { clearTimeout(to); return { status: 0, json: null }; });
+  },
+
   async fetchShort(code) {
-    const key = (S.settings.natKey || '').trim();
+    const key = (S.settings.natKey || DEFAULT_NAT_KEY || '').trim();
     this.onlineQ = code;
     if (!key) { this.online = [{ name: code, sub: X('أضف مفتاح العنوان الوطني في الإعدادات', 'Add your National Address key in Settings'), lat: 0, lon: 0, icon: '🔑', label: X('العنوان الوطني', 'National Address'), type: 'nokey', d: 0 }]; this.render(); return; }
     if (navigator.onLine === false) { this.online = []; this.render(); return; }
@@ -4188,14 +4206,12 @@ const Search = {
       ];
       let r = null, j = null, hasPts = false;
       for (const u of urls) {
-        try {
-          const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 10000);
-          r = await fetch(u, { signal: ctl.signal }); clearTimeout(to);
-          j = await r.json().catch(() => null);
-          hasPts = /"(lat|latitude|y)"\s*:\s*"?-?\d/i.test(JSON.stringify(j || {}));
-          if (hasPts) break;
-        } catch (e) { r = r || { status: 0 }; }
+        const res = await this.natGet(u, key);
+        if (!r || res.status) { r = res; j = res.json; }
+        hasPts = /"(lat|latitude|y)"\s*:\s*"?-?\d/i.test(JSON.stringify(res.json || {}));
+        if (hasPts) { r = res; j = res.json; break; }
       }
+      if (r && r.status === 0) throw new Error('net');
       if (!r) throw new Error('net');
       const pts = [];
       const walk = o => {                                  // find {lat, lon} pairs whatever the field names
