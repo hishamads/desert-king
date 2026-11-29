@@ -418,3 +418,10 @@ html.lang-en .switch-row input:checked::after { left: 23px; right: auto; }
 .pl-photo { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: 12px; margin: 8px 0; }
 .item-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; margin-inline-start: auto; }
 .pl-photo.big, .item-thumb.big { position: fixed; inset: 0; z-index: 3000; width: 100vw; height: 100vh; max-height: none; object-fit: contain; background: #000; border-radius: 0; margin: 0; }
+
+/* choice of unpaved way */
+.plan-opts { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.po-h { font-weight: 700; font-size: 14px; }
+.po { text-align: start; border: 2px solid var(--line); background: #fff; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.po small { color: var(--muted); font-size: 12px; }
+.po.sel { border-color: var(--blue); background: #e8f0fe; }

@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.8.1';
 const TILE_CACHE = 'desertnav-tiles-v1';          // must match sw.js
 const MAX_DOWNLOAD_MB = 500;                      // safety cap per area (estimated size)
 const DEFAULT_CENTER = { lat: 25.9800, lon: 48.6600 }; // camp route area, Urayrah (before first fix)
@@ -1442,6 +1442,14 @@ const Router = {
     return best;
   },
 
+  /** All saved tracks that end at (or next to) the destination — the possible unpaved ways in. */
+  findApproachTracks(dest, radius = 150) {
+    return S.tracks.map(t => {
+      const ls = t.segments[t.segments.length - 1], e = ls[ls.length - 1];
+      return { t, d: haversine(dest.lat, dest.lon, e[0], e[1]) };
+    }).filter(x => x.d < radius).sort((a, b) => a.d - b.d).map(x => x.t);
+  },
+
   /** Minimum distance (m) from a point to a polyline (segment projection). */
   distToPath(p, pts) {
     const kx = 111320 * Math.cos(toRad(p.lat)), ky = 110574;
@@ -1620,6 +1628,32 @@ const PlanUI = {
     return { lat: s[0], lon: s[1], name: 'بداية ' + t.name, noApproach: true };
   },
 
+  setResult(plan) {
+    const sum = $('#plan-summary');
+    this.result = plan;
+    S.lastPlan = plan;
+    Store.kvSet('lastPlan', plan).catch(() => {});
+    sum.innerHTML =
+      `<div>الطول: <b class="ltr">${fmtDist(plan.roadM + plan.offM)}</b> · الوقت التقريبي: <b class="ltr">${fmtDuration(plan.durationS * 1000)}</b></div>` +
+      `<div><i class="lg road"></i> معبّد: <span class="ltr">${fmtDist(plan.roadM)}</span> &nbsp; <i class="lg off"></i> غير معبّد: <span class="ltr">${fmtDist(plan.offM)}</span></div>` +
+      (plan.online ? '<div class="warn">✓ حُفظ المسار على الجهاز — يمكن بدء الملاحة لاحقاً دون اتصال.</div>'
+                   : '<div class="warn">⚠️ تعذّر الاتصال بخدمة الطرق — الجزء المعبّد مرسوم كخط مباشر. أعد الحساب عند توفر الإنترنت.</div>');
+  },
+
+  /** Choice list shown when more than one unpaved way leads to the destination. */
+  pick(i) {
+    const o = this.options_ && this.options_[i];
+    if (!o) return;
+    this.setResult(o.plan);
+    const box = $('#plan-opts');
+    box.hidden = false;
+    box.innerHTML = '<div class="po-h">أي طريق غير معبّد ستسلك بعد انتهاء الطريق المعبّد؟</div>' + this.options_.map((x, k) =>
+      `<button type="button" class="po${k === i ? ' sel' : ''}" data-act="plan-pick" data-i="${k}">
+         <b>${escapeHtml(x.label)}</b>
+         <small>معبّد <span class="ltr">${fmtDist(x.plan.roadM)}</span> · غير معبّد <span class="ltr">${fmtDist(x.plan.offM)}</span> · <span class="ltr">${fmtDuration(x.plan.durationS * 1000)}</span></small>
+       </button>`).join('');
+  },
+
   async calc() {
     const from = this.resolve($('#plan-from').value, '#plan-from-coord');
     const to = this.resolve($('#plan-to').value, '#plan-to-coord');
@@ -1630,15 +1664,20 @@ const PlanUI = {
     sum.innerHTML = 'جارٍ حساب المسار…';
     $('#plan-calc').disabled = true;
     try {
-      const plan = await Router.plan(from, to);
-      this.result = plan;
-      S.lastPlan = plan;
-      Store.kvSet('lastPlan', plan).catch(() => {});
-      sum.innerHTML =
-        `<div>الطول: <b class="ltr">${fmtDist(plan.roadM + plan.offM)}</b> · الوقت التقريبي: <b class="ltr">${fmtDuration(plan.durationS * 1000)}</b></div>` +
-        `<div><i class="lg road"></i> معبّد: <span class="ltr">${fmtDist(plan.roadM)}</span> &nbsp; <i class="lg off"></i> غير معبّد: <span class="ltr">${fmtDist(plan.offM)}</span></div>` +
-        (plan.online ? '<div class="warn">✓ حُفظ المسار على الجهاز — يمكن بدء الملاحة لاحقاً دون اتصال.</div>'
-                     : '<div class="warn">⚠️ تعذّر الاتصال بخدمة الطرق — الجزء المعبّد مرسوم كخط مباشر. أعد الحساب عند توفر الإنترنت.</div>');
+      // Several saved unpaved ways end at the destination → compute each and let the user choose.
+      const cands = (to.noApproach || to.trackId) ? [] : Router.findApproachTracks(to);
+      $('#plan-opts').hidden = true;
+      if (cands.length > 1) {
+        const plans = await Promise.all(cands.map(t => Router.plan(from, { ...to, trackId: t.id })));
+        this.options_ = cands.map((t, i) => ({ label: '〰 ' + t.name, plan: plans[i] }));
+        try { this.options_.push({ label: '➖ بعد الطريق المعبّد: خط مباشر إلى الوجهة', plan: await Router.plan(from, { ...to, noApproach: true }) }); } catch (e) {}
+        let best = 0;
+        this.options_.forEach((o, i) => { if (o.plan.durationS < this.options_[best].plan.durationS && o.plan.online) best = i; });
+        this.pick(best);
+      } else {
+        this.options_ = null;
+        this.setResult(await Router.plan(from, to));
+      }
       $('#plan-go').disabled = false;
     } catch (e) {
       sum.innerHTML = '<div class="warn">تعذّر حساب المسار: ' + escapeHtml(e.message) + '</div>';
@@ -3703,6 +3742,7 @@ const Actions = {
     if (S.rec.status === 'idle' || Recorder.pointCount() < 2) { UI.toast(S.rec.status === 'idle' ? 'لا يوجد تسجيل جارٍ — اضغط ● لبدء تسجيل مسار' : 'لا توجد نقاط كافية بعد — تحرّك قليلاً'); return; }
     Recorder.requestStop();
   },
+  'plan-pick'(el) { PlanUI.pick(+el.dataset.i); },
   'trk-edit'(el) {
     const t = findTrack(el.dataset.id); if (!t) return;
     UI.openSheet('sheet-trk-edit');
