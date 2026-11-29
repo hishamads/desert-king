@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.1.2';
+const APP_VERSION = '3.1.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -3811,7 +3811,7 @@ const GPX = {
    * (also pre-cached by the service worker, so it works offline after
    * the first visit). Items already present (same name + within 50 m,
    * or a track with the same name) are skipped, so pressing twice is safe. */
-  BUNDLED: ['./كشتات-حسب-المنطقة.gpx', './طريق-المخيم.gpx'],
+  BUNDLED: ['./كشتات-حسب-المنطقة.gpx'],
 
   async loadBundled(silent) {
     let nt = 0, nw = 0, skipped = 0;
