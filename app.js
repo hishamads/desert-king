@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.2';
+const APP_VERSION = '3.2.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -293,15 +293,30 @@ const Fuel = Poi;      // older code paths
  * off the ground with translateZ, so it has height and you see its back with red tail lights. */
 const Car3D = {
   el: null, car: null,
+  /** One CSS-3D box: roof + 4 walls standing on the ground (z), centred at (x, y). */
+  box(x, y, z, w, l, h, cls, faces) {
+    faces = faces || {};
+    const f = (c, st, inner) => `<i class="c3f ${cls} ${c}" style="${st}">${inner || ''}</i>`;
+    return `<div class="c3g" style="transform:translate3d(${x}px,${y}px,${z}px)">` +
+      f('top', `left:${-w / 2}px;top:${-l / 2}px;width:${w}px;height:${l}px;transform:translateZ(${h}px)`, faces.top) +
+      f('rear', `left:${-w / 2}px;top:${l / 2 - h}px;width:${w}px;height:${h}px;transform-origin:50% 100%;transform:rotateX(-90deg)`, faces.rear) +
+      f('front', `left:${-w / 2}px;top:${-l / 2}px;width:${w}px;height:${h}px;transform-origin:50% 0;transform:rotateX(90deg)`, faces.front) +
+      f('side', `left:${-w / 2}px;top:${-l / 2}px;width:${h}px;height:${l}px;transform-origin:0 50%;transform:rotateY(-90deg)`, faces.side) +
+      f('side', `left:${w / 2 - h}px;top:${-l / 2}px;width:${h}px;height:${l}px;transform-origin:100% 50%;transform:rotateY(90deg)`, faces.side) +
+      '</div>';
+  },
   build() {
     this.el = document.getElementById('car3d'); if (!this.el) return;
-    const slabs = (cls, from, to, step) => { let h = ''; for (let z = from; z <= to; z += step) h += `<i class="${cls}" style="transform:translateZ(${z}px)"></i>`; return h; };
+    const W = 36, L = 70;
+    const wheel = (x, y) => this.box(x, y, 0, 7, 15, 9, 'c3-wh');
     this.el.innerHTML = `<div class="c3"><div class="c3-rot">
       <i class="c3-beam"></i><i class="c3-shadow"></i>
-      ${slabs('c3-body', 2, 11, 1)}<i class="c3-body c3-top" style="transform:translateZ(12px)"></i>
-      ${slabs('c3-cab', 12, 18, 1)}<i class="c3-roof" style="transform:translateZ(19px)"></i>
-      <i class="c3-tail l" style="transform:translateZ(8px)"></i><i class="c3-tail r" style="transform:translateZ(8px)"></i>
-      <i class="c3-head l" style="transform:translateZ(8px)"></i><i class="c3-head r" style="transform:translateZ(8px)"></i>
+      ${wheel(-W / 2 + 3, -L / 2 + 13)}${wheel(W / 2 - 3, -L / 2 + 13)}${wheel(-W / 2 + 3, L / 2 - 13)}${wheel(W / 2 - 3, L / 2 - 13)}
+      ${this.box(0, 0, 4, W, L, 13, 'c3-bd', {
+        rear: '<b class="tl l"></b><b class="tl r"></b><b class="plate"></b>',
+        front: '<b class="hl l"></b><b class="hl r"></b><b class="grill"></b>',
+        top: '<b class="hood"></b>' })}
+      ${this.box(0, 6, 17, W - 6, 34, 11, 'c3-cb', { rear: '<b class="gl"></b>', front: '<b class="gl"></b>', side: '<b class="gl s"></b>', top: '<b class="sunroof"></b>' })}
     </div></div>`;
     this.car = this.el.firstElementChild;
   },
@@ -4730,6 +4745,17 @@ function updateLayerCards() {
 /* Position marker styles («شكل مؤشر موقعي»): dot (classic), arrow (like Google), car (default:
  * headlights shining ahead, red tail lights), motorbike, walking. */
 const ME_STYLES = { car: 'سيارة', arrow: 'سهم', dot: 'نقطة', bike: 'دباب', walk: 'مشي' };
+function setMeStyle(st) {
+  if (!ME_STYLES[st]) return;
+  S.settings.meStyle = st; saveSettings();
+  const ms = document.getElementById('set-mestyle'); if (ms) ms.value = st;
+  syncMePick(); MapView.resetMe();
+  UI.toast('شكل المؤشر: ' + ME_STYLES[st] + (st === 'car' && S.settings.view3d ? ' (ثلاثية الأبعاد)' : ''));
+}
+function syncMePick() {
+  const cur = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
+  document.querySelectorAll('#me-pick button').forEach(b => b.classList.toggle('on', b.dataset.st === cur));
+}
 function meMarkerHtml() {
   const st = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
   const beam = `<defs><linearGradient id="mehb" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff6b0" stop-opacity=".95"/><stop offset="1" stop-color="#fff6b0" stop-opacity="0"/></linearGradient>
@@ -5087,6 +5113,7 @@ const Actions = {
     if (UI._openSheet && UI._openSheet.id === 'sheet-explore') { UI.closeSheet(); return; }
     Explore.open();
   },
+  'me-style'(el) { setMeStyle(el.dataset.st); },
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
   'open-layers'() { updateLayerCards(); syncSettingsForm(); UI.openSheet('sheet-layers'); },
@@ -5194,7 +5221,8 @@ function bindUI() {
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });
   const ms = $('#set-mestyle');
-  if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => { S.settings.meStyle = ms.value; saveSettings(); MapView.resetMe(); }); }
+  if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => setMeStyle(ms.value)); }
+  syncMePick();
   const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
   const pu = $('#btn-poi-update'); if (pu) pu.addEventListener('click', () => Poi.updateNow());
   const rp = $('#set-routepref');
