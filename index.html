@@ -171,12 +171,15 @@
     <p class="hint">إذا لم تتوفر صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها تلقائياً. الرادار يعمل دائماً بدون خرائط.</p>
     <h3 class="sub-h">شكل مؤشر موقعي</h3>
     <div class="me-pick" id="me-pick">
-      <button type="button" data-act="me-style" data-st="car">🚙<span>سيارة</span></button>
+      <button type="button" data-act="me-style" data-st="car">🚗<span>سيدان</span></button>
+      <button type="button" data-act="me-style" data-st="suv">🚙<span>جيب</span></button>
+      <button type="button" data-act="me-style" data-st="pickup">🛻<span>بيك أب</span></button>
       <button type="button" data-act="me-style" data-st="arrow">➤<span>سهم</span></button>
       <button type="button" data-act="me-style" data-st="dot">🔵<span>نقطة</span></button>
       <button type="button" data-act="me-style" data-st="bike">🏍️<span>دباب</span></button>
       <button type="button" data-act="me-style" data-st="walk">🚶<span>مشي</span></button>
     </div>
+    <div class="car-colors" id="car-colors"><button type="button" data-act="car-color" data-c="blue" style="background:#1f63c9" aria-label="أزرق"></button><button type="button" data-act="car-color" data-c="red" style="background:#d8322a" aria-label="أحمر"></button><button type="button" data-act="car-color" data-c="white" style="background:#ffffff" aria-label="أبيض"></button><button type="button" data-act="car-color" data-c="black" style="background:#2a2e34" aria-label="أسود"></button><button type="button" data-act="car-color" data-c="silver" style="background:#b4bcc6" aria-label="فضي"></button><button type="button" data-act="car-color" data-c="green" style="background:#20a35a" aria-label="أخضر"></button><button type="button" data-act="car-color" data-c="yellow" style="background:#f0b400" aria-label="أصفر"></button><button type="button" data-act="car-color" data-c="orange" style="background:#e8590c" aria-label="برتقالي"></button></div>
     <label class="switch-row"><span>🧭 اتجاه الحركة للأعلى (الخريطة والرادار)</span><input type="checkbox" id="set-headingup"></label>
     <p class="hint">العرض الليلي و3D والتكبير حسب السرعة: من ⚙️ الإعدادات ← «العرض والقيادة». الأماكن على الخريطة: ⚙️ الإعدادات ← «الأماكن على الخريطة».</p>
     <h3 class="sub-h">دليل الخطوط</h3>
@@ -344,7 +347,10 @@
         <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>
       </label>
       <label class="fld">شكل مؤشر موقعي على الخريطة
-        <select id="set-mestyle"><option value="car">🚙 سيارة (مصابيح مضاءة)</option><option value="arrow">➤ سهم مثل جوجل</option><option value="dot">🔵 نقطة</option><option value="bike">🏍️ دباب</option><option value="walk">🚶 مشي</option></select>
+        <select id="set-mestyle"><option value="car">🚗 سيدان</option><option value="suv">🚙 جيب</option><option value="pickup">🛻 بيك أب</option><option value="arrow">➤ سهم مثل جوجل</option><option value="dot">🔵 نقطة</option><option value="bike">🏍️ دباب</option><option value="walk">🚶 مشي</option></select>
+      </label>
+      <label class="fld">لون السيارة
+        <select id="set-carcolor"><option value="blue">أزرق</option><option value="red">أحمر</option><option value="white">أبيض</option><option value="black">أسود</option><option value="silver">فضي</option><option value="green">أخضر</option><option value="yellow">أصفر</option><option value="orange">برتقالي</option></select>
       </label>
       <label class="switch-row"><span>🏔️ عرض ثلاثي الأبعاد (مثل وضع القيادة في قوقل)</span><input type="checkbox" id="set-3d"></label>
       <label class="fld">ميلان العرض ثلاثي الأبعاد

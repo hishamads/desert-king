@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.3';
+const APP_VERSION = '3.2.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -291,6 +291,13 @@ const Fuel = Poi;      // older code paths
 /* 3D car («سيارة ثلاثية الأبعاد»): in the tilted view the position marker becomes a real 3D
  * car — a plane that copies the tilted map, holding stacked layers (body, cabin, lights) lifted
  * off the ground with translateZ, so it has height and you see its back with red tail lights. */
+const CAR_COLORS = {      // body, side shade, dark
+  blue: ['#3b8cff', '#1f63c9', '#0c3f93'], red: ['#ff5a4f', '#d8322a', '#8f1712'], white: ['#ffffff', '#d9dee5', '#9aa3ad'],
+  black: ['#4a4f57', '#2a2e34', '#111317'], silver: ['#e3e7ec', '#b4bcc6', '#79838f'], green: ['#3ccf7a', '#20a35a', '#0f6b38'],
+  yellow: ['#ffd43b', '#f0b400', '#a87b00'], orange: ['#ff922b', '#e8590c', '#9c3c06']
+};
+const CAR_COLOR_NAMES = { blue: 'أزرق', red: 'أحمر', white: 'أبيض', black: 'أسود', silver: 'فضي', green: 'أخضر', yellow: 'أصفر', orange: 'برتقالي' };
+
 const Car3D = {
   el: null, car: null,
   /** One CSS-3D box: roof + 4 walls standing on the ground (z), centred at (x, y). */
@@ -305,23 +312,51 @@ const Car3D = {
       f('side', `left:${w / 2 - h}px;top:${-l / 2}px;width:${h}px;height:${l}px;transform-origin:100% 50%;transform:rotateY(90deg)`, faces.side) +
       '</div>';
   },
+  /** Sloped glass / roof cabin (like Google's 3D cars): flat roof between rf..rr, windshield
+   *  hinged at yfb, rear glass hinged at rb, trapezoid side windows. z0 = cabin base height. */
+  cabin(w, yfb, rf, rr, rb, z0, h, glassRear) {
+    const L = rb - yfb, d1 = rf - yfb, d2 = rb - rr;
+    const hw = Math.hypot(d1, h), hr = Math.hypot(d2, h);
+    const aw = Math.atan2(h, d1) * 180 / Math.PI, ar = Math.atan2(h, d2) * 180 / Math.PI;
+    const f = (c, st, inner) => `<i class="c3f c3-cb ${c}" style="${st}">${inner || ''}</i>`;
+    const sideL = `polygon(0px 0px, 0px ${L}px, ${h}px ${rr - yfb}px, ${h}px ${d1}px)`;
+    const sideR = `polygon(${h}px 0px, ${h}px ${L}px, 0px ${rr - yfb}px, 0px ${d1}px)`;
+    return f('wind', `left:${-w / 2}px;top:${yfb}px;width:${w}px;height:${hw}px;transform-origin:50% 0;transform:translateZ(${z0}px) rotateX(${aw}deg)`) +
+      f(glassRear ? 'wind rearg' : 'body-c', `left:${-w / 2}px;top:${rb - hr}px;width:${w}px;height:${hr}px;transform-origin:50% 100%;transform:translateZ(${z0}px) rotateX(${-ar}deg)`) +
+      f('roof', `left:${-w / 2}px;top:${rf}px;width:${w}px;height:${rr - rf}px;transform:translateZ(${z0 + h}px)`) +
+      f('sidew', `left:${-w / 2}px;top:${yfb}px;width:${h}px;height:${L}px;transform-origin:0 50%;transform:translateZ(${z0}px) rotateY(-90deg);clip-path:${sideL};-webkit-clip-path:${sideL}`) +
+      f('sidew', `left:${w / 2 - h}px;top:${yfb}px;width:${h}px;height:${L}px;transform-origin:100% 50%;transform:translateZ(${z0}px) rotateY(90deg);clip-path:${sideR};-webkit-clip-path:${sideR}`);
+  },
   build() {
     this.el = document.getElementById('car3d'); if (!this.el) return;
-    const W = 36, L = 70;
-    const wheel = (x, y) => this.box(x, y, 0, 7, 15, 9, 'c3-wh');
+    const model = S.settings.meStyle === 'pickup' ? 'pickup' : S.settings.meStyle === 'suv' ? 'suv' : 'sedan';
+    const col = CAR_COLORS[S.settings.carColor] || CAR_COLORS.blue;
+    this.el.style.setProperty('--c1', col[0]); this.el.style.setProperty('--c2', col[1]); this.el.style.setProperty('--c3', col[2]);
+    const W = model === 'sedan' ? 34 : 36, L = model === 'sedan' ? 72 : 76, Hb = model === 'suv' ? 15 : 12, zb = 4;
+    const wheel = (x, y) => this.box(x, y, 0, 7, 15, 10, 'c3-wh');
+    const body = this.box(0, 0, zb, W, L, Hb, 'c3-bd', {
+      rear: '<b class="tl l"></b><b class="tl r"></b><b class="plate"></b>',
+      front: '<b class="hl l"></b><b class="hl r"></b><b class="grill"></b>' });
+    let top = '';
+    const zc = zb + Hb, yF = -L / 2;
+    if (model === 'sedan') top = this.cabin(W - 5, yF + 22, yF + 34, yF + 52, yF + 62, zc, 10, true);
+    else if (model === 'suv') top = this.cabin(W - 4, yF + 20, yF + 30, yF + 70, yF + 73, zc, 12, true);
+    else {   // pickup: cab in front, open bed behind
+      top = this.cabin(W - 4, yF + 20, yF + 29, yF + 40, yF + 44, zc, 11, true) +
+        `<i class="c3f c3-bed" style="left:${-W / 2 + 3}px;top:${yF + 46}px;width:${W - 6}px;height:${L - 49}px;transform:translateZ(${zc + 0.3}px)"></i>` +
+        this.box(-W / 2 + 1.5, yF + 46 + (L - 49) / 2, zc, 3, L - 49, 5, 'c3-bd') + this.box(W / 2 - 1.5, yF + 46 + (L - 49) / 2, zc, 3, L - 49, 5, 'c3-bd') +
+        this.box(0, L / 2 - 2, zc, W - 3, 3, 5, 'c3-bd');
+    }
     this.el.innerHTML = `<div class="c3"><div class="c3-rot">
       <i class="c3-beam"></i><i class="c3-shadow"></i>
-      ${wheel(-W / 2 + 3, -L / 2 + 13)}${wheel(W / 2 - 3, -L / 2 + 13)}${wheel(-W / 2 + 3, L / 2 - 13)}${wheel(W / 2 - 3, L / 2 - 13)}
-      ${this.box(0, 0, 4, W, L, 13, 'c3-bd', {
-        rear: '<b class="tl l"></b><b class="tl r"></b><b class="plate"></b>',
-        front: '<b class="hl l"></b><b class="hl r"></b><b class="grill"></b>',
-        top: '<b class="hood"></b>' })}
-      ${this.box(0, 6, 17, W - 6, 34, 11, 'c3-cb', { rear: '<b class="gl"></b>', front: '<b class="gl"></b>', side: '<b class="gl s"></b>', top: '<b class="sunroof"></b>' })}
+      ${wheel(-W / 2 + 3, -L / 2 + 14)}${wheel(W / 2 - 3, -L / 2 + 14)}${wheel(-W / 2 + 3, L / 2 - 14)}${wheel(W / 2 - 3, L / 2 - 14)}
+      ${body}${top}
     </div></div>`;
     this.car = this.el.firstElementChild;
   },
+  rebuild() { this.el = null; this.build(); this.update(); },
   active() {
-    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map && (S.settings.meStyle || 'car') === 'car');
+    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map && ['car', 'pickup', 'suv'].includes(S.settings.meStyle || 'car'));
   },
   update() {
     if (!this.el) this.build(); if (!this.el) return;
@@ -773,7 +808,8 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  meStyle: 'car',    // position marker: car | arrow | dot | bike | walk
+  meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
+  carColor: 'blue',
   natKey: '',        // Saudi National Address (SPL) API subscription key
   voiceVol: 1        // 0.3 … 1
 };
@@ -4744,30 +4780,39 @@ function updateLayerCards() {
 /** Bottom bar: which tab looks active. */
 /* Position marker styles («شكل مؤشر موقعي»): dot (classic), arrow (like Google), car (default:
  * headlights shining ahead, red tail lights), motorbike, walking. */
-const ME_STYLES = { car: 'سيارة', arrow: 'سهم', dot: 'نقطة', bike: 'دباب', walk: 'مشي' };
+const ME_STYLES = { car: 'سيدان', suv: 'جيب', pickup: 'بيك أب', arrow: 'سهم', dot: 'نقطة', bike: 'دباب', walk: 'مشي' };
 function setMeStyle(st) {
   if (!ME_STYLES[st]) return;
   S.settings.meStyle = st; saveSettings();
   const ms = document.getElementById('set-mestyle'); if (ms) ms.value = st;
-  syncMePick(); MapView.resetMe();
-  UI.toast('شكل المؤشر: ' + ME_STYLES[st] + (st === 'car' && S.settings.view3d ? ' (ثلاثية الأبعاد)' : ''));
+  syncMePick(); MapView.resetMe(); Car3D.rebuild();
+  UI.toast('شكل المؤشر: ' + ME_STYLES[st]);
+}
+function setCarColor(c) {
+  if (!CAR_COLORS[c]) return;
+  S.settings.carColor = c; saveSettings(); syncMePick(); MapView.resetMe(); Car3D.rebuild();
 }
 function syncMePick() {
   const cur = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
   document.querySelectorAll('#me-pick button').forEach(b => b.classList.toggle('on', b.dataset.st === cur));
+  const cc = CAR_COLORS[S.settings.carColor] ? S.settings.carColor : 'blue';
+  document.querySelectorAll('#car-colors button').forEach(b => b.classList.toggle('on', b.dataset.c === cc));
+  const cs = document.getElementById('set-carcolor'); if (cs) cs.value = cc;
 }
 function meMarkerHtml() {
-  const st = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
+  let st = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
+  if (st === 'suv' || st === 'pickup') st = 'car';
+  const col = CAR_COLORS[S.settings.carColor] || CAR_COLORS.blue;
   const beam = `<defs><linearGradient id="mehb" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff6b0" stop-opacity=".95"/><stop offset="1" stop-color="#fff6b0" stop-opacity="0"/></linearGradient>
     <radialGradient id="metl"><stop offset="0" stop-color="#ff3030" stop-opacity=".9"/><stop offset="1" stop-color="#ff3030" stop-opacity="0"/></radialGradient></defs>`;
   const svg = {
     car: `<svg viewBox="0 0 70 70" width="70" height="70">${beam}
       <path d="M27 19 L17 0 L33 0 Z" fill="url(#mehb)"/><path d="M43 19 L37 0 L53 0 Z" fill="url(#mehb)"/>
       <ellipse cx="28" cy="56" rx="6" ry="4" fill="url(#metl)"/><ellipse cx="42" cy="56" rx="6" ry="4" fill="url(#metl)"/>
-      <rect x="23.5" y="17" width="23" height="39" rx="8" fill="#1a73e8" stroke="#fff" stroke-width="2.2"/>
+      <rect x="23.5" y="17" width="23" height="39" rx="8" fill="${col[1]}" stroke="#fff" stroke-width="2.2"/>
       <path d="M26.5 27 Q35 23.5 43.5 27 L42 33 Q35 31 28 33 Z" fill="#d6e8ff"/>
       <path d="M28 46 Q35 47.5 42 46 L43 50.5 Q35 52.5 27 50.5 Z" fill="#d6e8ff"/>
-      <rect x="27.5" y="35" width="15" height="9" rx="2" fill="#1559b8"/>
+      <rect x="27.5" y="35" width="15" height="9" rx="2" fill="${col[2]}"/>
       <ellipse cx="28.5" cy="19.3" rx="2.6" ry="1.6" fill="#fffbe0"/><ellipse cx="41.5" cy="19.3" rx="2.6" ry="1.6" fill="#fffbe0"/>
       <rect x="25.5" y="53.2" width="5" height="2.2" rx="1" fill="#ff2020"/><rect x="39.5" y="53.2" width="5" height="2.2" rx="1" fill="#ff2020"/></svg>`,
     bike: `<svg viewBox="0 0 70 70" width="70" height="70">${beam}
@@ -5114,6 +5159,7 @@ const Actions = {
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
+  'car-color'(el) { setCarColor(el.dataset.c); },
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
   'open-layers'() { updateLayerCards(); syncSettingsForm(); UI.openSheet('sheet-layers'); },
