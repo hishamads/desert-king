@@ -4200,10 +4200,14 @@ const Search = {
     this.onlineBusy = true; this.render();
     try {
       // Two official SPL endpoints can resolve a short code; try both (which one your key covers varies).
+      // One call per search (the free plan allows 100/month, 1 per 5 s); results are cached.
       const urls = [
-        'https://apina.address.gov.sa/NationalAddress/GeoCodeByShortAddress/GeoCodeByShortlAddress?format=json&shortaddress=' + encodeURIComponent(code) + '&api_key=' + encodeURIComponent(key),
-        'https://apina.address.gov.sa/NationalAddress/NationalAddressByShortAddress/NationalAddressByShortAddress?format=json&language=' + (LG.ui === 'en' ? 'E' : 'A') + '&page=1&shortaddress=' + encodeURIComponent(code) + '&api_key=' + encodeURIComponent(key)
+        'https://apina.address.gov.sa/NationalAddress/NationalAddressByShortAddress/NationalAddressByShortAddress?format=json&encode=utf8&language=' + (LG.ui === 'en' ? 'E' : 'A') + '&page=1&shortaddress=' + encodeURIComponent(code) + '&api_key=' + encodeURIComponent(key)
       ];
+      const cache = this._natCache || (this._natCache = JSON.parse(localStorage.getItem('natCache') || '{}'));
+      if (cache[code]) { this.online = cache[code]; this.onlineBusy = false; this.render(); return; }
+      if (Date.now() - (this._natLast || 0) < 5200) await new Promise(r => setTimeout(r, 5200 - (Date.now() - this._natLast)));
+      this._natLast = Date.now();
       let r = null, j = null, hasPts = false;
       for (const u of urls) {
         const res = await this.natGet(u, key);
@@ -4224,7 +4228,8 @@ const Search = {
       walk(j);
       const txt = o => [o.BuildingNumber, o.StreetName, o.District, o.City].filter(Boolean).join('، ');
       this.online = pts.slice(0, 5).map(x => ({ name: code, sub: txt(x.o), lat: x.lat, lon: x.lon, icon: '🏠', label: X('العنوان الوطني', 'National Address'), type: 'net', d: 0 }));
-      if (!this.online.length) this.online = [{ name: code, sub: r.status === 401 || r.status === 403 ? X('المفتاح غير صالح', 'Invalid key') : X('لم يُعثر على العنوان', 'Address not found'), lat: 0, lon: 0, icon: '⚠️', label: X('العنوان الوطني', 'National Address'), type: 'nokey', d: 0 }];
+      if (this.online.length) { try { cache[code] = this.online; localStorage.setItem('natCache', JSON.stringify(cache)); } catch (e) {} }
+      if (!this.online.length) this.online = [{ name: code, sub: r.status === 429 ? X('تجاوزت حد الطلبات — حاول بعد قليل', 'Rate limit — try again shortly') : r.status === 401 || r.status === 403 ? X('المفتاح غير صالح', 'Invalid key') : X('لم يُعثر على العنوان', 'Address not found'), lat: 0, lon: 0, icon: '⚠️', label: X('العنوان الوطني', 'National Address'), type: 'nokey', d: 0 }];
     } catch (e) {
       this.online = [{ name: code, sub: X('تعذّر الاتصال بخدمة العنوان الوطني', 'Could not reach the National Address service'), lat: 0, lon: 0, icon: '⚠️', label: X('العنوان الوطني', 'National Address'), type: 'nokey', d: 0 }];
     }
