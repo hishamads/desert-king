@@ -48,6 +48,7 @@
       </div>
       <div class="chips">
         <button class="chip" data-act="wp-open">📍 حفظ الموقع</button>
+        <button class="chip" id="chip-save" data-act="rec-save">💾 حفظ المسار</button>
         <button class="chip" data-act="rec-backtrack-any">↩ العودة على الأثر</button>
         <button class="chip" data-act="dl-open">⬇ حفظ المنطقة</button>
       </div>
@@ -164,6 +165,9 @@
     </div>
     <div class="btn-row" style="margin-top:8px">
       <button class="btn" id="pl-save" data-act="pl-save">📍 حفظ كنقطة</button>
+      <button class="btn" id="pl-photo" data-act="pl-photo" hidden>📷 إضافة صورة</button>
+      <button class="btn btn-danger" id="pl-photo-del" data-act="pl-photo-del" hidden>حذف الصورة</button>
+      <input id="pl-photo-in" type="file" accept="image/*" capture="environment" hidden>
       <button class="btn" data-act="pl-copy">نسخ الإحداثيات</button>
     </div>
   </section>
@@ -195,6 +199,11 @@
         <label class="fld">خط العرض<input id="wp-lat" type="text" inputmode="decimal" class="ltr" required></label>
         <label class="fld">خط الطول<input id="wp-lon" type="text" inputmode="decimal" class="ltr" required></label>
       </div>
+      <div class="fld">📷 صورة للنقطة (اختياري)
+        <input id="wp-photo" type="file" accept="image/*" capture="environment">
+        <img id="wp-photo-prev" class="pl-photo" hidden alt="">
+        <button type="button" class="btn btn-sm" id="wp-photo-clear" data-act="wp-photo-clear" hidden>إزالة الصورة</button>
+      </div>
       <p class="hint" id="wp-hint">الإحداثيات من موقعك الحالي — يمكنك تعديلها يدوياً.</p>
       <div class="btn-row">
         <button type="submit" class="btn btn-primary">حفظ النقطة</button>
@@ -208,6 +217,7 @@
     <div class="sheet-head"><h2>〰 حفظ المسار المسجّل</h2><button class="x" data-act="close-sheet">✕</button></div>
     <form id="save-form" autocomplete="off">
       <label class="fld">اسم المسار<input id="trk-name" type="text" maxlength="60" required></label>
+      <div class="fld">لون المسار<div class="swatches" id="save-colors"></div></div>
       <p class="hint ltr" id="save-summary"></p>
       <label class="switch-row"><span>📍 حفظ نهاية المسار كموقع أيضاً بنفس الاسم</span><input type="checkbox" id="trk-also-place" checked></label>
       <p class="hint">المسار = الخط المرسوم كاملاً. الموقع = نقطة الوصول فقط (تظهر في البحث، و«الاتجاهات» إليها تستخدم هذا المسار تلقائياً).</p>
@@ -215,6 +225,20 @@
         <button type="submit" class="btn btn-primary">حفظ المسار</button>
         <button type="button" class="btn btn-danger" data-act="rec-discard">حذف التسجيل</button>
         <button type="button" class="btn" data-act="close-sheet">متابعة لاحقاً</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 4b2. Edit a saved track: name + colour -->
+  <section class="sheet" id="sheet-trk-edit" aria-label="تحرير المسار">
+    <div class="sheet-head"><h2>✏️ تحرير المسار</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <form id="trk-edit-form" autocomplete="off">
+      <label class="fld">اسم المسار<input id="te-name" type="text" maxlength="60" required></label>
+      <div class="fld">اللون عند اختياره<div class="swatches" id="te-colors"></div></div>
+      <p class="hint">المسار غير المختار يظهر بلون أبيض باهت، وعند الضغط عليه يظهر بلونه.</p>
+      <div class="btn-row">
+        <button type="submit" class="btn btn-primary">حفظ</button>
+        <button type="button" class="btn" data-act="close-sheet">إلغاء</button>
       </div>
     </form>
   </section>

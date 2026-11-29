@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.8.0';
 const TILE_CACHE = 'desertnav-tiles-v1';          // must match sw.js
 const MAX_DOWNLOAD_MB = 500;                      // safety cap per area (estimated size)
 const DEFAULT_CENTER = { lat: 25.9800, lon: 48.6600 }; // camp route area, Urayrah (before first fix)
@@ -90,6 +90,33 @@ const LINE = {
   saved:   { color: '#22d3ee', weight: 4, dash: null },        // previously recorded
   imported:{ color: '#a78bfa', weight: 4, dash: null }         // imported GPX
 };
+
+/** Track colours (shown only for the SELECTED track; the others are drawn off-white). */
+const TRK_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#84cc16'];
+function trkColor(t) {
+  if (t.color) return t.color;
+  let h = 0; for (const ch of String(t.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TRK_COLORS[h % TRK_COLORS.length];
+}
+function swatchesHtml(cur) {
+  return TRK_COLORS.map(c => `<button type="button" class="sw${c === cur ? ' sel' : ''}" data-act="trk-color" data-c="${c}" style="background:${c}" aria-label="لون"></button>`).join('');
+}
+/** Photo → small JPEG data URL (≤ 1000 px) so it stays light in storage. */
+function photoToDataUrl(file, max = 1000) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); };
+    img.src = url;
+  });
+}
 
 /* Region grouping for the waypoint list (order shown to the user). */
 const REGION_ORDER = ['المنطقة الشرقية', 'منطقة الرياض'];
@@ -362,6 +389,7 @@ const Store = {
  * §4 APPLICATION STATE (single source of truth)
  * ===================================================================== */
 const S = {
+  selTrack: null,          // id of the highlighted saved track
   settings: { ...DEFAULT_SETTINGS },
   pos: null,               // latest fix {lat, lon, alt, acc, speed, course, t}
   compassHeading: null,    // smoothed magnetic heading from sensors
@@ -709,10 +737,11 @@ const Recorder = {
     $('#trk-name').value = `مسار ${fmtDate(S.rec.startTime)}`;
     $('#save-summary').textContent =
       `${fmtDist(S.rec.distance)} · ${fmtDuration(this.elapsed())} · ${this.pointCount()} pts`;
+    const sc = $('#save-colors'); sc.innerHTML = swatchesHtml(TRK_COLORS[S.tracks.length % TRK_COLORS.length]); sc.dataset.val = TRK_COLORS[S.tracks.length % TRK_COLORS.length];
     UI.openSheet('sheet-save');
   },
 
-  async save(name, alsoPlace) {
+  async save(name, alsoPlace, color) {
     const r = S.rec;
     const segments = r.segments.filter(s => s.length > 0);
     if (segments.reduce((n, s) => n + s.length, 0) < 2) {
@@ -722,8 +751,9 @@ const Recorder = {
     const track = {
       id: r.id, name: name || `مسار ${fmtDate(r.startTime)}`,
       created: r.startTime, segments, distance: r.distance,
-      durationMs: r.elapsedMs, imported: false, visible: true
+      durationMs: r.elapsedMs, imported: false, visible: true, color: color || undefined
     };
+    S.selTrack = track.id;
     await Store.put('tracks', track);
     S.tracks.push(track);
     this.discard(true);
@@ -765,6 +795,7 @@ const Recorder = {
     fab.querySelector('.tb-ico').textContent = r.status === 'recording' ? '❚❚' : paused ? '▶' : '●';
     $('#btn-rec-lbl').textContent = r.status === 'recording' ? 'إيقاف مؤقت' : paused ? 'استئناف' : 'تسجيل';
     $('#btn-stop').disabled = idle;
+    const cs = $('#chip-save'); if (cs) cs.classList.toggle('on', !idle);
     $('#rs-toggle').textContent = r.status === 'recording' ? '⏸ إيقاف مؤقت' : '▶ استئناف';
     $('#rec-panel').hidden = idle;
     if (!idle) {
@@ -792,7 +823,10 @@ const Waypoints = {
          <span>${c.icon}</span>${c.label}</button>`).join('');
   },
 
+  photo: null,
+
   openForm(atLat, atLon) {
+    this.photo = null; $('#wp-photo').value = ''; $('#wp-photo-prev').hidden = true; $('#wp-photo-clear').hidden = true;
     const p = atLat != null ? null : S.pos;
     const n = S.waypoints.length + 1;
     $('#wp-name').value = `${CATS[this.selectedCat].label} ${n}`;
@@ -829,7 +863,7 @@ const Waypoints = {
     const wp = {
       id: uid(),
       name: $('#wp-name').value.trim() || CATS[this.selectedCat].label,
-      cat: this.selectedCat, lat, lon,
+      cat: this.selectedCat, lat, lon, photo: this.photo || undefined,
       alt: S.pos && S.pos.alt != null ? Math.round(S.pos.alt) : null,
       created: Date.now()
     };
@@ -1664,6 +1698,7 @@ const MapView = {
 
     // Manual dragging disables follow mode.
     this.map.on('dragstart', () => setFollow(false));
+    this.map.on('click', () => { if (S.selTrack) { S.selTrack = null; this.renderTracks(); } });
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
     this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 25000; });
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
@@ -1848,24 +1883,36 @@ const MapView = {
     Radar.draw();
     if (!this.map) return;
     this.trkLayer.clearLayers();
-    for (const t of S.tracks) {
-      if (!t.visible) continue;
-      const latlngs = t.segments.map(s => s.map(p => [p[0], p[1]]));
-      const st = t.imported ? LINE.imported : LINE.saved;
-      L.polyline(latlngs, { color: st.color, weight: st.weight, opacity: .9 })
-        .bindPopup(this.trackPopup(t))
+    // Off-white when not selected; the selected track gets its own colour, a thick white casing and end markers.
+    const list = S.tracks.filter(t => t.visible).sort((x, y) => (x.id === S.selTrack) - (y.id === S.selTrack));
+    for (const t of list) {
+      const latlngs = t.segments.map(sg => sg.map(p => [p[0], p[1]]));
+      const sel = t.id === S.selTrack;
+      if (sel) {
+        L.polyline(latlngs, { color: '#fff', weight: 10, opacity: .95, interactive: false }).addTo(this.trkLayer);
+        L.polyline(latlngs, { color: trkColor(t), weight: 6, opacity: 1, interactive: false }).addTo(this.trkLayer);
+      } else {
+        L.polyline(latlngs, { color: '#1f2933', weight: 5, opacity: .35, interactive: false }).addTo(this.trkLayer);
+        L.polyline(latlngs, { color: '#ece9df', weight: 3, opacity: .95, interactive: false }).addTo(this.trkLayer);
+      }
+      // Wide invisible line = easy to tap.
+      L.polyline(latlngs, { color: '#000', weight: 22, opacity: 0, bubblingMouseEvents: false })
+        .on('click', e => { L.DomEvent.stopPropagation(e); S.selTrack = t.id; this.renderTracks(); L.popup().setLatLng(e.latlng).setContent(this.trackPopup(t)).openOn(this.map); })
         .addTo(this.trkLayer);
-      const first = t.segments[0][0];
-      const lastSeg = t.segments[t.segments.length - 1];
-      const last = lastSeg[lastSeg.length - 1];
-      L.marker([first[0], first[1]], { icon: L.divIcon({ className: '', html: '<div class="trk-end s"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false }).addTo(this.trkLayer);
-      L.marker([last[0], last[1]], { icon: L.divIcon({ className: '', html: '<div class="trk-end e"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false }).addTo(this.trkLayer);
+      if (sel) {
+        const first = t.segments[0][0];
+        const lastSeg = t.segments[t.segments.length - 1];
+        const last = lastSeg[lastSeg.length - 1];
+        L.marker([first[0], first[1]], { icon: L.divIcon({ className: '', html: '<div class="trk-end s"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false }).addTo(this.trkLayer);
+        L.marker([last[0], last[1]], { icon: L.divIcon({ className: '', html: '<div class="trk-end e"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false }).addTo(this.trkLayer);
+      }
     }
   },
 
   trackPopup(t) {
-    return `<b>${escapeHtml(t.name)}</b><br><span class="ltr">${fmtDist(t.distance)}</span>
+    return `<b><i class="trk-dot" style="background:${trkColor(t)}"></i>${escapeHtml(t.name)}</b><br><span class="ltr">${fmtDist(t.distance)}</span>
       <div class="pop-actions">
+        <button class="btn btn-sm" data-act="trk-edit" data-id="${t.id}">✏️ تحرير</button>
         <button class="btn btn-sm" data-act="trk-follow" data-id="${t.id}">اتبع المسار</button>
         <button class="btn btn-sm" data-act="trk-back" data-id="${t.id}">عودة على الأثر</button>
         <button class="btn btn-sm" data-act="trk-start" data-id="${t.id}">إلى البداية</button>
@@ -2445,10 +2492,14 @@ const Place = {
       meta += `<div class="pl-dist"><b class="ltr">${fmtDist(d)}</b> · <span class="ltr">${Math.round(b)}°</span> ${cardinal(b)} <small>(خط مستقيم)</small></div>`;
     }
     meta += `<div class="pl-coords ltr">${i.lat.toFixed(6)}, ${i.lon.toFixed(6)}<br>${toDMS(i.lat, true)}  ${toDMS(i.lon, false)}</div>`;
+    if (w && w.photo) meta += `<img class="pl-photo" src="${w.photo}" data-act="photo-zoom" alt="">`;
     if (w && w.note) meta += `<div class="pl-note">${escapeHtml(w.note)}</div>`;
     if (w && Router.findApproachTrack(w)) meta += '<div class="pl-note">〰 لها مسار غير معبّد محفوظ — «الاتجاهات» تستخدمه تلقائياً</div>';
     $('#pl-meta').innerHTML = meta;
     $('#pl-save').hidden = !!w;
+    $('#pl-photo').hidden = !w;
+    $('#pl-photo').textContent = w && w.photo ? '📷 تغيير الصورة' : '📷 إضافة صورة';
+    $('#pl-photo-del').hidden = !(w && w.photo);
     UI._keepPin = true;                  // re-opening the card must not drop the new pin
     UI.openSheet('sheet-place');
   },
@@ -3368,7 +3419,7 @@ const Lists = {
     const item = w => {
       const c = CATS[w.cat] || CATS.other;
       return `<div class="item">
-        <div class="item-top"><span class="item-ico">${c.icon}</span><span class="item-title">${escapeHtml(w.name)}</span>${verifyBadge(w)}</div>
+        <div class="item-top"><span class="item-ico">${c.icon}</span><span class="item-title">${escapeHtml(w.name)}</span>${verifyBadge(w)}${w.photo ? `<img class="item-thumb" src="${w.photo}" data-act="photo-zoom" alt="">` : ''}</div>
         <div class="item-meta">${c.label}${this.rel(w.lat, w.lon)}<br><span class="ltr">${w.lat.toFixed(6)}, ${w.lon.toFixed(6)}</span>${w.note ? `<br><span class="wp-note">${escapeHtml(w.note)}</span>` : ''}</div>
         <div class="item-actions">
           <button class="btn btn-sm btn-go" data-act="wp-route" data-id="${w.id}">🚗 طريق</button>
@@ -3390,11 +3441,12 @@ const Lists = {
       const pts = t.segments.reduce((n, s) => n + s.length, 0);
       const st = t.segments[0][0];
       return `<div class="item">
-        <div class="item-top"><span class="item-ico">${t.imported ? '📥' : '〰'}</span>
+        <div class="item-top"><i class="trk-dot" style="background:${trkColor(t)}"></i><span class="item-ico">${t.imported ? '📥' : '〰'}</span>
           <span class="item-title">${escapeHtml(t.name)}</span>${t.imported ? '<span class="tag">مستورد</span>' : ''}</div>
         <div class="item-meta"><span class="ltr">${fmtDist(t.distance)}</span> · <span class="ltr">${fmtDuration(t.durationMs)}</span> · ${pts} نقطة · ${fmtDate(t.created)}
           <br>البداية${this.rel(st[0], st[1]) || ': —'}</div>
         <div class="item-actions">
+          <button class="btn btn-sm" data-act="trk-edit" data-id="${t.id}">✏️ تحرير الاسم واللون</button>
           <button class="btn btn-sm btn-primary" data-act="trk-back" data-id="${t.id}">↩ عودة على الأثر</button>
           <button class="btn btn-sm" data-act="trk-follow" data-id="${t.id}">اتبع المسار</button>
           <button class="btn btn-sm" data-act="trk-start" data-id="${t.id}">إلى البداية</button>
@@ -3647,8 +3699,30 @@ const Actions = {
   },
 
   /* ----- tracks ----- */
-  'trk-back'(el) { const t = findTrack(el.dataset.id); if (t) { Guide.setTrack('↩ ' + t.name, t.segments, true); MapView.map && MapView.map.closePopup(); } },
-  'trk-follow'(el) { const t = findTrack(el.dataset.id); if (t) { Guide.setTrack('〰 ' + t.name, t.segments, false); MapView.map && MapView.map.closePopup(); } },
+  'rec-save'() {
+    if (S.rec.status === 'idle' || Recorder.pointCount() < 2) { UI.toast(S.rec.status === 'idle' ? 'لا يوجد تسجيل جارٍ — اضغط ● لبدء تسجيل مسار' : 'لا توجد نقاط كافية بعد — تحرّك قليلاً'); return; }
+    Recorder.requestStop();
+  },
+  'trk-edit'(el) {
+    const t = findTrack(el.dataset.id); if (!t) return;
+    UI.openSheet('sheet-trk-edit');
+    $('#te-name').value = t.name; $('#te-name').dataset.id = t.id;
+    const c = trkColor(t); $('#te-colors').innerHTML = swatchesHtml(c); $('#te-colors').dataset.val = c;
+    MapView.map && MapView.map.closePopup();
+  },
+  'trk-color'(el) {
+    const box = el.parentElement; box.dataset.val = el.dataset.c;
+    box.querySelectorAll('.sw').forEach(b => b.classList.toggle('sel', b === el));
+  },
+  'photo-zoom'(el) { el.classList.toggle('big'); },
+  'wp-photo-clear'() { Waypoints.photo = null; $('#wp-photo').value = ''; $('#wp-photo-prev').hidden = true; $('#wp-photo-clear').hidden = true; },
+  'pl-photo'() { $('#pl-photo-in').click(); },
+  async 'pl-photo-del'() {
+    const w = Place.cur && Place.cur.w; if (!w) return;
+    delete w.photo; await Store.put('waypoints', w); Place.render(); Lists.render();
+  },
+  'trk-back'(el) { const t = findTrack(el.dataset.id); if (t) { S.selTrack = t.id; MapView.renderTracks(); Guide.setTrack('↩ ' + t.name, t.segments, true); MapView.map && MapView.map.closePopup(); } },
+  'trk-follow'(el) { const t = findTrack(el.dataset.id); if (t) { S.selTrack = t.id; MapView.renderTracks(); Guide.setTrack('〰 ' + t.name, t.segments, false); MapView.map && MapView.map.closePopup(); } },
   'trk-start'(el) {
     const t = findTrack(el.dataset.id);
     if (!t) return;
@@ -3660,7 +3734,8 @@ const Actions = {
     const t = findTrack(el.dataset.id);
     if (!t) return;
     UI.closeSheet();
-    if (!t.visible) { t.visible = true; Store.put('tracks', t); MapView.renderTracks(); }
+    if (!t.visible) { t.visible = true; Store.put('tracks', t); }
+    S.selTrack = t.id; MapView.renderTracks();
     const pts = t.segments.flat();
     if (S.view === 'map' && MapView.map) MapView.fitPoints(pts.map(p => [p[0], p[1]]));
     else { setFollow(false); Radar.center = { lat: pts[0][0], lon: pts[0][1] }; Radar.draw(); }
@@ -3797,10 +3872,31 @@ function bindUI() {
   $('#wp-form').addEventListener('submit', e => { e.preventDefault(); Waypoints.saveFromForm(); });
   $('#save-form').addEventListener('submit', async e => {
     e.preventDefault();
-    await Recorder.save($('#trk-name').value.trim(), $('#trk-also-place').checked);
+    await Recorder.save($('#trk-name').value.trim(), $('#trk-also-place').checked, $('#save-colors').dataset.val);
     UI.closeSheet();
   });
 
+  $('#trk-edit-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const t = findTrack($('#te-name').dataset.id); if (!t) return;
+    t.name = $('#te-name').value.trim() || t.name;
+    t.color = $('#te-colors').dataset.val || t.color;
+    await Store.put('tracks', t);
+    S.selTrack = t.id;
+    MapView.renderTracks(); Lists.render(); UI.closeSheet();
+    UI.toast('✅ تم حفظ التعديل');
+  });
+  $('#wp-photo').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    try { Waypoints.photo = await photoToDataUrl(f); $('#wp-photo-prev').src = Waypoints.photo; $('#wp-photo-prev').hidden = false; $('#wp-photo-clear').hidden = false; }
+    catch (x) { UI.toast('تعذّرت قراءة الصورة'); }
+  });
+  $('#pl-photo-in').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0]; e.target.value = '';
+    const w = Place.cur && Place.cur.w; if (!f || !w) return;
+    try { w.photo = await photoToDataUrl(f); await Store.put('waypoints', w); Place.render(); Lists.render(); UI.toast('📷 تم حفظ الصورة'); }
+    catch (x) { UI.toast('تعذّرت قراءة الصورة'); }
+  });
   $('#gpx-input').addEventListener('change', e => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -3917,7 +4013,7 @@ let _wpBackupT = null;
 function scheduleWpBackup() {
   clearTimeout(_wpBackupT);
   _wpBackupT = setTimeout(() => {
-    try { localStorage.setItem(WP_BACKUP_KEY, JSON.stringify(S.waypoints)); } catch (e) {}
+    try { localStorage.setItem(WP_BACKUP_KEY, JSON.stringify(S.waypoints.map(({ photo, ...r }) => r))); } catch (e) {}
   }, 300);
 }
 
