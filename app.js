@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.2.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -172,6 +172,22 @@ const Poi = {
     if (!ok) UI.toast('تعذّر التنزيل — حاول لاحقاً');
   },
 
+  /** «تحديث الأماكن الآن» — only when the user asks; runs in the background (you can keep
+   *  using the map), fresh from OpenStreetMap, falling back to the copy on the site. */
+  async updateNow() {
+    if (this.loading.update) return;
+    if (navigator.onLine === false) { UI.toast('التحديث يحتاج إنترنت'); return; }
+    this.loading.update = true; this.refreshUI();
+    UI.toast('🔄 جارٍ تحديث الأماكن في الخلفية — يمكنك متابعة استخدام الخريطة', 4500);
+    const sets = ['core'];
+    if (['supermarket', 'grocery', 'cafe'].some(k => this.has(k))) sets.push('extra');
+    let ok = 0;
+    for (const set of sets) if ((await this.fromOverpass(set, false)) || (await this.loadFile(set, true))) ok++;
+    this.loading.update = false; this.refreshUI();
+    const n = Object.keys(POI_KINDS).reduce((a, k) => a + this.count(k), 0);
+    UI.toast(ok ? `✓ تم تحديث الأماكن (${n.toLocaleString('ar')} مكان)` : 'تعذّر التحديث — حاول لاحقاً', 4500);
+  },
+
   /** Fallback: build a set straight from OpenStreetMap. */
   async fromOverpass(set, loud) {
     if (navigator.onLine === false) return false;
@@ -249,6 +265,12 @@ const Poi = {
     if (h) {
       const nc = ['fuel', 'hospital', 'hc', 'clinic', 'pharmacy'].reduce((a, k) => a + this.count(k), 0);
       h.textContent = nc ? `المدمجة: ${nc.toLocaleString('ar')} مكان على الجهاز — تعمل بدون إنترنت.` : 'جارٍ تجهيز الأماكن المدمجة…';
+    }
+    const bu = document.getElementById('btn-poi-update');
+    if (bu) {
+      bu.disabled = !!this.loading.update;
+      const t = Math.max(this.t.core || 0, this.t.extra || 0);
+      bu.textContent = this.loading.update ? '⏳ جارٍ التحديث في الخلفية…' : '🔄 تحديث الأماكن الآن' + (t ? ` (آخر تحديث ${new Date(t).toLocaleDateString('ar-SA-u-ca-gregory')})` : '');
     }
     const bx = document.getElementById('btn-poi-extra');
     if (bx) {
@@ -5137,6 +5159,7 @@ function bindUI() {
   const ms = $('#set-mestyle');
   if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => { S.settings.meStyle = ms.value; saveSettings(); MapView.resetMe(); }); }
   const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
+  const pu = $('#btn-poi-update'); if (pu) pu.addEventListener('click', () => Poi.updateNow());
   const rp = $('#set-routepref');
   if (rp) { rp.value = S.settings.routePref || 'fastest'; rp.addEventListener('change', () => { S.settings.routePref = rp.value; saveSettings(); }); }
   const rs = $('#set-routesrc');
