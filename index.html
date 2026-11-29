@@ -300,10 +300,27 @@
         <span>التحويل التلقائي للرادار عند غياب الخرائط</span>
         <input type="checkbox" id="set-autoradar">
       </label>
+      <h3 class="sub-h">حساب المسار</h3>
+      <label class="fld">🛣️ تفضيل المسار
+        <select id="set-routepref">
+          <option value="fastest">الأسرع (افتراضي — مثل قوقل)</option>
+          <option value="shortest">الأقصر مسافة</option>
+          <option value="avoid_hw">تجنّب الطرق السريعة</option>
+          <option value="prefer_hw">تفضيل الطرق السريعة</option>
+        </select>
+      </label>
+      <label class="fld">🌐 مصدر الحساب
+        <select id="set-routesrc">
+          <option value="auto">تلقائي — عبر الإنترنت إن وُجد، وإلا على الجهاز</option>
+          <option value="offline">دائماً على الجهاز (بدون إنترنت)</option>
+        </select>
+      </label>
       <label class="switch-row">
-        <span>إعادة حساب المسار تلقائياً عند الخروج منه (الطرق المعبّدة)</span>
+        <span>🔄 إعادة حساب المسار تلقائياً عند الخروج منه</span>
         <input type="checkbox" id="set-reroute">
       </label>
+      <p class="hint" id="roads-hint">شبكة الطرق للحساب بدون إنترنت (حوالي 40 ميجا) — تشمل الطرق السريعة والرئيسية والفرعية والريفية؛ الشوارع السكنية داخل الأحياء غير مشمولة، والاتجاه الواحد غير معروف.</p>
+      <button class="btn btn-block" type="button" id="btn-roads-dl">⬇ حفظ شبكة الطرق للحساب بدون إنترنت</button>
       <h3 class="sub-h">العرض والقيادة</h3>
       <label class="fld">🌙 العرض الليلي
         <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>

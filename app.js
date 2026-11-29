@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '2.9.7';
+const APP_VERSION = '3.0.0';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -1430,7 +1430,7 @@ const Guide = {
     // Entering the unpaved part: suggest recording (only on request — never automatic).
     const kind = this.currentKind();
     // Off a PAVED route → recalculate automatically (needs internet). Unpaved/direct: only the off-route alert.
-    t.canReroute = !!(t.isPlan && t.dest && kind === 'road' && S.settings.autoReroute && navigator.onLine !== false);
+    t.canReroute = !!(t.isPlan && t.dest && kind === 'road' && S.settings.autoReroute && (navigator.onLine !== false || OfflineRouter.available()));
     if (t.canReroute && t.offTrack > 70) t.offN = (t.offN || 0) + 1; else t.offN = 0;
     if (t.canReroute && t.offN >= 3 && !t.rerouting && Date.now() - (t.lastReroute || 0) > 20000) this.reroute();
 
@@ -1875,11 +1875,25 @@ const Router = {
 
     const roadGoal = offPts ? { lat: offPts[0][0], lon: offPts[0][1] } : to;
     let road = null;
-    try { road = await this.osrm(from, roadGoal); }
-    catch (e) { online = false; console.warn('routing failed', e); }
+    // Route preference (settings): fastest (default, like Google), shortest, avoid / prefer motorways.
+    // The internet router only does «fastest»; the other choices, and any trip without
+    // internet, use the offline road network bundled with the map.
+    const pref = S.settings.routePref || 'fastest';
+    const src = S.settings.routeSource || 'auto';
+    this._lastPref = pref; this._lastOffline = false;
+    if (src === 'auto' && pref === 'fastest' && navigator.onLine !== false) {
+      try { road = await this.osrm(from, roadGoal); }
+      catch (e) { console.warn('online routing failed', e); }
+    }
+    if (!road) {
+      try { road = await OfflineRouter.route(from, roadGoal, pref); }
+      catch (e) { console.warn('offline routing failed', e); }
+    }
+    if (!road) online = false;
 
     if (road && road.pts.length > 1) {
       roadDuration = road.duration;
+      this._lastPref = pref; this._lastOffline = !!road.offline;
       if (road.snapStart > 40) parts.push({ kind: 'direct', pts: [[from.lat, from.lon], road.pts[0]] });
       parts.push({ kind: 'road', pts: road.pts, steps: road.steps });
       const end = road.pts[road.pts.length - 1];
@@ -1926,8 +1940,257 @@ const Router = {
     return {
       name: to.name, from: { lat: from.lat, lon: from.lon, name: from.name }, to: { lat: to.lat, lon: to.lon, name: to.name, trackId: to.trackId, noApproach: to.noApproach },
       pts, segKind, steps, parts: parts.map(p => ({ kind: p.kind, pts: p.pts })),
-      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), online, created: Date.now()
+      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), online, created: Date.now(),
+      pref: this._lastPref || S.settings.routePref || 'fastest', offlineRoad: !!this._lastOffline
     };
+  }
+};
+
+
+/* =========================================================================
+ * Offline road routing — a road network of the Kingdom (motorways down to
+ * unclassified rural roads) extracted from the bundled vector map, routed on
+ * the device with A*. Profiles: fastest (default, like Google), shortest,
+ * avoid motorways, prefer motorways. Used when there is no internet, or always
+ * for the non-default profiles. One-way streets are not known (map limitation).
+ * ========================================================================= */
+const OfflineRouter = {
+  KEY: '__roads', g: null, loading: null,
+  SPEED: [110, 90, 70, 60, 50, 40],                    // km/h by class: motorway … unclassified
+  CELL: 4096,                                          // spatial index cell (≈ 4.4 km)
+  available() { return !!this.g; },
+
+  async fetchBuf() {
+    // APK: bundled file. Web: saved copy (IndexedDB) or download once.
+    try { const rec = await Vector.get(this.KEY); if (rec && rec.buf) return rec.buf; } catch (e) {}
+    const r = await fetch('./vector/roads.bin');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = await r.arrayBuffer();
+    if (!window.AndroidApp) { try { await Vector.put({ name: this.KEY, buf, t: Date.now() }); } catch (e) {} }
+    return buf;
+  },
+  async saved() { if (window.AndroidApp) return true; try { const rec = await Vector.get(this.KEY); return !!(rec && rec.buf); } catch (e) { return false; } },
+
+  load() {
+    if (this.g) return Promise.resolve(this.g);
+    if (this.loading) return this.loading;
+    this.loading = (async () => {
+      const buf = await this.fetchBuf();
+      const h = new DataView(buf, 0, 32);
+      if (h.getUint32(0, true) !== 0x47524b44) throw new Error('bad roads file');
+      const nN = h.getUint32(8, true), nE = h.getUint32(12, true), nG = h.getUint32(16, true), nNm = h.getUint32(20, true), nmB = h.getUint32(24, true);
+      let o = 32;
+      const xy = new Int32Array(buf, o, 2 * nN); o += 8 * nN;
+      const ea = new Uint32Array(buf, o, nE); o += 4 * nE;
+      const eb = new Uint32Array(buf, o, nE); o += 4 * nE;
+      const el = new Float32Array(buf, o, nE); o += 4 * nE;
+      const en = new Uint32Array(buf, o, nE); o += 4 * nE;
+      const go = new Uint32Array(buf, o, nE); o += 4 * nE;
+      const gc = new Uint16Array(buf, o, nE); o += 2 * nE;
+      const ec = new Uint8Array(buf, o, nE); o += nE;
+      const ef = new Uint8Array(buf, o, nE); o += nE;
+      o += (4 - (o % 4)) % 4;
+      const geom = new Int16Array(buf, o, 2 * nG); o += 4 * nG;
+      o += (4 - (o % 4)) % 4;
+      const names = new TextDecoder().decode(new Uint8Array(buf, o, nmB)).split('\n');
+      // adjacency (CSR)
+      const deg = new Uint32Array(nN + 1);
+      for (let e = 0; e < nE; e++) { deg[ea[e]]++; deg[eb[e]]++; }
+      const adjOff = new Uint32Array(nN + 1);
+      for (let i = 0; i < nN; i++) adjOff[i + 1] = adjOff[i] + deg[i];
+      const fill = adjOff.slice(0, nN), adj = new Uint32Array(2 * nE);
+      for (let e = 0; e < nE; e++) { adj[fill[ea[e]]++] = e; adj[fill[eb[e]]++] = e; }
+      // spatial index: one entry per (edge, cell) along each road
+      const C = this.CELL, keys = [];
+      const tmp = new Float64Array(1 << 16); let tn = 0;
+      const out = [];
+      for (let e = 0; e < nE; e++) {
+        let x = xy[2 * ea[e]], y = xy[2 * ea[e] + 1], last = -1;
+        const push = (px, py) => { const k = ((px / C) | 0) * 16384 + ((py / C) | 0); if (k !== last) { out.push(k * 2097152 + e); last = k; } };
+        push(x, y);
+        for (let k = 0, s = go[e]; k < gc[e]; k++, s++) { x += geom[2 * s]; y += geom[2 * s + 1]; push(x, y); }
+        push(xy[2 * eb[e]], xy[2 * eb[e] + 1]);
+      }
+      const idx = Float64Array.from(out); idx.sort();
+      this.g = { nN, nE, xy, ea, eb, el, en, go, gc, ec, ef, geom, names, adjOff, adj, idx,
+                 dist: new Float64Array(nN + 2), seen: new Int32Array(nN + 2), prevE: new Int32Array(nN + 2), prevN: new Int32Array(nN + 2), stamp: 0 };
+      return this.g;
+    })();
+    this.loading.catch(() => { this.loading = null; });
+    return this.loading;
+  },
+
+  // --- coordinates (global Web-Mercator units at z13 × 4096) ---
+  N: Math.pow(2, 25),
+  toXY(lat, lon) {
+    const s = Math.sin(lat * Math.PI / 180);
+    return [(lon + 180) / 360 * this.N, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * this.N];
+  },
+  toLL(x, y) {
+    const n = Math.PI - 2 * Math.PI * y / this.N;
+    return [180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))), x / this.N * 360 - 180];
+  },
+  mpu(y) { const lat = this.toLL(0, y)[0]; return 40075016.686 / this.N * Math.cos(lat * Math.PI / 180); },
+
+  /** Polyline of an edge in global units, from node a to node b. */
+  edgePts(e) {
+    const g = this.g; let x = g.xy[2 * g.ea[e]], y = g.xy[2 * g.ea[e] + 1];
+    const p = [[x, y]];
+    for (let k = 0, s = g.go[e]; k < g.gc[e]; k++, s++) { x += g.geom[2 * s]; y += g.geom[2 * s + 1]; p.push([x, y]); }
+    p.push([g.xy[2 * g.eb[e]], g.xy[2 * g.eb[e] + 1]]);
+    return p;
+  },
+
+  /** Nearest road point to (lat, lon): { e, seg, t, px, py, d (m), fromA (m), toB (m) }. */
+  snap(lat, lon) {
+    const g = this.g, [X, Y] = this.toXY(lat, lon), C = this.CELL, cx = (X / C) | 0, cy = (Y / C) | 0, m = this.mpu(Y);
+    let best = null;
+    const lower = k => { let lo = 0, hi = g.idx.length; const v = k * 2097152; while (lo < hi) { const mid = (lo + hi) >> 1; if (g.idx[mid] < v) lo = mid + 1; else hi = mid; } return lo; };
+    for (let r = 0; r <= 6; r++) {
+      const cand = new Set();
+      for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+        const k = (cx + i) * 16384 + (cy + j);
+        for (let q = lower(k); q < g.idx.length && Math.floor(g.idx[q] / 2097152) === k; q++) cand.add(g.idx[q] % 2097152);
+      }
+      for (const e of cand) {
+        const p = this.edgePts(e);
+        let acc = 0;
+        for (let s = 0; s < p.length - 1; s++) {
+          const [ax, ay] = p[s], [bx, by] = p[s + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+          const t = L2 > 0 ? Math.max(0, Math.min(1, ((X - ax) * dx + (Y - ay) * dy) / L2)) : 0;
+          const qx = ax + t * dx, qy = ay + t * dy, d = Math.hypot(X - qx, Y - qy) * m, sl = Math.sqrt(L2) * m;
+          if (!best || d < best.d) best = { e, seg: s, t, px: qx, py: qy, d, fromA: acc + t * sl };
+          acc += sl;
+        }
+        if (best && best.e === e) best.total = acc;
+      }
+      if (best && best.d < (r + 0.5) * C * m) break;     // nothing nearer can be in farther rings
+    }
+    if (best) {
+      if (best.total == null) { const p = this.edgePts(best.e); let a = 0; for (let s = 0; s < p.length - 1; s++) a += Math.hypot(p[s + 1][0] - p[s][0], p[s + 1][1] - p[s][1]) * m; best.total = a; }
+      const scale = this.g.el[best.e] / (best.total || 1);       // match stored length
+      best.fromA *= scale; best.toB = this.g.el[best.e] - best.fromA;
+    }
+    return best;
+  },
+
+  profile(pref) {
+    const sp = this.SPEED;
+    const mult = c => pref === 'avoid_hw' ? (c <= 1 ? 4 : 1) : pref === 'prefer_hw' ? (c <= 1 ? 0.7 : c >= 4 ? 1.3 : 1) : 1;
+    if (pref === 'shortest') return { cost: (e, g) => g.el[e] * (g.ef[e] ? 1.05 : 1), h: 1 };
+    const maxV = Math.max(...sp) / 3.6, minMult = pref === 'prefer_hw' ? 0.7 : 1;
+    return {
+      cost: (e, g) => { const c = g.ec[e]; const v = sp[c] * (g.ef[e] ? 0.6 : 1) / 3.6; return g.el[e] / v * mult(c); },
+      h: minMult / maxV
+    };
+  },
+
+  /** Road route a → b. Returns the same shape as Router.osrm(). */
+  async route(a, b, pref = 'fastest') {
+    const g = await this.load();
+    const sa = this.snap(a.lat, a.lon), sb = this.snap(b.lat, b.lon);
+    if (!sa || !sb) throw new Error('no road nearby');
+    const P = this.profile(pref);
+    const S0 = g.nN, G0 = g.nN + 1;            // virtual start / goal nodes
+    const stamp = ++g.stamp;
+    const get = v => g.seen[v] === stamp ? g.dist[v] : Infinity;
+    const set = (v, d, pe, pn) => { g.seen[v] = stamp; g.dist[v] = d; g.prevE[v] = pe; g.prevN[v] = pn; };
+    const [gx, gy] = [sb.px, sb.py], mG = this.mpu(gy);
+    const H = v => { const x = v === S0 ? sa.px : g.xy[2 * v], y = v === S0 ? sa.py : g.xy[2 * v + 1]; return Math.hypot(x - gx, y - gy) * mG * P.h; };
+    // heap of [f, node]
+    const hf = [], hn = [];
+    const push = (f, n) => { let i = hf.length; hf.push(f); hn.push(n); while (i > 0) { const p = (i - 1) >> 1; if (hf[p] <= f) break; hf[i] = hf[p]; hn[i] = hn[p]; i = p; } hf[i] = f; hn[i] = n; };
+    const pop = () => { const n = hn[0], lf = hf.pop(), ln = hn.pop(); if (hf.length) { let i = 0; const L = hf.length; while (true) { let c = 2 * i + 1; if (c >= L) break; if (c + 1 < L && hf[c + 1] < hf[c]) c++; if (hf[c] >= lf) break; hf[i] = hf[c]; hn[i] = hn[c]; i = c; } hf[i] = lf; hn[i] = ln; } return n; };
+    const frac = (e, part) => P.cost(e, g) * part / (g.el[e] || 1);
+    set(S0, 0, -1, -1);
+    // start: onto both ends of the snapped edge
+    const A0 = g.ea[sa.e], B0 = g.eb[sa.e];
+    set(A0, frac(sa.e, sa.fromA), sa.e, S0); push(get(A0) + H(A0), A0);
+    if (B0 !== A0) { set(B0, frac(sa.e, sa.toB), sa.e, S0); push(get(B0) + H(B0), B0); }
+    // same edge: direct along it
+    if (sa.e === sb.e) set(G0, frac(sa.e, Math.abs(sb.fromA - sa.fromA)), sa.e, S0);
+    let iter = 0;
+    while (hf.length) {
+      const f = hf[0], u = pop();
+      if (u === G0) break;
+      if (f > get(G0)) break;
+      const du = get(u);
+      if (f - H(u) > du + 1e-6) continue;
+      if (++iter > 3e6) break;
+      // reached an end of the goal edge?
+      if (u === g.ea[sb.e] || u === g.eb[sb.e]) {
+        const d = du + frac(sb.e, u === g.ea[sb.e] ? sb.fromA : sb.toB);
+        if (d < get(G0)) { set(G0, d, sb.e, u); push(d, G0); }
+      }
+      for (let k = g.adjOff[u]; k < g.adjOff[u + 1]; k++) {
+        const e = g.adj[k], v = g.ea[e] === u ? g.eb[e] : g.ea[e];
+        const nd = du + P.cost(e, g);
+        if (nd < get(v)) { set(v, nd, e, u); push(nd + H(v), v); }
+      }
+    }
+    if (get(G0) === Infinity) throw new Error('no road route');
+    // rebuild the path: list of [edge, fromNode]
+    const chain = []; let v = G0;
+    while (v !== S0) { chain.push([g.prevE[v], g.prevN[v], v]); v = g.prevN[v]; }
+    chain.reverse();
+    const ptsXY = [[sa.px, sa.py]]; const legs = [];      // legs: {e, startIdx}
+    for (const [e, from, to] of chain) {
+      let p = this.edgePts(e);
+      const forward = (from === S0) ? (to === g.eb[e] || (to === G0 && sb.fromA >= sa.fromA)) : (from === g.ea[e]);
+      if (!forward) p = p.slice().reverse();
+      if (from === S0 || to === G0) {
+        // partial edge: cut between the snapped point(s)
+        const cut = (pp, snapPt, keepAfter) => {
+          let bi = 0, bd = Infinity;
+          for (let i = 0; i < pp.length - 1; i++) { const [ax, ay] = pp[i], [bx, by] = pp[i + 1]; const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy; const t = L2 ? Math.max(0, Math.min(1, ((snapPt[0] - ax) * dx + (snapPt[1] - ay) * dy) / L2)) : 0; const d = Math.hypot(ax + t * dx - snapPt[0], ay + t * dy - snapPt[1]); if (d < bd) { bd = d; bi = i; } }
+          return keepAfter ? [snapPt].concat(pp.slice(bi + 1)) : pp.slice(0, bi + 1).concat([snapPt]);
+        };
+        if (from === S0) p = cut(p, [sa.px, sa.py], true);
+        if (to === G0) p = cut(p, [sb.px, sb.py], false);
+      }
+      legs.push({ e, at: ptsXY.length - 1 });
+      for (let i = 1; i < p.length; i++) ptsXY.push(p[i]);
+    }
+    // distances, duration, instructions
+    const pts = ptsXY.map(q => this.toLL(q[0], q[1]));
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    let duration = 0;
+    legs.forEach((L, i) => {
+      const end = i + 1 < legs.length ? legs[i + 1].at : pts.length - 1, len = cum[end] - cum[L.at];
+      const c = g.ec[L.e]; duration += len / (this.SPEED[c] * (g.ef[L.e] ? 0.6 : 1) / 3.6);
+    });
+    const nm = e => g.names[g.en[e]] || '';
+    const brg = (i, j) => bearing(pts[i][0], pts[i][1], pts[j][0], pts[j][1]);
+    const steps = [{ rel: 0, text: '', type: 'depart', m: { type: 'depart' }, nm: legs.length ? nm(legs[0].e) : '' }];
+    for (let i = 1; i < legs.length; i++) {
+      const at = legs[i].at, e0 = legs[i - 1].e, e1 = legs[i].e;
+      if (at <= 0 || at >= pts.length - 1 || cum[at] < 40 || cum[cum.length - 1] - cum[at] < 20) continue;
+      let ia = at - 1; while (ia > 0 && cum[at] - cum[ia] < 15) ia--;
+      let ib = at + 1; while (ib < pts.length - 1 && cum[ib] - cum[at] < 15) ib++;
+      let turn = ((brg(at, ib) - brg(ia, at)) + 540) % 360 - 180;    // + right, − left
+      const n0 = nm(e0), n1 = nm(e1), link0 = g.ef[e0], link1 = g.ef[e1];
+      const big = Math.abs(turn) >= 35, renamed = n1 && n1 !== n0;
+      let type = null;
+      if (!link0 && link1 && g.ec[e0] <= 1) type = 'off ramp';
+      else if (link0 && !link1 && g.ec[e1] <= 1) type = 'merge';
+      else if (!link0 && link1) type = 'on ramp';
+      else if (big) type = 'turn';
+      else if (renamed && g.ec[e1] !== g.ec[e0]) type = 'continue';
+      if (!type) continue;
+      if (type === 'turn' && n1 && n1 === n0 && Math.abs(turn) < 60) continue;          // a bend of the same road
+      const lastS = steps[steps.length - 1];
+      if (type === 'continue' && (cum[at] - lastS.rel < 150 || n1 === lastS.nm)) continue;
+      const a = Math.abs(turn), side = turn > 0 ? 'right' : 'left';
+      const modifier = a > 165 ? 'uturn' : a >= 120 ? 'sharp ' + side : a >= 60 ? side : a >= 25 ? 'slight ' + side : 'straight';
+      const st = { maneuver: { type, modifier }, name: n1 };
+      steps.push({ rel: cum[at], text: Router.stepText(st), type, m: { type, modifier }, nm: n1 });
+    }
+    steps.push({ rel: cum[cum.length - 1], text: '', type: 'arrive', m: { type: 'arrive' }, nm: '' });
+    steps[0].text = Router.stepText({ maneuver: { type: 'depart' }, name: steps[0].nm });
+    steps[steps.length - 1].text = Router.stepText({ maneuver: { type: 'arrive' } });
+    return { pts, distance: cum[cum.length - 1], duration, steps, snapStart: sa.d, snapEnd: sb.d, offline: true };
   }
 };
 
@@ -2022,8 +2285,9 @@ const PlanUI = {
     sum.innerHTML =
       `<div>الطول: <b class="ltr">${fmtDist(plan.roadM + plan.offM)}</b> · الوقت التقريبي: <b class="ltr">${fmtDuration(plan.durationS * 1000)}</b></div>` +
       `<div><i class="lg road"></i> معبّد: <span class="ltr">${fmtDist(plan.roadM)}</span> &nbsp; <i class="lg off"></i> غير معبّد: <span class="ltr">${fmtDist(plan.offM)}</span></div>` +
+      `<div class="muted" style="font-size:13px">طريقة الحساب: ${({ fastest: 'الأسرع', shortest: 'الأقصر', avoid_hw: 'تجنّب الطرق السريعة', prefer_hw: 'تفضيل الطرق السريعة' })[plan.pref || 'fastest']}${plan.offlineRoad ? ' · محسوب على الجهاز بدون إنترنت' : ''}</div>` +
       (plan.online ? '<div class="warn">✓ حُفظ المسار على الجهاز — يمكن بدء الملاحة لاحقاً دون اتصال.</div>'
-                   : '<div class="warn">⚠️ تعذّر الاتصال بخدمة الطرق — الجزء المعبّد مرسوم كخط مباشر. أعد الحساب عند توفر الإنترنت.</div>');
+                   : '<div class="warn">⚠️ لم يُعثر على طريق معبّد — الجزء المعبّد مرسوم كخط مباشر.</div>');
   },
 
   /** Choice list shown when more than one unpaved way leads to the destination. */
@@ -4455,6 +4719,21 @@ function bindUI() {
   if (fz) {
     fz.checked = S.settings.showFuel !== false;
     fz.addEventListener('change', e => { S.settings.showFuel = e.target.checked; saveSettings(); if (e.target.checked && !Fuel.pts) Fuel.fetch(true); Fuel.draw(); });
+  }
+  const rp = $('#set-routepref');
+  if (rp) { rp.value = S.settings.routePref || 'fastest'; rp.addEventListener('change', () => { S.settings.routePref = rp.value; saveSettings(); }); }
+  const rs = $('#set-routesrc');
+  if (rs) { rs.value = S.settings.routeSource || 'auto'; rs.addEventListener('change', () => { S.settings.routeSource = rs.value; saveSettings(); }); }
+  const rdl = $('#btn-roads-dl');
+  if (rdl) {
+    const upd = async () => { if (await OfflineRouter.saved()) { rdl.textContent = '✓ شبكة الطرق محفوظة على الجهاز'; rdl.disabled = !!window.AndroidApp; } };
+    upd();
+    rdl.addEventListener('click', async () => {
+      if (navigator.onLine === false && !window.AndroidApp) { UI.toast('يحتاج إنترنت أول مرة'); return; }
+      rdl.disabled = true; rdl.textContent = '⏳ جارٍ التحميل…';
+      try { await OfflineRouter.load(); UI.toast('✓ شبكة الطرق جاهزة — الحساب يعمل بدون إنترنت'); } catch (e) { UI.toast('تعذّر تحميل شبكة الطرق'); }
+      rdl.disabled = false; upd();
+    });
   }
   const tl = $('#set-tilt');
   if (tl) { tl.value = String([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58); tl.addEventListener('change', () => { S.settings.tilt = +tl.value; saveSettings(); View3D.apply(); }); }
