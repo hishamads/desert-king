@@ -5,7 +5,31 @@
   <!-- viewport-fit=cover lets the app draw under the iPhone notch / home bar;
        safe-area insets in style.css keep controls out of those zones. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <script>/* Polyfills for old Android WebViews (e.g. Chrome 79 in car head units) */
+  (function(){
+    if (typeof AbortSignal !== 'undefined' && !AbortSignal.prototype.throwIfAborted) {
+      AbortSignal.prototype.throwIfAborted = function () {
+        if (this.aborted) { var r = this.reason; if (r === undefined) { try { r = new DOMException('This operation was aborted', 'AbortError'); } catch (e) { r = new Error('AbortError'); r.name = 'AbortError'; } } throw r; }
+      };
+    }
+    if (typeof AbortSignal !== 'undefined' && !AbortSignal.timeout) {
+      AbortSignal.timeout = function (ms) { var c = new AbortController(); setTimeout(function () { c.abort(); }, ms); return c.signal; };
+    }
+    if (typeof AbortSignal !== 'undefined' && !AbortSignal.any) {
+      AbortSignal.any = function (sigs) { var c = new AbortController(); sigs.forEach(function (s) { if (s.aborted) c.abort(); else s.addEventListener('abort', function () { c.abort(); }); }); return c.signal; };
+    }
+    if (!Array.prototype.at) Object.defineProperty(Array.prototype, 'at', { value: function (n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return this[n]; }, configurable: true, writable: true });
+    if (!String.prototype.at) Object.defineProperty(String.prototype, 'at', { value: function (n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return this.charAt(n) || undefined; }, configurable: true, writable: true });
+    if (!Object.hasOwn) Object.hasOwn = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+    if (!String.prototype.replaceAll) String.prototype.replaceAll = function (a, b) { return typeof a === 'string' ? this.split(a).join(b) : this.replace(a, b); };
+    if (!Array.prototype.findLast) Array.prototype.findLast = function (f, t) { for (var i = this.length - 1; i >= 0; i--) if (f.call(t, this[i], i, this)) return this[i]; };
+    if (typeof structuredClone === 'undefined') window.structuredClone = function (v) { return JSON.parse(JSON.stringify(v)); };
+  })();</script>
+  <script>/* APK car fix: set the real layout width before the first layout */
+  (function(){try{if(window.AndroidApp&&AndroidApp.renderMode&&AndroidApp.renderMode()==='vp'){var d=AndroidApp.webSize().split('x'),w=+d[0];
+    if(w>0){document.querySelector('meta[name=viewport]').content='width='+Math.round(w/(window.devicePixelRatio||1))+', user-scalable=no, viewport-fit=cover';}}}catch(e){}})();</script>
   <meta name="theme-color" content="#ffffff">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="color-scheme" content="light">
 
   <!-- iOS "Add to Home Screen" behaviour -->
@@ -71,6 +95,7 @@
       <button class="fab" data-act="open-layers" aria-label="طبقات الخريطة">
         <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 3 2 8.5 12 14l10-5.5L12 3zm-7.6 9.6L2 14l10 5.5L22 14l-2.4-1.4L12 16.8l-7.6-4.2z" fill="currentColor"/></svg>
       </button>
+      <button class="fab fab-3d" id="btn-3d" data-act="view3d-toggle" aria-label="عرض ثلاثي الأبعاد">3D</button>
       <button class="fab fab-compass" id="btn-hup" data-act="headingup-toggle" aria-label="البوصلة: الشمال أو اتجاه الحركة للأعلى"><svg id="cmp-needle" viewBox="0 0 24 24" width="30" height="30"><path d="M12 2 15.2 12H8.8z" fill="#ea4335"/><path d="M12 22 8.8 12h6.4z" fill="#9aa0a6"/><circle cx="12" cy="12" r="1.6" fill="#fff"/></svg></button>
     </div>
 
@@ -144,6 +169,7 @@
     </div>
     <p class="hint">إذا لم تتوفر صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها تلقائياً. الرادار يعمل دائماً بدون خرائط.</p>
     <label class="switch-row"><span>🧭 اتجاه الحركة للأعلى (الخريطة والرادار)</span><input type="checkbox" id="set-headingup"></label>
+    <p class="hint">العرض الليلي و3D ومحطات الوقود والتكبير حسب السرعة: من ⚙️ الإعدادات ← «العرض والقيادة».</p>
     <h3 class="sub-h">دليل الخطوط</h3>
     <div id="legend" class="legend-list">
       <div class="lg-row"><i class="lg road"></i>طريق معبّد (مخطط)</div>
@@ -278,10 +304,24 @@
         <span>إعادة حساب المسار تلقائياً عند الخروج منه (الطرق المعبّدة)</span>
         <input type="checkbox" id="set-reroute">
       </label>
+      <h3 class="sub-h">العرض والقيادة</h3>
+      <label class="fld">🌙 العرض الليلي
+        <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>
+      </label>
+      <label class="switch-row"><span>🏔️ عرض ثلاثي الأبعاد (مثل وضع القيادة في قوقل)</span><input type="checkbox" id="set-3d"></label>
+      <label class="fld">ميلان العرض ثلاثي الأبعاد
+        <select id="set-tilt"><option value="50">خفيف</option><option value="58">متوسط</option><option value="64">قوي</option></select>
+      </label>
       <label class="switch-row">
-        <span>تكبير وتصغير الخريطة حسب السرعة أثناء الملاحة</span>
+        <span>🔍 تكبير وتصغير الخريطة حسب سرعة السيارة</span>
         <input type="checkbox" id="set-autozoom">
       </label>
+      <label class="fld">سرعة استجابة التكبير التلقائي
+        <select id="set-zpace"><option value="calm">هادئ (أقل تغيير)</option><option value="normal">عادي</option><option value="fast">سريع</option></select>
+      </label>
+      <label class="switch-row"><span>⛽ محطات الوقود على الخريطة</span><input type="checkbox" id="set-fuel"></label>
+      <p class="hint" id="fuel-hint"></p>
+      <button class="btn btn-block" type="button" id="btn-fuel-refresh">⛽ تحديث محطات الوقود الآن</button>
       <button class="btn btn-block" data-act="compass-enable">🧭 تفعيل / معايرة البوصلة</button>
     </div>
 
@@ -299,6 +339,10 @@
       </label>
       <label class="fld">لغة التطبيق
         <select id="set-ulang"><option value="ar">العربية</option><option value="en">English</option></select>
+      </label>
+      <button class="btn btn-block" id="btn-render" type="button">🖥️ طريقة العرض (لشاشة السيارة)</button>
+      <label class="fld">حجم الواجهة (للشاشات الكبيرة)
+        <select id="set-uiscale"><option value="0">تلقائي</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="1.75">175%</option><option value="2">200%</option></select>
       </label>
       <button class="btn btn-block" data-act="voice-test">🔈 تجربة الصوت</button>
       <p id="voice-hint" class="muted" style="font-size:12px;margin:6px 0 0"></p>
@@ -334,8 +378,15 @@
         <button class="btn" data-act="export-all">⬇ تصدير الكل</button>
       </div>
     </div>
+    <div class="menu-group" id="install-box">
+      <h3>تثبيت على أندرويد</h3>
+      <button class="btn btn-primary btn-block" data-act="app-install" id="btn-install">📲 تثبيت التطبيق على الجهاز</button>
+      <p class="hint" id="install-hint">من Chrome على أندرويد: اضغط «تثبيت التطبيق» أو من قائمة ⋮ اختر «تثبيت التطبيق / Add to Home screen». يظهر بعدها في قائمة التطبيقات ويعمل بدون إنترنت.</p>
+    </div>
     <button class="btn btn-block" data-act="app-update">🔄 تحديث التطبيق الآن</button>
     <p class="hint center">يجلب أحدث إصدار. نقاطك ومساراتك والخرائط المحمّلة تبقى كما هي.</p>
+    <button class="btn btn-block" type="button" id="btn-maptest">🧪 فحص الخريطة المضمّنة</button>
+    <p class="hint ltr" id="maptest-out" style="white-space:pre-wrap;font-size:11px"></p>
     <p class="hint center" id="app-version"></p>
   </section>
 
@@ -412,6 +463,28 @@
       </ul>
       <button class="btn btn-primary btn-big" data-act="start">ابدأ الملاحة</button>
       <p class="hint" id="start-hint"></p>
+      <div id="rm-box" hidden style="position:fixed;top:0;left:0;right:0;z-index:10000;background:rgba(255,248,230,.96);padding:6px;text-align:center;box-shadow:0 2px 8px #0003">
+        <p class="hint" style="margin:0 0 3px;font-size:12px">طريقة العرض (مؤقت للتجربة):</p>
+        <div id="rm-grid" style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px">
+          <button class="btn" type="button" data-rm="hw">١ عادي</button>
+          <button class="btn" type="button" data-rm="cfg">٢ تحديث الإعدادات</button>
+          <button class="btn" type="button" data-rm="late">٣ تأخير العرض</button>
+          <button class="btn" type="button" data-rm="sw">٤ رسم برمجي</button>
+          <button class="btn" type="button" data-rm="swcfg">٥ برمجي + إعدادات</button>
+          <button class="btn" type="button" data-rm="vp">٦ عرض موسّع</button>
+        </div>
+        <p class="hint" style="margin:4px 0 3px;font-size:12px">اتجاه الشاشة:</p>
+        <div id="or-grid" style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px">
+          <button class="btn" type="button" data-or="0">أفقي</button>
+          <button class="btn" type="button" data-or="8">أفقي معكوس</button>
+          <button class="btn" type="button" data-or="-1">تلقائي</button>
+          <button class="btn" type="button" data-or="1">طولي</button>
+          <button class="btn" type="button" data-or="5">بدون حساس</button>
+          <button class="btn" type="button" data-or="3">مثل النظام</button>
+        </div>
+        <button class="btn" type="button" id="btn-grid" style="margin-top:4px;width:100%;min-height:34px;padding:4px">📐 شبكة قياس (صوّرها وأرسلها)</button>
+        <p class="hint" id="rm-diag" style="direction:ltr;font-size:11px;margin-top:6px"></p>
+      </div>
     </div>
   </div>
 

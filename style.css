@@ -40,7 +40,7 @@ html, body {
   -webkit-text-size-adjust: 100%;
   -webkit-user-select: none; user-select: none;
 }
-body { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
+body { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 button { font-family: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
 input, select { font-family: inherit; -webkit-user-select: text; user-select: text; }
 [hidden] { display: none !important; }
@@ -51,7 +51,7 @@ input, select { font-family: inherit; -webkit-user-select: text; user-select: te
 
 /* ---------------- Stage: full-screen map / radar ---------------- */
 #stage { position: relative; flex: 1; overflow: hidden; }
-#map, #radar { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map, #radar { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; }
 #radar { touch-action: none; display: none; background: #05080b; }
 body.view-radar #radar { display: block; }
 body.view-radar #map { visibility: hidden; }
@@ -207,10 +207,10 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 .tab-btn.active .tb-ico { background: #d3e3fd; }
 
 /* ---------------- Sheets ---------------- */
-.backdrop { position: fixed; inset: 0; background: rgba(32, 33, 36, .35); z-index: 1500; }
+.backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(32, 33, 36, .35); z-index: 1500; }
 .sheet {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 1600;
-  max-height: 86dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  max-height: 86vh; max-height: 86dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
   background: var(--card); border-radius: 20px 20px 0 0;
   padding: 8px calc(var(--sar) + 16px) calc(var(--sab) + 18px) calc(var(--sal) + 16px);
   transform: translateY(105%); transition: transform .22s ease-out; visibility: hidden;
@@ -218,7 +218,7 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 }
 .sheet::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 2px auto 8px; }
 .sheet.open { transform: translateY(0); visibility: visible; }
-.sheet-tall { height: 86dvh; }
+.sheet-tall { height: 86vh; height: 86dvh; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .sheet-head h2 { font-size: 20px; margin: 0; }
 .x { font-size: 20px; color: var(--muted); padding: 6px 10px; border-radius: 50%; }
@@ -335,7 +335,7 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 
 /* ---------------- Start screen & toast ---------------- */
 .start-overlay {
-  position: fixed; inset: 0; z-index: 3000;
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 3000;
   background: linear-gradient(180deg, #fdf6e3 0%, #f3e2b8 55%, #e3c27e 100%);
   display: flex; align-items: center; justify-content: center;
   padding: calc(var(--sat) + 24px) 24px calc(var(--sab) + 24px);
@@ -358,7 +358,6 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 body.guiding .toast { bottom: calc(var(--sab) + 130px); }
 
 @media (max-height: 520px) {           /* landscape phones */
-  .chips { display: none; }
   .fab-right { top: calc(var(--sat) + 70px); }
   .rec-pill { top: calc(var(--sat) + 70px); }
 }
@@ -417,7 +416,7 @@ html.lang-en .switch-row input:checked::after { left: 23px; right: auto; }
 .chip.on { background: #fee2e2; border-color: #ef4444; color: #b91c1c; font-weight: 700; }
 .pl-photo { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: 12px; margin: 8px 0; }
 .item-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; margin-inline-start: auto; }
-.pl-photo.big, .item-thumb.big { position: fixed; inset: 0; z-index: 3000; width: 100vw; height: 100vh; max-height: none; object-fit: contain; background: #000; border-radius: 0; margin: 0; }
+.pl-photo.big, .item-thumb.big { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 3000; width: 100vw; height: 100vh; max-height: none; object-fit: contain; background: #000; border-radius: 0; margin: 0; }
 
 /* choice of unpaved way */
 .plan-opts { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -425,3 +424,85 @@ html.lang-en .switch-row input:checked::after { left: 23px; right: auto; }
 .po { text-align: start; border: 2px solid var(--line); background: #fff; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
 .po small { color: var(--muted); font-size: 12px; }
 .po.sel { border-color: var(--blue); background: #e8f0fe; }
+/* ===== Android tablets (≥ 768px wide): side-docked sheets, narrower top bar ===== */
+@media (min-width: 768px) {
+  .sheet {
+    left: auto; right: calc(var(--sar) + 12px); bottom: 12px;
+    width: min(480px, 46vw); border-radius: 20px;
+    box-shadow: 0 4px 24px rgba(60, 64, 67, .3);
+  }
+  .sheet-tall { height: auto; max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px); }
+  .sheet::before { display: none; }
+  .btn, .tab-btn { min-height: 48px; }
+}
+@media (min-width: 1024px) {
+  .topbar { left: auto; width: 720px; }
+}
+
+/* ===== UI zoom for big screens (set by UIScale → --uiz). Map is not zoomed. ===== */
+:root { --uiz: 1; }
+html.uiz #topbar, html.uiz #rec-panel, html.uiz .fab-col, html.uiz .bl-col,
+html.uiz #guide, html.uiz #guide-bottom, html.uiz #toolbar, html.uiz .sheet,
+html.uiz .toast, html.uiz .start-overlay > * { zoom: var(--uiz); }
+html.uiz .sheet { max-height: calc(86vh / var(--uiz)); max-height: calc(86dvh / var(--uiz)); }
+@media (min-width: 768px) {
+  html.uiz .sheet { width: min(480px, 46vw / var(--uiz)); max-height: calc(100vh / var(--uiz) - 120px); max-height: calc(100dvh / var(--uiz) - 120px); }
+}
+@media (min-width: 1024px) {
+  html.uiz .topbar { width: min(720px, 60vw / var(--uiz)); }
+}
+
+#rm-box .btn { min-height: 34px; padding: 4px 2px; font-size: 12px; line-height: 1.2; }
+
+.fuel-ic { font-size: 18px; line-height: 26px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.35); border: 2px solid #e8590c; }
+
+/* phones in landscape: compact the button columns so they never overlap */
+@media (orientation: landscape) and (max-height: 480px) {
+  .fab-col, .bl-col { zoom: .8; }
+}
+
+/* ===== Old Android WebViews (Chrome < 84, e.g. car head units): no flex "gap" ===== */
+@supports not (inset: 0) {
+  .top-row > * + *, .chips > * + *, .badges > * + *, .btn-row > * + *, .tabs > * + *,
+  .item-top > * + *, .item-actions > * + *, .switch-row > * + *, .lg-row > * + *,
+  .pop-actions > * + *, .srch-item > * + *, .swatches > * + * { margin-right: 8px; }
+  html[dir=ltr] .top-row > * + *, html[dir=ltr] .chips > * + *, html[dir=ltr] .btn-row > * + *,
+  html[dir=ltr] .tabs > * + *, html[dir=ltr] .item-actions > * + *, html[dir=ltr] .pop-actions > * + * { margin-right: 0; margin-left: 8px; }
+  .fab-col > * + * { margin-top: 12px; }
+  .fld > * + *, .plan-opts > * + *, .layer-card > * + * { margin-top: 4px; }
+  .btn-row > *, .item-actions > *, .pop-actions > *, .swatches > * { margin-bottom: 6px; }
+}
+
+/* ===== 3D tilted driving view (real perspective with a vanishing point, like Google Maps) ===== */
+#stage.v3d { perspective: var(--persp, 700px); perspective-origin: 50% 35%; }
+#stage.v3d #map {
+  top: -150%; height: 250%; left: -75%; right: auto; bottom: auto; width: 250%;
+  transform-origin: 50% 100%;
+  transform: rotateX(var(--tilt, 58deg));
+}
+#stage.v3d::after {           /* sky / haze toward the horizon */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 26%;
+  background: linear-gradient(to bottom, #cfdde9 0%, rgba(207,221,233,.9) 35%, rgba(207,221,233,0) 100%);
+  pointer-events: none; z-index: 400;
+}
+.fab-3d { font-weight: 800; font-size: 15px; color: var(--ink); }
+.fab-3d.on { background: #1a73e8; color: #fff; }
+
+/* ===== Night mode ===== */
+html.night {
+  --bg: #15191e; --card: #22272e; --ink: #e8eaed; --muted: #9aa0a6; --line: #3c4148;
+  --shadow: 0 1px 3px rgba(0,0,0,.6), 0 4px 8px 3px rgba(0,0,0,.35);
+  color-scheme: dark;
+}
+html.night .fld input, html.night .fld select, html.night .cat, html.night .rec-stats div,
+html.night .plan-summary, html.night .pl-coords, html.night .srch-input, html.night .po,
+html.night .fld input:focus, html.night .fld select:focus, html.night .srch-input:focus { background: #2b3139; color: var(--ink); }
+html.night .wp-ico, html.night .fuel-ic { background: #2b3139; }
+html.night .tab-btn.active .tb-ico { background: #2d4a73; }
+html.night .leaflet-container { background: #1b1f24; }
+/* raster maps at night: satellite dimmed, street/terrain maps inverted to dark */
+html.night .leaflet-tile-pane { filter: brightness(.62) contrast(1.05); }
+html.night.map-street .leaflet-tile-pane { filter: invert(.92) hue-rotate(180deg) brightness(.9) contrast(.9); }
+html.night.map-vec .leaflet-tile-pane { filter: none; }
+html.night #stage.v3d::after { background: linear-gradient(to bottom, #0d1117 0%, rgba(13,17,23,.85) 45%, rgba(13,17,23,0) 100%); }
+html.night .leaflet-control-attribution { background: rgba(34,39,46,.8); color: #9aa0a6; }

@@ -29,7 +29,388 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '2.8.1';
+const APP_VERSION = '2.9.6';
+
+
+/* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
+(function () {
+  if (!window.AndroidApp || !AndroidApp.speak) return;   // WebView's own speechSynthesis is a silent stub
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; this.lang = 'ar-SA'; this.rate = 1; this.pitch = 1; this.volume = 1; this.voice = null; };
+  const voices = [{ name: 'Android عربي', lang: 'ar-SA', localService: true, default: true }, { name: 'Android English', lang: 'en-US', localService: true, default: false }];
+  const shim = {
+    pending: false, speaking: false, paused: false,
+    getVoices() { return voices; },
+    speak(u) {
+      if (!u || !(u.volume > 0) || !String(u.text || '').trim()) return;
+      try { AndroidApp.speak(String(u.text), (u.voice && u.voice.lang) || u.lang || 'ar-SA', +u.rate || 1, +u.pitch || 1, +u.volume); } catch (e) {}
+      if (typeof u.onend === 'function') setTimeout(() => u.onend({}), 400 + String(u.text).length * 70);
+    },
+    cancel() { try { AndroidApp.stopSpeak(); } catch (e) {} },
+    pause() {}, resume() {},
+    addEventListener(t, f) { if (t === 'voiceschanged') setTimeout(f, 300); },
+    removeEventListener() {}
+  };
+  try { Object.defineProperty(window, 'speechSynthesis', { value: shim, configurable: true, writable: true }); } catch (e) { window.speechSynthesis = shim; }
+})();
+
+
+
+/* =========================================================================
+ * Fuel stations — shown on the map by default. All stations in Saudi Arabia
+ * (OpenStreetMap, amenity=fuel) are downloaded once when online (~1 MB),
+ * kept in IndexedDB and drawn offline afterwards; refreshed every 30 days.
+ * ========================================================================= */
+const Fuel = {
+  KEY: '__fuel', pts: null, t: 0, loading: false, group: null,
+  on() { return S.settings.showFuel !== false; },
+
+  async init() {
+    try { const rec = await Vector.get(this.KEY); if (rec && rec.pts) { this.pts = rec.pts; this.t = rec.t || 0; } } catch (e) {}
+    if (MapView.map) {
+      if (!MapView.map.getPane('fuel')) { const pn = MapView.map.createPane('fuel'); pn.style.zIndex = 450; }
+      this.group = L.layerGroup().addTo(MapView.map);
+      MapView.map.on('moveend zoomend', () => this.draw());
+    }
+    this.draw();
+    const stale = !this.pts || Date.now() - this.t > 30 * 864e5;
+    if (stale && this.on()) setTimeout(() => this.fetch(), 4000);
+    addEventListener('online', () => { if (!this.pts && this.on()) this.fetch(); });
+  },
+
+  async fetch(manual) {
+    if (this.loading) return;
+    if (navigator.onLine === false) { if (manual) UI.toast('تحميل محطات الوقود يحتاج إنترنت أول مرة'); return; }
+    this.loading = true;
+    if (manual) UI.toast('⛽ جارٍ تحميل محطات الوقود…', 4000);
+    const q = '[out:csv(::lat,::lon,name,"name:ar",brand;false;"|")][timeout:180];'
+      + 'area["ISO3166-1"="SA"][admin_level=2]->.a;(node["amenity"="fuel"](area.a);way["amenity"="fuel"](area.a););out center;';
+    for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter']) {
+      try {
+        const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!r.ok) continue;
+        const pts = [];
+        for (const line of (await r.text()).split('\n')) {
+          const a = line.split('|'); const la = parseFloat(a[0]), lo = parseFloat(a[1]);
+          if (!isFinite(la) || !isFinite(lo)) continue;
+          pts.push([Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5, (a[3] || a[2] || '').trim(), (a[4] || '').trim()]);
+        }
+        if (pts.length < 100) continue;
+        this.pts = pts; this.t = Date.now();
+        try { await Vector.put({ name: this.KEY, pts, t: this.t }); } catch (e) {}
+        this.loading = false; this.draw(); this.refreshUI();
+        UI.toast(`⛽ تم حفظ ${pts.length.toLocaleString('ar')} محطة وقود — تظهر على الخريطة بدون إنترنت`, 4000);
+        return;
+      } catch (e) {}
+    }
+    this.loading = false;
+    if (manual) UI.toast('تعذّر تحميل محطات الوقود — حاول لاحقاً');
+  },
+
+  draw() {
+    const m = MapView.map; if (!m || !this.group) return;
+    this.group.clearLayers();
+    if (!this.on() || !this.pts || S.view !== 'map') return;
+    const z = m.getZoom(); if (z < 9) return;
+    const b = m.getBounds().pad(0.2);
+    const big = z >= 13, max = big ? 400 : 1500;
+    let n = 0;
+    for (const p of this.pts) {
+      if (!b.contains([p[0], p[1]])) continue;
+      if (++n > max) break;
+      const mk = big
+        ? L.marker([p[0], p[1]], { pane: 'fuel', icon: L.divIcon({ className: 'fuel-ic', html: '⛽', iconSize: [26, 26], iconAnchor: [13, 13] }) })
+        : L.circleMarker([p[0], p[1]], { pane: 'fuel', radius: z >= 11 ? 5 : 3.5, color: '#fff', weight: 1.5, fillColor: '#e8590c', fillOpacity: 1 });
+      mk.on('click', () => Place.openNamed({ lat: p[0], lon: p[1], name: p[2] || p[3] || 'محطة وقود', icon: '⛽', label: 'محطة وقود' + (p[2] && p[3] ? ' · ' + p[3] : '') }));
+      this.group.addLayer(mk);
+    }
+  },
+
+  refreshUI() {
+    const h = document.getElementById('fuel-hint'); if (!h) return;
+    h.textContent = this.pts ? `محفوظة على الجهاز: ${this.pts.length.toLocaleString('ar')} محطة (تحديث تلقائي كل شهر)` : 'تُحمَّل تلقائياً أول مرة يتوفر فيها إنترنت';
+  }
+};
+
+
+/* =========================================================================
+ * 3D (tilted) driving view — the map is tilted back like Google Maps' driving
+ * mode: you see the road ahead to the horizon, your position sits low on the
+ * screen. Pure CSS perspective on the map element (works on old WebViews too).
+ * ========================================================================= */
+const View3D = {
+  on() { return !!S.settings.view3d; },
+  apply() {
+    const st = document.getElementById('stage');
+    if (st) st.classList.toggle('v3d', this.on() && S.view === 'map');
+    document.documentElement.style.setProperty('--tilt', ([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58) + 'deg');
+    if (st) st.style.setProperty('--persp', Math.round((st.clientHeight || 500) * 1.4) + 'px');   // eye distance ∝ screen height
+    const b = document.getElementById('btn-3d'); if (b) b.classList.toggle('on', this.on());
+    const c = document.getElementById('set-3d'); if (c) c.checked = this.on();
+    setTimeout(() => {
+      try {
+        if (!MapView.map) return;
+        MapView.map.invalidateSize({ animate: false });
+        if (S.follow && S.pos) { MapView.map.setView([S.pos.lat, S.pos.lon], MapView.map.getZoom(), { animate: false }); MapView.followTo(L.latLng(S.pos.lat, S.pos.lon), false); }
+      } catch (e) {}
+    }, 60);
+  },
+  toggle() {
+    S.settings.view3d = !this.on(); saveSettings();
+    if (this.on() && S.pos) setFollow(true);
+    this.apply();
+    UI.toast(this.on() ? '🏔️ عرض ثلاثي الأبعاد' : '🗺️ عرض مسطّح');
+  }
+};
+
+
+/* =========================================================================
+ * Night mode (option): off / on / auto (between sunset and sunrise at your
+ * position). Dark interface, dark vector map, dimmed satellite and inverted
+ * street maps so the screen does not dazzle at night.
+ * ========================================================================= */
+const Night = {
+  mode() { return S.settings.night || 'auto'; },   // default: automatic, sunset → sunrise
+  /** Sun elevation (degrees) — NOAA approximation, good to ~1°. */
+  sunAlt(lat, lon, d) {
+    const rad = Math.PI / 180, day = d / 864e5 + 2440587.5 - 2451545;
+    const g = (357.529 + 0.98560028 * day) * rad, q = 280.459 + 0.98564736 * day;
+    const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad, e = (23.439 - 3.6e-7 * day) * rad;
+    const dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / rad / 15;
+    const gmst = (18.697374558 + 24.06570982441908 * day) % 24;
+    const ha = ((gmst + lon / 15 - ra) * 15) * rad;
+    return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(ha)) / rad;
+  },
+  dark() {
+    const m = this.mode();
+    if (m === 'on') return true;
+    if (m !== 'auto') return false;
+    const p = S.pos || { lat: 24.7, lon: 46.7 };
+    return this.sunAlt(p.lat, p.lon, Date.now()) < -2;
+  },
+  cur: null,
+  apply(force) {
+    const d = this.dark();
+    if (d === this.cur && !force) return;
+    this.cur = d;
+    document.documentElement.classList.toggle('night', d);
+    const tc = document.querySelector('meta[name=theme-color]'); if (tc) tc.content = d ? '#1b1f24' : '#ffffff';
+    // the vector map has its own dark style: rebuild it if it is shown
+    try { if (S.settings.layer === 'vec' && MapView.map && MapView.vec) MapView.setVectorLayer(true); } catch (e) {}
+    const sel = document.getElementById('set-night'); if (sel) sel.value = this.mode();
+  },
+  init() {
+    this.apply(true);
+    setInterval(() => this.apply(), 60000);
+    const sel = document.getElementById('set-night');
+    if (sel) { sel.value = this.mode(); sel.addEventListener('change', () => { S.settings.night = sel.value; saveSettings(); this.apply(true); }); }
+  }
+};
+
+/* UI size for big screens (car head units, tablets): zooms the controls only — the map keeps its own scale */
+const UIScale = {
+  key: 'dk-uiscale',
+  get() { try { return +localStorage.getItem(this.key) || 0; } catch (e) { return 0; } },
+  z: 1,
+  /** APK: scale the whole page through the viewport (robust on old WebViews, where CSS
+   *  "zoom" breaks scrolling and touch); browsers: zoom the controls with CSS. */
+  viaViewport() { return !!(window.AndroidApp && AndroidApp.renderMode && AndroidApp.renderMode() === 'vp' && AndroidApp.webSize); },
+  baseSize() {
+    if (this.viaViewport()) { const d = RenderFix.dims(); if (d) { const r = devicePixelRatio || 1; return { w: d.w / r, h: d.h / r }; } }
+    return { w: innerWidth, h: innerHeight };
+  },
+  auto() {
+    const b = this.baseSize();
+    const L = Math.max(b.w, b.h), Sh = Math.min(b.w, b.h);
+    if (L < 1300) return 1;
+    const z = Math.min(L / 1150, Sh / 560, 2);      // short landscape screens: keep the button columns from colliding
+    return Math.max(1, Math.round(z * 20) / 20);
+  },
+  apply() {
+    const pick = this.get();
+    const z = pick > 0 ? pick : this.auto();
+    this.z = z;
+    if (this.viaViewport()) {
+      document.documentElement.classList.remove('uiz');
+      RenderFix.applyVp();
+      return;
+    }
+    document.documentElement.style.setProperty('--uiz', String(z));
+    document.documentElement.classList.toggle('uiz', z !== 1);
+    try { MapView.map && MapView.map.invalidateSize(); } catch (e) {}
+  },
+  init() {
+    const go = () => this.apply();
+    addEventListener('resize', () => { clearTimeout(this.t); this.t = setTimeout(go, 250); });
+    addEventListener('DOMContentLoaded', () => {
+      go();
+      const sel = document.getElementById('set-uiscale'); if (!sel) return;
+      sel.value = String(this.get());
+      sel.addEventListener('change', () => { try { localStorage.setItem(this.key, sel.value); } catch (e) {} go(); });
+    });
+  }
+};
+UIScale.init();
+
+/* APK: with no internet, use the map bundled inside the app instead of empty satellite tiles */
+const ApkOffline = {
+  async check() {
+    if (!window.AndroidApp || navigator.onLine !== false) return;
+    try {
+      const m = await Vector.meta();
+      if (m && m.apk && S.settings.layer !== 'vec' && typeof MapView !== 'undefined' && MapView.map) { MapView.setLayer('vec', true); UI.toast('بدون إنترنت — تم التحويل للخريطة المضمّنة'); }
+    } catch (e) {}
+  }
+};
+addEventListener('offline', () => ApkOffline.check());
+addEventListener('load', () => setTimeout(() => ApkOffline.check(), 2500));
+
+
+/* APK on car head units: detect a WebView laid out with width/height swapped
+ * (portrait panel + hardware rotation) and try other render modes automatically. */
+const RenderFix = {
+  dims() {
+    try { const [w, h] = AndroidApp.webSize().split('x').map(Number); return w > 0 && h > 0 ? { w, h } : null; } catch (e) { return null; }
+  },
+  swapped() {
+    const d = this.dims(); if (!d) return false;
+    const r = devicePixelRatio || 1;
+    return Math.abs(innerWidth * r - d.h) < 40 && Math.abs(d.w - d.h) > 100;   // page width == view height
+  },
+  /** Layout width = real view width (from Android) ÷ UI scale. */
+  targetWidth() {
+    const d = this.dims(); if (!d) return 0;
+    return Math.round(d.w / (devicePixelRatio || 1) / (UIScale.z || 1));
+  },
+  applyVp() {
+    const w = this.targetWidth(); const meta = document.querySelector('meta[name=viewport]');
+    if (!w || !meta) return;
+    const c = `width=${w}, user-scalable=no, viewport-fit=cover`;
+    if (meta.content === c && Math.abs(innerWidth - w) <= 20) return;
+    meta.content = c;
+    // old WebViews keep stale layers after a viewport change: force a full relayout
+    if (document.body) { document.body.style.display = 'none'; void document.body.offsetHeight; document.body.style.display = ''; }
+    setTimeout(() => { try { MapView.map && MapView.map.invalidateSize({ animate: false }); } catch (e) {} }, 50);
+  },
+  run() {
+    if (!window.AndroidApp || !AndroidApp.renderMode) return;
+    const m = AndroidApp.renderMode();
+    if (m.endsWith('vp')) {
+      const apply = () => this.applyVp();
+      apply(); setTimeout(apply, 600); setTimeout(apply, 2000);
+      addEventListener('orientationchange', () => setTimeout(apply, 400));
+      if (!this._rz) { this._rz = 1; let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { const w = this.targetWidth(); if (w && Math.abs(innerWidth - w) > 20) apply(); }, 300); }); }
+    }
+    // Self-healing on any screen: if the web engine lays the page out with width/height
+    // swapped (seen on car head units), switch to the settings that fix it — once each.
+    setTimeout(() => {
+      if (!this.swapped()) return;
+      const o = AndroidApp.orient ? AndroidApp.orient() : '3';
+      if (m !== 'vp') { AndroidApp.setRenderMode('vp'); return; }
+      if (o !== '3' && AndroidApp.setOrient) { AndroidApp.setOrient('3'); return; }
+    }, 3000);
+  },
+  /** Full-size measuring grid: shows which page coordinates are actually visible on the car screen. */
+  grid() {
+    let g = document.getElementById('dk-grid');
+    if (g) { g.remove(); return; }
+    g = document.createElement('div'); g.id = 'dk-grid'; g.dir = 'ltr';
+    g.style.cssText = 'position:fixed;left:0;top:0;width:2000px;height:2000px;z-index:99999;pointer-events:none;' +
+      'background-image:linear-gradient(rgba(255,0,0,.55) 2px,transparent 2px),linear-gradient(90deg,rgba(0,0,255,.55) 2px,transparent 2px);background-size:100px 100px;';
+    let h = '';
+    for (let x = 0; x < 2000; x += 100) for (let y = 0; y < 2000; y += 200)
+      h += `<span style="position:absolute;left:${x + 3}px;top:${y + 3}px;font:bold 16px monospace;color:#000;background:#ff0">${x},${y}</span>`;
+    h += `<div style="position:absolute;left:10px;top:40px;font:bold 22px monospace;background:#0f0;color:#000;padding:4px;pointer-events:auto" onclick="RenderFix.grid()">page ${innerWidth}x${innerHeight} vv ${window.visualViewport ? Math.round(visualViewport.width) + 'x' + Math.round(visualViewport.height) + ' s' + visualViewport.scale.toFixed(2) : '-'} · ${window.AndroidApp && AndroidApp.diag ? AndroidApp.diag() : ''} [X]</div>`;
+    g.innerHTML = h; document.body.appendChild(g);
+  },
+  init() {
+    addEventListener('load', () => this.run());
+    addEventListener('DOMContentLoaded', () => {
+      const box = document.getElementById('rm-box');
+      if (box && window.AndroidApp && AndroidApp.setRenderMode) {
+        box.hidden = !/debug/.test(location.hash);   // test bar only on request (index.html#debug)
+        const cur = AndroidApp.renderMode();
+        box.querySelectorAll('[data-rm]').forEach(b => {
+          if (b.dataset.rm === cur) b.classList.add('btn-primary');
+          b.addEventListener('click', () => AndroidApp.setRenderMode(b.dataset.rm));
+        });
+        const co = AndroidApp.orient ? AndroidApp.orient() : '0';
+        box.querySelectorAll('[data-or]').forEach(b => {
+          if (b.dataset.or === co) b.classList.add('btn-primary');
+          b.addEventListener('click', () => AndroidApp.setOrient && AndroidApp.setOrient(b.dataset.or));
+        });
+        const gb = document.getElementById('btn-grid');
+        if (gb) gb.addEventListener('click', () => RenderFix.grid());
+        const dg = () => { const d = document.getElementById('rm-diag'); if (d) d.textContent = `page ${innerWidth}x${innerHeight} · ` + (AndroidApp.diag ? AndroidApp.diag() : ''); };
+        dg(); setTimeout(dg, 1500);
+      }
+      const btn = document.getElementById('btn-render'); if (!btn) return;
+      if (!window.AndroidApp || !AndroidApp.chooseMode) { btn.hidden = true; return; }
+      btn.addEventListener('click', () => AndroidApp.chooseMode());
+    });
+  }
+};
+RenderFix.init();
+
+
+/* Diagnostics: collect runtime errors (shown by the map self-test in settings). */
+const Diag = {
+  errs: [],
+  add(m) { this.errs.push(String(m).slice(0, 160)); if (this.errs.length > 8) this.errs.shift(); },
+  async mapTest() {
+    const out = [], o = document.getElementById('maptest-out');
+    const show = () => { if (o) o.textContent = out.join('\n'); };
+    try {
+      out.push('UA ' + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ['?'])[0] + ' · online=' + navigator.onLine + ' · layer=' + S.settings.layer + ' · view=' + S.view);
+      const m = await Vector.meta(); out.push('meta ' + JSON.stringify(m)); show();
+      const r = await fetch('./vector/range?o=0&n=127'); const b = new Uint8Array(await r.arrayBuffer());
+      out.push('range ' + r.status + ' len=' + b.length + ' magic=' + String.fromCharCode.apply(null, b.slice(0, 7))); show();
+      const lay = await Vector.makeLayer(); out.push('layer ' + (lay ? 'ok' : 'null')); show();
+      if (lay && lay.views) {
+        const v = lay.views.get ? lay.views.get('') : null;
+        const src = v && v.tileCache && v.tileCache.source;
+        out.push('view ' + (v ? 'ok' : '-') + ' src ' + (src ? 'ok' : '-'));
+      }
+      const pm = new pmtiles.PMTiles({ getKey: () => 't', async getBytes(off, len) { const rr = await fetch(`./vector/range?o=${off}&n=${len}`); return { data: await rr.arrayBuffer() }; } });
+      const h = await pm.getHeader(); out.push('header z' + h.minZoom + '-' + h.maxZoom + ' tc=' + h.tileCompression + ' ic=' + h.internalCompression); show();
+      const t = await pm.getZxy(10, 644, 438); out.push('tile 10/644/438 ' + (t ? t.data.byteLength + ' bytes' : 'none'));
+    } catch (e) { out.push('ERR ' + (e && (e.stack || e.message) || e)); }
+    out.push('errors: ' + (Diag.errs.join(' | ') || 'none'));
+    show();
+  }
+};
+addEventListener('error', e => Diag.add((e.message || 'err') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+addEventListener('unhandledrejection', e => Diag.add('promise: ' + (e.reason && (e.reason.message || e.reason))));
+(function () { const ce = console.error; console.error = function () { try { Diag.add('console: ' + Array.prototype.map.call(arguments, String).join(' ')); } catch (e) {} return ce.apply(console, arguments); }; })();
+addEventListener('DOMContentLoaded', () => { const b = document.getElementById('btn-maptest'); if (b) b.addEventListener('click', () => Diag.mapTest()); });
+
+/* Android / Chrome install (WebAPK) */
+const Install = {
+  evt: null,
+  standalone() { return !!window.AndroidApp || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; },
+  refresh() {
+    const box = document.getElementById('install-box'); if (!box) return;
+    const btn = document.getElementById('btn-install'), hint = document.getElementById('install-hint');
+    if (this.standalone()) { btn.style.display = 'none'; hint.textContent = '✅ التطبيق مثبّت ويعمل كتطبيق مستقل.'; return; }
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent)) { btn.style.display = 'none'; hint.textContent = 'على آيفون: زر المشاركة ⬆ ثم «إضافة إلى الشاشة الرئيسية».'; return; }
+    btn.style.display = '';
+  },
+  async prompt() {
+    if (this.evt) {
+      this.evt.prompt();
+      const r = await this.evt.userChoice.catch(() => null);
+      this.evt = null;
+      if (r && r.outcome === 'accepted') { try { UI.toast('✅ جارٍ التثبيت'); } catch (e) {} }
+    } else {
+      alertMsg('من قائمة ⋮ في Chrome اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».');
+    }
+    this.refresh();
+  }
+};
+function alertMsg(m) { try { UI.toast(m); } catch (e) { const h = document.getElementById('install-hint'); if (h) h.textContent = m; } }
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); Install.evt = e; Install.refresh(); });
+addEventListener('appinstalled', () => { Install.evt = null; Install.refresh(); });
+addEventListener('DOMContentLoaded', () => Install.refresh());
 const TILE_CACHE = 'desertnav-tiles-v1';          // must match sw.js
 const MAX_DOWNLOAD_MB = 500;                      // safety cap per area (estimated size)
 const DEFAULT_CENTER = { lat: 25.9800, lon: 48.6600 }; // camp route area, Urayrah (before first fix)
@@ -236,7 +617,7 @@ function fmtDate(ts) {
 }
 
 function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 const escapeXml = escapeHtml;
 
@@ -507,10 +888,14 @@ const GPS = {
       // Derive speed from successive fixes if the device didn't provide it.
       if (speed == null && dt > 0.5) speed = d > c.accuracy * 0.5 ? d / dt : 0;
       // Derive course when moving and the displacement exceeds the noise.
-      if (course == null && speed > 1.5 && d > Math.max(4, c.accuracy * 0.5)) {
+      if (course == null && speed > 1 && d > Math.max(3, c.accuracy * 0.3)) {
         course = bearing(prev.lat, prev.lon, c.latitude, c.longitude);
       }
     }
+    // Keep the last direction of travel while stopped (traffic light, short stop),
+    // so heading-up does not snap back to north.
+    if (course != null) { S.lastCourse = course; S.lastCourseT = t; }
+    else if (S.lastCourse != null && t - (S.lastCourseT || 0) < 10 * 60 * 1000) course = S.lastCourse;
 
     S.pos = {
       lat: c.latitude, lon: c.longitude,
@@ -612,7 +997,7 @@ const Heading = {
     const p = S.pos;
     let h = null, src = '';
     const compassFresh = S.compassHeading != null && Date.now() - S.compassTime < 3000;
-    if (p && p.course != null && p.speed != null && p.speed >= 2.8) { h = p.course; src = 'GPS'; }
+    if (p && p.course != null && p.speed != null && p.speed >= 1.5) { h = p.course; src = 'GPS'; }
     else if (compassFresh) { h = S.compassHeading; src = 'بوصلة'; }
     else if (p && p.course != null) { h = p.course; src = 'GPS'; }
 
@@ -1327,7 +1712,8 @@ const Voice = {
     if (b) b.textContent = S.settings.voiceOn ? '🔊' : '🔇';
     const h = $('#voice-hint');
     if (h) {
-      if (!this.supported()) h.textContent = X('هذا المتصفح لا يدعم الصوت', 'This browser does not support speech');
+      if (window.AndroidApp && AndroidApp.ttsInfo) h.textContent = AndroidApp.ttsInfo();
+      else if (!this.supported()) h.textContent = X('هذا المتصفح لا يدعم الصوت', 'This browser does not support speech');
       else if (this.voices.length && !this.pick(S.settings.voiceLang))
         h.textContent = X('لا يوجد صوت لهذه اللغة على الجهاز — الإعدادات ← إمكانية الوصول ← المحتوى المنطوق ← الأصوات', 'No voice installed for this language — Settings → Accessibility → Spoken Content → Voices');
       else h.textContent = '';
@@ -1714,6 +2100,7 @@ const MapView = {
     this.map = L.map('map', {
       zoomControl: false,
       attributionControl: true,
+      zoomSnap: 0.05, zoomDelta: 1,
       center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lon],
       zoom: 6,
       maxZoom: 19,
@@ -1735,11 +2122,37 @@ const MapView = {
 
     this.setLayer(S.settings.layer, true);
 
+    // Car screens / tablets: the window can change size after start (e.g. the system
+    // switches the app from a phone-size window to full screen). Keep Leaflet in sync,
+    // otherwise "centre on me" uses the old size and the position drifts off-screen.
+    const mapEl = document.getElementById('map');
+    const fixSize = () => {
+      if (!this.map) return;
+      const sz = this.map.getSize();
+      if (Math.abs(sz.x - mapEl.clientWidth) > 1 || Math.abs(sz.y - mapEl.clientHeight) > 1) {
+        this.map.invalidateSize({ animate: false });
+        if (S.follow && S.pos && S.view === 'map') { this.map.setView([S.pos.lat, S.pos.lon], this.map.getZoom(), { animate: false }); this.followTo(L.latLng(S.pos.lat, S.pos.lon), false); }
+      }
+    };
+    if (window.ResizeObserver) new ResizeObserver(fixSize).observe(mapEl);
+    addEventListener('resize', fixSize);
+    setInterval(fixSize, 2000);
+
     // Manual dragging disables follow mode.
-    this.map.on('dragstart', () => setFollow(false));
+    this.map.on('dragstart', () => { if (S.follow) { this.dragFollow = true; } this.lastDrag = Date.now(); setFollow(false); });
+    this.map.on('drag zoomstart', () => { this.lastDrag = Date.now(); });
+    // Like Google Maps: after you look around, the map returns to your position by itself
+    // (12 s after the last touch) — unless a card or a menu is open.
+    setInterval(() => {
+      if (S.follow || !this.dragFollow || !S.pos || S.view !== 'map') return;
+      if (Date.now() - (this.lastDrag || 0) < 12000) return;
+      if (document.querySelector('.sheet.open')) return;
+      this.dragFollow = false;
+      setFollow(true);
+    }, 2000);
     this.map.on('click', () => { if (S.selTrack) { S.selTrack = null; this.renderTracks(); } });
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
-    this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 25000; });
+    this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 60000; });
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
     // Long-press (iOS/Android) or right-click: drop a pin there.
     this.map.on('contextmenu', e => Place.openPin(e.latlng.lat, e.latlng.lng));
@@ -1823,13 +2236,14 @@ const MapView = {
   scheduleFallbackCheck() {
     clearTimeout(this._fallbackTimer);
     this._fallbackTimer = setTimeout(() => {
-      if (S.view === 'map' && S.settings.autoRadar && this.tileErr >= 3 && this.tileOk === 0) {
-        // Prefer the offline vector map when it is saved; radar otherwise.
+      if (S.view === 'map' && this.tileErr >= 3 && this.tileOk === 0) {
+        // Prefer the offline vector map when it is saved (always); radar otherwise (if enabled).
         if (S.settings.layer !== 'vec' && Vector.hasData) {
           this.setLayer('vec', true);
           UI.toast('🗺️ لا توجد صور محفوظة هنا — تم التحويل للخريطة الرسومية', 4500);
           return;
         }
+        if (!S.settings.autoRadar) return;
         setView('radar', true);
         UI.toast('📡 لا توجد صور ولا تضاريس محفوظة لهذه المنطقة — تم التحويل لوضع الرادار', 4500);
       }
@@ -1858,26 +2272,64 @@ const MapView = {
       this.acc.setLatLng(ll).setRadius(S.pos.acc);
     }
     if (S.follow && S.view === 'map') {
-      if (this.firstFix) { this.map.setView(ll, 15, { animate: false }); this.firstFix = false; }
-      else this.map.panTo(ll, { animate: true, duration: .4 });
+      if (this.firstFix) { this.map.setView(ll, 17, { animate: false }); this.firstFix = false; this.followTo(ll, false); }
+      else this.followTo(ll, true);
       this.autoZoom();
     }
   },
 
-  /** While navigating: zoom out as speed rises, in as it drops (a manual zoom pauses it for 25 s). */
+  /** Keep the position in view: centred normally; in the 3D view low on the screen
+   *  (like Google's driving mode) so the road ahead fills the tilted map. */
+  followTo(ll, animate) {
+    const m = this.map; if (!m) return;
+    if (!S.settings.view3d) { if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false }); return; }
+    const sz = m.getSize();
+    const want = L.point(sz.x / 2, sz.y * 0.885);
+    const cur = m.latLngToContainerPoint(ll);
+    const d = cur.subtract(want);
+    if (Math.abs(d.x) < 1 && Math.abs(d.y) < 1) return;
+    m.panBy(d, { animate: !!animate, duration: .4 });
+  },
+
+  /** Speed-based zoom like Google Maps: close when stopped or slow, a little farther
+   *  on fast roads (never too far), closer again when a turn is coming. Speed is
+   *  smoothed over ~8 s and the zoom glides in small steps, so it never jumps.
+   *  A manual zoom pauses it for a minute. */
   autoZoom() {
-    if (!S.settings.autoZoom || !S.target || !S.pos || S.pos.speed == null) return;
-    const z = this.zAuto || (this.zAuto = { sp: 0, last: 0, manual: 0, busy: false });
-    z.sp = z.sp ? z.sp * 0.7 + S.pos.speed * 3.6 * 0.3 : S.pos.speed * 3.6;
+    if (!S.settings.autoZoom || !S.follow || !S.pos) return;
+    if (S.pos.acc != null && S.pos.acc > 50) return;                  // ignore poor fixes
+    const z = this.zAuto || (this.zAuto = { sp: null, t: 0, last: 0, manual: 0, busy: false });
     const now = Date.now();
-    if (now < z.manual || now - z.last < 5000 || z.busy) return;
-    const k = z.sp;
-    let tz = k < 8 ? 17 : k < 40 ? 16 : k < 70 ? 15 : k < 100 ? 14 : 13;
+    const kmh = S.pos.speed == null ? 0 : Math.min(S.pos.speed * 3.6, 220);
+    const dt = z.t ? Math.min((now - z.t) / 1000, 10) : 10;
+    z.t = now;
+    z.sp = z.sp == null ? kmh : z.sp + (1 - Math.exp(-dt / 8)) * (kmh - z.sp);
+    if (now < z.manual || z.busy) return;
+    const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
+    if (now - z.last < pace[0]) return;
+
+    // 8 km/h or less → 18 · 30 → 16.3 · 60 → 15.4 · 100 → 14.7 · ≥140 → 14.5
+    let tz = 18 - 0.9 * Math.log2(Math.max(z.sp, 8) / 8);
+    tz = Math.max(14.5, Math.min(18, tz));
+    const td = this.turnDist();                                         // a turn is coming: zoom in
+    if (td != null && td < 400) tz = Math.max(tz, 17 - td / 400);
+    if (S.settings.view3d) tz = Math.min(18, tz + 0.3);
     tz = Math.min(tz, this.map.getMaxZoom());
-    const cur = Math.round(this.map.getZoom());
-    if (tz === cur) return;
+    const cur = this.map.getZoom(), diff = tz - cur;
+    if (Math.abs(diff) < 0.2) return;
+    const nz = Math.round((cur + Math.sign(diff) * Math.min(Math.abs(diff), pace[1])) * 20) / 20;
     z.last = now; z.busy = true;
-    this.map.setZoom(cur + Math.sign(tz - cur), { animate: true });      // one step at a time
+    // zoom around your position so it stays where it is on the screen (low in 3D)
+    this.map.setZoomAround(L.latLng(S.pos.lat, S.pos.lon), nz, { animate: true });
+    setTimeout(() => { z.busy = false; }, 1200);
+  },
+
+  /** Metres to the next manoeuvre of a planned road route, or null. */
+  turnDist() {
+    const t = S.target;
+    if (!t || !t.steps || t.along == null) return null;
+    const st = t.steps.find(s => s.along > t.along - 20 && !(s.m && s.m.type === 'depart'));
+    return st ? Math.max(0, st.along - t.along) : null;
   },
 
   /** Screen rotation of the map in degrees (0 = north up). */
@@ -2808,6 +3260,7 @@ const GPX = {
    * AirDrop, WhatsApp…) is the reliable path; elsewhere a normal download.
    */
   async saveFile(filename, text) {
+    if (window.AndroidApp && AndroidApp.saveFile) { AndroidApp.saveFile(filename, text); return; }
     const blob = new Blob([text], { type: 'application/gpx+xml' });
     try {
       const file = new File([blob], filename, { type: 'application/gpx+xml' });
@@ -3019,11 +3472,19 @@ const Vector = {
   clear() { return this._req('readwrite', st => st.clear()); },
 
   /** Saved archive description, or null. */
-  async meta() { try { return (await this.get('__meta')) || null; } catch (e) { return null; } },
+  async meta() {
+    if (window.AndroidApp && AndroidApp.vectorSize) {           // APK: map bundled inside the app
+      const sz = +AndroidApp.vectorSize();
+      if (sz > 0) return { parts: ['apk'], size: sz, maxzoom: 13, saved: 'apk', apk: true };
+    }
+    try { return (await this.get('__meta')) || null; } catch (e) { return null; }
+  },
 
   /** Download every part (skips parts already stored) — resumable. */
   async download() {
     if (this.running) return;
+    const am = await this.meta();
+    if (am && am.apk) { UI.toast('✅ الخريطة الرسومية مضمّنة في التطبيق — لا تحتاج تنزيل'); return; }
     if (navigator.onLine === false) { UI.toast('لا يوجد اتصال بالإنترنت'); return; }
     this.running = true;
     const bar = $('#dl-bar'), status = $('#dl-status');
@@ -3078,6 +3539,8 @@ const Vector = {
   },
 
   async remove() {
+    const am = await this.meta();
+    if (am && am.apk) { UI.toast('الخريطة مضمّنة في التطبيق'); return; }
     if (!confirm('حذف الخريطة الرسومية من الجهاز؟')) return;
     await this.clear();
     if (S.settings.layer === 'vec') MapView.setLayer('sat', true);
@@ -3090,6 +3553,22 @@ const Vector = {
     if (typeof protomapsL === 'undefined' || typeof pmtiles === 'undefined') return null;
     const meta = await this.meta();
     if (!meta) return null;
+    if (meta.apk) {
+      const apkSource = {
+        getKey: () => 'ksa-vector-apk',
+        async getBytes(offset, length) {
+          const r = await fetch(`./vector/range?o=${offset}&n=${length}`);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return { data: await r.arrayBuffer() };
+        }
+      };
+      const apkLayer = protomapsL.leafletLayer({
+        url: new pmtiles.PMTiles(apkSource), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
+        attribution: '© OpenStreetMap · Protomaps'
+      });
+      if (apkLayer.setZIndex) apkLayer.setZIndex(4);
+      return apkLayer;
+    }
     const blobs = [];
     for (const n of meta.parts) {
       const r = await this.get(n);
@@ -3115,7 +3594,7 @@ const Vector = {
     };
     const archive = new pmtiles.PMTiles(source);
     const layer = protomapsL.leafletLayer({
-      url: archive, flavor: 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: meta.maxzoom || 13,
+      url: archive, flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: meta.maxzoom || 13,
       attribution: '© OpenStreetMap · Protomaps'
     });
     if (layer.setZIndex) layer.setZIndex(4);
@@ -3126,6 +3605,7 @@ const Vector = {
     const m = await this.meta();
     this.hasData = !!m;
     const b = $('#vec-dl'), r = $('#vec-rm');
+    if (m && m.apk) { if (b) { b.textContent = '🗺️ الخريطة الرسومية مضمّنة في التطبيق ✓'; } if (r) r.hidden = true; return; }
     if (b) b.textContent = m ? '🗺️ الخريطة الرسومية محفوظة ✓ (تحديث)' : '🗺️ الخريطة الرسومية للمملكة كاملة (≈255 م.ب)';
     if (r) r.hidden = !m;
   }
@@ -3182,7 +3662,7 @@ const Search = {
     this.loading = (async () => {
       let text = null;
       try { const r = await Vector.get('__search'); if (r && r.blob) text = await r.blob.text(); } catch (e) {}
-      if (!text && navigator.onLine !== false) {
+      if (!text && (navigator.onLine !== false || window.AndroidApp)) {
         try {
           const resp = await fetch('./vector/search.json', { cache: 'no-store' });
           if (resp.ok) { const blob = await resp.blob(); text = await blob.text(); Vector.put({ name: '__search', blob }).catch(() => {}); }
@@ -3256,6 +3736,17 @@ const Search = {
         shown.push({ name: r[0], en: r[1], lat: r[2], lon: r[3], icon: ico, label: lbl, type: 'idx', d: h.d, kk: h.kk });
       }
       out.push(...shown);
+    }
+    // 3b. Fuel stations layer: "محطة / بنزين / وقود" lists the nearest ones; a brand or name matches directly.
+    if (Fuel.pts && Fuel.pts.length) {
+      const generic = /وقود|بنزين|ديزل|محط|fuel|petrol|gas/i.test(q);
+      const fh = [];
+      for (const p of Fuel.pts) {
+        if (!generic && !(p[2] && match(normAr(p[2]))) && !(p[3] && match(normAr(p[3])))) continue;
+        fh.push({ p, d: dist(p[0], p[1]) });
+      }
+      fh.sort((a, b) => a.d - b.d);
+      for (const h of fh.slice(0, 12)) out.push({ name: h.p[2] || h.p[3] || 'محطة وقود', lat: h.p[0], lon: h.p[1], icon: '⛽', label: 'محطة وقود' + (h.p[2] && h.p[3] ? ' · ' + h.p[3] : ''), type: 'idx', d: h.d });
     }
     // Everything (saved places, saved tracks, index) nearest first; a typed coordinate stays on top.
     out.sort((a, b) => (a.type === 'coord' ? -1 : 0) - (b.type === 'coord' ? -1 : 0) || (a.d || 0) - (b.d || 0));
@@ -3565,10 +4056,13 @@ function setView(mode, auto = false) {
     }
   }
   if (mode === 'radar') Radar.resize();
+  try { Fuel.draw(); } catch (e) {}
+  try { View3D.apply(); } catch (e) {}
 }
 
 /** Highlight the active map type in the layers sheet. */
 function updateLayerCards() {
+  try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
   $$('.layer-card').forEach(c => c.classList.toggle('sel',
     S.view === 'radar' ? c.dataset.layer === 'radar' : c.dataset.layer === S.settings.layer));
 }
@@ -3582,7 +4076,7 @@ function setFollow(on) {
   S.follow = on;
   $('#btn-center').classList.toggle('on', on);
   if (on && S.pos) {
-    if (S.view === 'map' && MapView.map) MapView.map.setView([S.pos.lat, S.pos.lon], Math.max(MapView.map.getZoom(), 14));
+    if (S.view === 'map' && MapView.map) { MapView.map.setView([S.pos.lat, S.pos.lon], Math.max(MapView.map.getZoom(), S.settings.autoZoom ? 16 : 14)); MapView.followTo(L.latLng(S.pos.lat, S.pos.lon), false); }
     Radar.center = null;
   }
   Radar.draw();
@@ -3825,8 +4319,10 @@ const Actions = {
     const i = LAYER_ORDER.indexOf(S.settings.layer);
     MapView.setLayer(LAYER_ORDER[(i + 1) % LAYER_ORDER.length]);
   },
+  'view3d-toggle'() { View3D.toggle(); },
   'headingup-toggle'() {
     S.settings.headingUp = !S.settings.headingUp;
+    if (S.settings.headingUp && S.pos) setFollow(true);          // like Google Maps: heading-up follows you
     saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
     if (S.settings.headingUp && S.heading == null) UI.toast('اتجاه الحركة للأعلى — يبدأ الدوران عند توفر الاتجاه (تحرّك أو فعّل البوصلة)', 4000);
     else UI.toast(S.settings.headingUp ? '🧭 اتجاه الحركة للأعلى' : '🧭 الشمال للأعلى');
@@ -3885,6 +4381,7 @@ const Actions = {
   'voice-repeat'() { Voice.repeat(); },
   'voice-test'() { Voice.test(); },
   'app-update'() { forceUpdate(); },
+  'app-install'() { Install.prompt(); },
   'vec-rm'() { Vector.remove(); },
   'dl-cancel'() { Offline.abort = true; },
   'tiles-clear'() { Offline.clearAll(); },
@@ -3949,6 +4446,17 @@ function bindUI() {
   $('#set-vlang').addEventListener('change', e => { S.settings.voiceLang = e.target.value; saveSettings(); Voice.warned = false; Voice.refreshUI(); Voice.test(); });
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });
+  const fz = $('#set-fuel');
+  if (fz) {
+    fz.checked = S.settings.showFuel !== false;
+    fz.addEventListener('change', e => { S.settings.showFuel = e.target.checked; saveSettings(); if (e.target.checked && !Fuel.pts) Fuel.fetch(true); Fuel.draw(); });
+  }
+  const tl = $('#set-tilt');
+  if (tl) { tl.value = String([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58); tl.addEventListener('change', () => { S.settings.tilt = +tl.value; saveSettings(); View3D.apply(); }); }
+  const zp = $('#set-zpace');
+  if (zp) { zp.value = S.settings.zoomPace || 'normal'; zp.addEventListener('change', () => { S.settings.zoomPace = zp.value; saveSettings(); }); }
+  const c3 = $('#set-3d'); if (c3) c3.addEventListener('change', () => { if (c3.checked !== View3D.on()) View3D.toggle(); });
+  const fb = $('#btn-fuel-refresh'); if (fb) fb.addEventListener('click', () => Fuel.fetch(true));
   $('#set-headingup').addEventListener('change', e => {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });
@@ -4086,6 +4594,9 @@ async function boot() {
   Waypoints.initForm();
   Radar.init();
   const mapOk = MapView.init();
+  setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
+  setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
+  setTimeout(() => { try { Fuel.init().then(() => Fuel.refreshUI()); } catch (e) {} }, 500);
   bindUI();
   syncSettingsForm();
   setView(mapOk ? 'map' : 'radar', !mapOk);
@@ -4103,7 +4614,7 @@ async function boot() {
   // 1-second tick for the recording clock.
   setInterval(() => { if (S.rec.status !== 'idle') Recorder.refreshUI(); }, 1000);
 
-  $('#app-version').textContent = `الإصدار ${APP_VERSION} · ${Store.useLS ? 'localStorage' : 'IndexedDB'}`;
+  $('#app-version').textContent = `الإصدار ${APP_VERSION} · ${Store.useLS ? 'localStorage' : 'IndexedDB'} · الشاشة ${innerWidth}×${innerHeight} (${screen.width}×${screen.height} ×${(devicePixelRatio||1).toFixed(2)})${window.AndroidApp && AndroidApp.diag ? ' · ' + AndroidApp.diag() : ''}`;
   if (!window.isSecureContext) $('#start-hint').textContent = '⚠️ الصفحة ليست عبر HTTPS — لن يعمل GPS ولا العمل دون اتصال.';
 
   registerSW();
