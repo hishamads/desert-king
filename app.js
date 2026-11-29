@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.1.1';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -2447,15 +2447,7 @@ const MapView = {
     // Manual dragging disables follow mode.
     this.map.on('dragstart', () => { if (S.follow) { this.dragFollow = true; } this.lastDrag = Date.now(); setFollow(false); });
     this.map.on('drag zoomstart', () => { this.lastDrag = Date.now(); });
-    // Like Google Maps: after you look around, the map returns to your position by itself
-    // (12 s after the last touch) — unless a card or a menu is open.
-    setInterval(() => {
-      if (S.follow || !this.dragFollow || !S.pos || S.view !== 'map') return;
-      if (Date.now() - (this.lastDrag || 0) < 12000) return;
-      if (document.querySelector('.sheet.open')) return;
-      this.dragFollow = false;
-      setFollow(true);
-    }, 2000);
+    // No automatic return: the map goes back to your position only when you press «موقعي».
     this.map.on('click', () => { if (S.selTrack) { S.selTrack = null; this.renderTracks(); } });
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
     this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 60000; });
@@ -2464,29 +2456,42 @@ const MapView = {
     // Long-press anywhere (with or without a place there) → card with «الاتجاه إلى هنا»,
     // «حفظ النقطة», … Works on every device: our own timer, plus the browser's
     // context menu where it exists (de-duplicated).
-    this.map.on('contextmenu', e => { if (Date.now() - (this._lpAt || 0) > 900) Place.openAt(e.latlng.lat, e.latlng.lng); });
+    this.map.on('contextmenu', e => {
+      if (Date.now() - (this._lpAt || 0) < 1500) return;
+      const ll = e.originalEvent ? this.screenToLatLng(e.originalEvent.clientX, e.originalEvent.clientY) : e.latlng;
+      this._lpAt = Date.now(); Place.openAt(ll.lat, ll.lng);
+    });
     (() => {
-      const el = this.map.getContainer(); let timer = null, sx = 0, sy = 0, ptrs = 0, ev0 = null;
-      const cancel = () => { clearTimeout(timer); timer = null; };
+      const el = this.map.getContainer(), down = new Map(); let timer = null, sx = 0, sy = 0, ll0 = null, pid = null, lpPid = null;
+      const cancel = () => { if (timer) clearTimeout(timer); timer = null; };
       el.addEventListener('pointerdown', e => {
-        ptrs++; if (ptrs > 1 || (e.pointerType === 'mouse' && e.button !== 0)) { cancel(); return; }
-        sx = e.clientX; sy = e.clientY; ev0 = e;
-        cancel();
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        down.set(e.pointerId, 1);
+        if (down.size > 1) { cancel(); return; }             // pinch → no long-press
+        if (e.target.closest && e.target.closest('.leaflet-marker-icon, .leaflet-control')) return;
+        sx = e.clientX; sy = e.clientY; pid = e.pointerId; cancel();
+        try { ll0 = this.screenToLatLng(sx, sy); } catch (x) { ll0 = null; }   // where the finger is NOW
         timer = setTimeout(() => {
-          timer = null;
-          try {
-            const ll = this.map.mouseEventToLatLng(ev0);
-            this._lpAt = Date.now();
-            if (navigator.vibrate) try { navigator.vibrate(25); } catch (x) {}
-            Place.openAt(ll.lat, ll.lng);
-          } catch (x) {}
-        }, 550);
-      }, { passive: true });
-      el.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancel(); }, { passive: true });
-      const up = () => { ptrs = Math.max(0, ptrs - 1); cancel(); };
-      el.addEventListener('pointerup', up, { passive: true });
-      el.addEventListener('pointercancel', up, { passive: true });
-      this.map.on('movestart zoomstart', cancel);
+          timer = null; if (!ll0 || down.size !== 1) return;
+          this._lpAt = Date.now(); lpPid = pid;
+          try { if (navigator.vibrate) navigator.vibrate(30); } catch (x) {}
+          Place.openAt(ll0.lat, ll0.lng);
+        }, 600);
+      }, true);
+      // Track fingers on the whole window: a finger lifted outside the map must not leave
+      // a stale "pressed" state behind (that blocked every later long-press).
+      addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 14) cancel(); }, true);
+      let swallow = 0;
+      const up = e => { if (lpPid !== null && e.pointerId === lpPid) { swallow = Date.now(); lpPid = null; } down.delete(e.pointerId); cancel(); };
+      // The finger lift after a long-press must not "click" whatever the card put under it
+      // (its ✕, the backdrop, a button) — swallow that one click.
+      const eat = e => { if (swallow && Date.now() - swallow < 700) { swallow = 0; e.preventDefault(); e.stopPropagation(); } };
+      addEventListener('click', eat, true);
+      addEventListener('mouseup', e => { if (swallow && Date.now() - swallow < 700) e.stopPropagation(); }, true);
+      addEventListener('pointerup', up, true);
+      addEventListener('pointercancel', up, true);
+      addEventListener('blur', () => { down.clear(); cancel(); });
+      this.map.on('zoomstart', () => { if (down.size > 1) cancel(); });
     })();
     // Reset tile counters each time the view changes (for radar fallback).
     this.map.on('movestart zoomstart', () => { this.tileOk = 0; this.tileErr = 0; });
@@ -2613,6 +2618,23 @@ const MapView = {
 
   /** Keep the position in view: centred normally; in the 3D view low on the screen
    *  (like Google's driving mode) so the road ahead fills the tilted map. */
+  /** Screen point → map position, correct also in the tilted 3D view (inverse perspective). */
+  screenToLatLng(cx, cy) {
+    const st = $('#stage'), m = this.map;
+    if (!st || !st.classList.contains('v3d')) return m.mouseEventToLatLng({ clientX: cx, clientY: cy });
+    const sr = st.getBoundingClientRect(), cs = getComputedStyle(st), el = m.getContainer();
+    const d = parseFloat(cs.perspective) || 700;
+    const po = (cs.perspectiveOrigin || '').split(' ').map(parseFloat);
+    const ox = isFinite(po[0]) ? po[0] : sr.width / 2, oy = isFinite(po[1]) ? po[1] : sr.height * 0.35;
+    const W = el.offsetWidth, H = el.offsetHeight, px = el.offsetLeft + W / 2, py = el.offsetTop + H;
+    const a = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tilt')) || 58) * Math.PI / 180;
+    const sX = cx - sr.left, sY = cy - sr.top;
+    const v = d * (sY - py) / (d * Math.cos(a) + (sY - oy) * Math.sin(a));
+    const k = d / (d - v * Math.sin(a));
+    const u = (sX - ox) / k + ox - px;
+    return m.containerPointToLatLng(L.point(u + W / 2, v + H));
+  },
+
   followTo(ll, animate) {
     const m = this.map; if (!m) return;
     if (!S.settings.view3d) { if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false }); return; }
