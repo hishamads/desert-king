@@ -529,3 +529,25 @@ html.night .leaflet-control-attribution { background: rgba(34,39,46,.8); color: 
 .ex-d b, .ex-d small { display: block; }
 html.night #ex-chips .chip { background: #1f2630; color: #e6e6e6; }
 html.night #ex-chips .chip.on { background: var(--blue); color: #fff; }
+
+/* ===== 3D car (tilted view) ===== */
+#car3d { display: none; position: absolute; top: -150%; height: 250%; left: -75%; width: 250%;
+  transform-origin: 50% 100%; transform: rotateX(var(--tilt, 58deg)); transform-style: preserve-3d;
+  pointer-events: none; z-index: 420; }
+#car3d .c3 { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
+#car3d .c3-rot { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; transition: transform .35s linear; }
+#car3d i { position: absolute; display: block; }
+#car3d .c3-body { left: -17px; top: -31px; width: 34px; height: 62px; border-radius: 10px; background: #0f4fb0; }
+#car3d .c3-top  { background: linear-gradient(#3d8bfd, #1a73e8 40%, #1559b8); box-shadow: inset 0 0 0 2px rgba(255,255,255,.9); }
+#car3d .c3-cab  { left: -13px; top: -12px; width: 26px; height: 30px; border-radius: 7px; background: #0b3d8a; }
+#car3d .c3-roof { left: -13px; top: -12px; width: 26px; height: 30px; border-radius: 7px; background: linear-gradient(#9ec5fe 0 22%, #1a73e8 22% 78%, #9ec5fe 78%); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.8); }
+#car3d .c3-tail { top: 28px; width: 8px; height: 4px; border-radius: 2px; background: #ff1f1f; box-shadow: 0 0 8px 3px rgba(255,30,30,.75); }
+#car3d .c3-tail.l { left: -15px; } #car3d .c3-tail.r { left: 7px; }
+#car3d .c3-head { top: -32px; width: 8px; height: 3px; border-radius: 2px; background: #fffbe0; box-shadow: 0 0 8px 3px rgba(255,246,176,.9); }
+#car3d .c3-head.l { left: -15px; } #car3d .c3-head.r { left: 7px; }
+#car3d .c3-beam { left: -34px; top: -150px; width: 68px; height: 120px; transform: translateZ(.5px);
+  background: linear-gradient(to top, rgba(255,246,176,.75), rgba(255,246,176,0));
+  clip-path: polygon(30% 100%, 70% 100%, 100% 0, 0 0); }
+#car3d .c3-shadow { left: -20px; top: -33px; width: 40px; height: 68px; border-radius: 14px; background: rgba(0,0,0,.35); box-shadow: 0 0 10px 6px rgba(0,0,0,.25); }
+html:not(.night) #car3d .c3-beam { opacity: .55; }
+body.car3d-on .me { visibility: hidden; }

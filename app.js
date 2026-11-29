@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.1';
+const APP_VERSION = '3.2.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -288,6 +288,39 @@ const Fuel = Poi;      // older code paths
  * mode: you see the road ahead to the horizon, your position sits low on the
  * screen. Pure CSS perspective on the map element (works on old WebViews too).
  * ========================================================================= */
+/* 3D car («سيارة ثلاثية الأبعاد»): in the tilted view the position marker becomes a real 3D
+ * car — a plane that copies the tilted map, holding stacked layers (body, cabin, lights) lifted
+ * off the ground with translateZ, so it has height and you see its back with red tail lights. */
+const Car3D = {
+  el: null, car: null,
+  build() {
+    this.el = document.getElementById('car3d'); if (!this.el) return;
+    const slabs = (cls, from, to, step) => { let h = ''; for (let z = from; z <= to; z += step) h += `<i class="${cls}" style="transform:translateZ(${z}px)"></i>`; return h; };
+    this.el.innerHTML = `<div class="c3"><div class="c3-rot">
+      <i class="c3-beam"></i><i class="c3-shadow"></i>
+      ${slabs('c3-body', 2, 11, 1)}<i class="c3-body c3-top" style="transform:translateZ(12px)"></i>
+      ${slabs('c3-cab', 12, 18, 1)}<i class="c3-roof" style="transform:translateZ(19px)"></i>
+      <i class="c3-tail l" style="transform:translateZ(8px)"></i><i class="c3-tail r" style="transform:translateZ(8px)"></i>
+      <i class="c3-head l" style="transform:translateZ(8px)"></i><i class="c3-head r" style="transform:translateZ(8px)"></i>
+    </div></div>`;
+    this.car = this.el.firstElementChild;
+  },
+  active() {
+    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map && (S.settings.meStyle || 'car') === 'car');
+  },
+  update() {
+    if (!this.el) this.build(); if (!this.el) return;
+    const on = this.active();
+    this.el.style.display = on ? 'block' : 'none';
+    document.body.classList.toggle('car3d-on', on);
+    if (!on) return;
+    const m = MapView.map, p = m.latLngToContainerPoint([S.pos.lat, S.pos.lon]);
+    this.car.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+    const hd = (MapView._lastHd || S.heading || 0) - MapView.screenRot();
+    this.car.firstElementChild.style.transform = `rotateZ(${hd.toFixed(1)}deg)`;
+  }
+};
+
 const View3D = {
   on() { return !!S.settings.view3d; },
   apply() {
@@ -296,6 +329,7 @@ const View3D = {
     document.documentElement.style.setProperty('--tilt', ([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58) + 'deg');
     if (st) st.style.setProperty('--persp', Math.round((st.clientHeight || 500) * 1.4) + 'px');   // eye distance ∝ screen height
     const b = document.getElementById('btn-3d'); if (b) b.classList.toggle('on', this.on());
+    setTimeout(() => Car3D.update(), 120);
     const c = document.getElementById('set-3d'); if (c) c.checked = this.on();
     setTimeout(() => {
       try {
@@ -2599,6 +2633,7 @@ const MapView = {
     // Manual dragging disables follow mode.
     this.map.on('dragstart', () => { if (S.follow) { this.dragFollow = true; } this.lastDrag = Date.now(); setFollow(false); });
     this.map.on('drag zoomstart', () => { this.lastDrag = Date.now(); });
+    this.map.on('move zoom viewreset rotate resize', () => Car3D.update());
     // No automatic return: the map goes back to your position only when you press «موقعي».
     this.map.on('click', () => { if (S.selTrack) { S.selTrack = null; this.renderTracks(); } });
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
@@ -2751,7 +2786,7 @@ const MapView = {
   resetMe() {
     if (this.me) { this.me.remove(); this.me = null; }
     if (this.acc) { this.acc.remove(); this.acc = null; }
-    this.onPos(); this.updateHeading();
+    this.onPos(); this.updateHeading(); Car3D.update();
   },
 
   /** Update the live marker & accuracy circle; follow if enabled. */
@@ -2768,6 +2803,7 @@ const MapView = {
       this.me.setLatLng(ll);
       this.acc.setLatLng(ll).setRadius(S.pos.acc);
     }
+    Car3D.update();
     if (S.follow && S.view === 'map') {
       if (this.firstFix) { this.map.setView(ll, 17, { animate: false }); this.firstFix = false; this.followTo(ll, false); }
       else this.followTo(ll, true);
@@ -2871,6 +2907,7 @@ const MapView = {
     if (S.heading != null) { this._lastHd = S.heading; cone.style.transform = `rotate(${S.heading - this.screenRot()}deg)`; }
     const ic = me.querySelector('.me-ic');            // car / arrow / motorbike turn with the travel direction
     if (ic && ic.dataset.turn) ic.style.transform = `rotate(${(this._lastHd || 0) - this.screenRot()}deg)`;
+    Car3D.update();
   },
 
   /* ---- current recording polyline ---- */
