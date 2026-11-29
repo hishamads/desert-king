@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.6';
+const APP_VERSION = '3.2.7';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -361,11 +361,13 @@ const Car3D = {
   /** Size follows the zoom (bigger close up, smaller zoomed out), within sensible limits. */
   scale() {
     const z = MapView.map ? MapView.map.getZoom() : 16;
-    return Math.max(0.45, Math.min(1.8, Math.pow(2, (z - 16) * 0.6)));
+    return Math.max(0.75, Math.min(1.2, Math.pow(2, (z - 16) * 0.3)));
   },
-  scale3d() {                      // the tilted view shrinks things: a bit larger there
+  /** Like Google: the car stays about as wide as a main road (a little wider), growing only
+   *  slightly when you zoom in and shrinking slightly when you zoom out. */
+  scale3d() {
     const z = MapView.map ? MapView.map.getZoom() : 16;
-    return Math.max(0.7, Math.min(2.4, 1.4 * Math.pow(2, (z - 16) * 0.6)));
+    return Math.max(0.5, Math.min(0.85, 0.6 * Math.pow(2, (z - 16) * 0.25)));
   },
   update() {
     const sc = this.scale();
