@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.4';
+const APP_VERSION = '3.2.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4509,6 +4509,53 @@ const Search = {
     this.onlineBusy = false; this.render();
   },
 
+  /** Category words → OpenStreetMap tags, for «nearest first» online search (مطعم، مسجد، بنك …). */
+  CATS_ONLINE: [
+    [/مطعم|مطاعم|اكل|أكل|وجبات|بروست|شاورما|restaurant|food/i, ['amenity~"^(restaurant|fast_food|food_court)$"'], '🍽️', 'مطعم'],
+    [/مقهى|مقاهي|كوفي|كافيه|قهوه|قهوة|cafe|coffee/i, ['amenity=cafe', 'shop=coffee'], '☕', 'مقهى'],
+    [/مسجد|مساجد|جامع|صلاه|صلاة|mosque/i, ['amenity=place_of_worship'], '🕌', 'مسجد'],
+    [/صيدلي|pharm/i, ['amenity=pharmacy'], '💊', 'صيدلية'],
+    [/مستشفى|مستشفيات|طوارئ|hospital/i, ['amenity=hospital'], '🏥', 'مستشفى'],
+    [/عياده|عيادة|مستوصف|مجمع طبي|اسنان|أسنان|clinic|dentist/i, ['amenity~"^(clinic|doctors|dentist)$"'], '🩺', 'عيادة'],
+    [/بقاله|بقالة|بقالات|تموينات|grocery/i, ['shop~"^(convenience|grocery|general)$"'], '🏪', 'بقالة'],
+    [/سوبر ?ماركت|هايبر|supermarket/i, ['shop~"^(supermarket|hypermarket)$"'], '🛒', 'سوبرماركت'],
+    [/محطه|محطة|بنزين|وقود|ديزل|fuel|petrol/i, ['amenity=fuel'], '⛽', 'محطة وقود'],
+    [/بنك|مصرف|صراف|bank|atm/i, ['amenity~"^(bank|atm)$"'], '🏦', 'بنك / صراف'],
+    [/فندق|فنادق|شقق|hotel/i, ['tourism~"^(hotel|motel|guest_house|apartment)$"'], '🏨', 'سكن'],
+    [/مخبز|مخابز|bakery/i, ['shop=bakery'], '🥖', 'مخبز'],
+    [/ورشه|ورشة|بنشر|كفرات|اطارات|إطارات|repair|tyre/i, ['shop~"^(car_repair|tyres)$"'], '🔧', 'ورشة / بنشر'],
+    [/مغسله|مغسلة|car ?wash/i, ['amenity=car_wash'], '🚿', 'مغسلة سيارات'],
+    [/حديقه|حديقة|منتزه|park/i, ['leisure=park'], '🌳', 'حديقة'],
+    [/مول|مجمع تجاري|mall/i, ['shop~"^(mall|department_store)$"'], '🛍️', 'مركز تسوق'],
+    [/حلاق|صالون|barber/i, ['shop=hairdresser'], '💈', 'حلاق'],
+    [/دوره مياه|دورة مياه|حمام|toilet/i, ['amenity=toilets'], '🚻', 'دورة مياه']
+  ],
+
+  /** «مطعم» etc.: the nearest ones around you from OpenStreetMap (online), nearest first. */
+  async fetchNearbyCat(q, cat, here) {
+    const [, tags, icon, label] = cat;
+    const sel = tags.map(t => `nwr[${t}](around:R,${here.lat},${here.lon});`).join('');
+    for (const R of [4000, 15000, 50000]) {
+      const query = `[out:json][timeout:25];(${sel.replace(/R/g, R)});out center tags 80;`;
+      for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+        try {
+          const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 15000);
+          const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
+          clearTimeout(to); if (!r.ok) continue;
+          const j = await r.json();
+          const res = (j.elements || []).map(e => {
+            const c = e.lat != null ? e : (e.center || {}); const t = e.tags || {};
+            return { name: t['name:ar'] || t.name || t['name:en'] || label, en: t['name:ar'] && t.name !== t['name:ar'] ? (t['name:en'] || '') : '', lat: c.lat, lon: c.lon,
+                     icon, label: label + (t.brand && t.brand !== t.name ? ' · ' + t.brand : ''), type: 'net', d: haversine(here.lat, here.lon, c.lat, c.lon) };
+          }).filter(x => x.lat != null).sort((a, b) => a.d - b.d);
+          if (res.length >= 8 || R === 50000) return res.slice(0, 40);
+          break;                                   // too few → widen the circle
+        } catch (e) {}
+      }
+    }
+    return [];
+  },
+
   async fetchOnline(q) {
     q = (q || '').trim();
     if (/^[A-Za-z]{4}\s?\d{4}$/.test(q) && (S.settings.natKey || DEFAULT_NAT_KEY)) return this.fetchShort(q.replace(/\s/g, '').toUpperCase());
@@ -4517,8 +4564,17 @@ const Search = {
     this.onlineBusy = true; this.render();
     try {
       const c = MapView.map ? MapView.map.getCenter() : null;
-      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=12&accept-language=' + (LG.ui === 'en' ? 'en' : 'ar,en')
-        + '&q=' + encodeURIComponent(q);
+      const here0 = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
+      const cat = here0 && q.length <= 25 && this.CATS_ONLINE.find(x => x[0].test(q));
+      if (cat) {                                    // a kind of place → the nearest ones around you
+        const res = await this.fetchNearbyCat(q, cat, here0);
+        if ($('#srch-q').value.trim() !== q) return;
+        if (res.length) { this.online = res; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
+      }
+      // Names: bias towards where you are (results nearby first), still finds places anywhere.
+      const vb = here0 ? `&viewbox=${(here0.lon - 1).toFixed(3)},${(here0.lat + 1).toFixed(3)},${(here0.lon + 1).toFixed(3)},${(here0.lat - 1).toFixed(3)}` : '';
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=15&accept-language=' + (LG.ui === 'en' ? 'en' : 'ar,en')
+        + vb + '&q=' + encodeURIComponent(q);
       const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 8000);
       const r = await fetch(url, { signal: ctl.signal }); clearTimeout(to);
       const j = r.ok ? await r.json() : [];
@@ -4818,11 +4874,11 @@ function meMarkerHtml() {
     bike: `<svg viewBox="0 0 70 70" width="70" height="70">${beam}
       <path d="M35 20 L27 2 L43 2 Z" fill="url(#mehb)"/><ellipse cx="35" cy="56" rx="5" ry="4" fill="url(#metl)"/>
       <rect x="32" y="18" width="6" height="11" rx="3" fill="#222"/><rect x="32" y="44" width="6" height="11" rx="3" fill="#222"/>
-      <rect x="30" y="26" width="10" height="21" rx="4.5" fill="#1a73e8" stroke="#fff" stroke-width="2"/>
+      <rect x="30" y="26" width="10" height="21" rx="4.5" fill="${col[1]}" stroke="#fff" stroke-width="2"/>
       <path d="M24 28 H46" stroke="#333" stroke-width="2.6" stroke-linecap="round"/>
       <circle cx="35" cy="36" r="5.2" fill="#ffd8a8" stroke="#fff" stroke-width="1.6"/>
       <circle cx="35" cy="20" r="1.8" fill="#fffbe0"/><rect x="33" y="53.5" width="4" height="2" rx="1" fill="#ff2020"/></svg>`,
-    arrow: `<svg viewBox="0 0 70 70" width="70" height="70"><path d="M35 13 L52 55 L35 46 L18 55 Z" fill="#1a73e8" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/></svg>`,
+    arrow: `<svg viewBox="0 0 70 70" width="70" height="70"><path d="M35 13 L52 55 L35 46 L18 55 Z" fill="${col[1]}" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/></svg>`,
     walk: `<div class="me-walk">🚶</div>`
   }[st];
   if (st === 'dot') return '<div class="me no-heading"><div class="me-cone"></div><div class="me-dot"></div></div>';
@@ -5268,6 +5324,7 @@ function bindUI() {
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });
   const ms = $('#set-mestyle');
   if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => setMeStyle(ms.value)); }
+  const ccol = $('#set-carcolor'); if (ccol) ccol.addEventListener('change', () => setCarColor(ccol.value));
   syncMePick();
   const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
   const pu = $('#btn-poi-update'); if (pu) pu.addEventListener('click', () => Poi.updateNow());
