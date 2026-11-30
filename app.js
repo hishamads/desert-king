@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.6.3';
+const APP_VERSION = '3.6.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -459,7 +459,11 @@ const Car3D = {
     document.body.classList.toggle('car3d-on', on);
     if (!on) return;
     const np = MapView.navPos || S.pos, m = MapView.map, p = m.latLngToContainerPoint([np.lat, np.lon]);
-    this.car.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+    // the overlay is a zero-size plane at the map's pivot (bottom-centre): place the car relative to it
+    const me = m.getContainer(), stg = document.getElementById('stage');
+    const piv = { x: me.offsetLeft + me.offsetWidth / 2, y: me.offsetTop + me.offsetHeight };
+    this.el.style.left = piv.x + 'px'; this.el.style.top = piv.y + 'px';
+    this.car.style.transform = `translate(${(p.x - me.offsetWidth / 2).toFixed(1)}px, ${(p.y - me.offsetHeight).toFixed(1)}px)`;
     const heading = MapView._lastHd != null ? MapView._lastHd : (S.heading || 0);
     const hd = heading - MapView.screenRot();
     const s3 = this.scale3d().toFixed(3);
@@ -510,14 +514,18 @@ const View3D = {
    *  wide car screens get no empty triangles at the sides. */
   fit() {
     const st = document.getElementById('stage'), mapEl = document.getElementById('map'), car = document.getElementById('car3d');
-    const els = [mapEl, car].filter(Boolean);
+    const els = [mapEl].filter(Boolean);
+    if (car) { car.style.top = car.style.left = car.style.width = car.style.height = ''; }
     if (!st || !this.on() || S.view !== 'map') { els.forEach(e => { e.style.top = e.style.left = e.style.width = e.style.height = ''; }); return; }
     const W0 = st.clientWidth || 800, H0 = st.clientHeight || 500;
     const d = H0 * 1.4, oy = H0 * 0.35, a = ([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58) * Math.PI / 180;
     const yTop = H0 * 0.1;                                   // above this the sky covers the map
     const v = H0 * 0 + d * (yTop - H0) / (d * Math.cos(a) + (yTop - oy) * Math.sin(a));
     const k = d / (d - v * Math.sin(a));
-    const U = Math.min(W0 * 3, (W0 / 2) / k * 1.08 + 24), V = Math.min(H0 * 5, -v * 1.06 + 24);
+    let U = Math.min(W0 * 3, (W0 / 2) / k * 1.08 + 24), V = Math.min(H0 * 5, -v * 1.06 + 24);
+    // dense phone screens (×3): keep the tilted map's drawing surface within a safe size
+    const dpr = Math.max(1, window.devicePixelRatio || 1), budget = 14e6 / (dpr * dpr), area = 2 * U * V;
+    if (area > budget) { const f = Math.sqrt(budget / area); U = Math.max(W0 * 0.75, U * f); V = Math.max(H0 * 1.4, V * f); }
     els.forEach(e => {
       e.style.left = Math.round(W0 / 2 - U) + 'px'; e.style.width = Math.round(2 * U) + 'px';
       e.style.top = Math.round(H0 - V) + 'px'; e.style.height = Math.round(V) + 'px';
@@ -6296,6 +6304,16 @@ async function boot() {
   // Load persisted data.
   const saved = await Store.kvGet('settings', null).catch(() => null);
   if (saved) S.settings = { ...DEFAULT_SETTINGS, ...saved };
+  // Safe start: if the last start never finished (the page crashed, e.g. out of memory on an
+  // iPhone) or the address has ?safe, start without 3D and country maps, and say so.
+  let crashed = false;
+  try { crashed = /[?&]safe/.test(location.search) || (+localStorage.getItem('bootAt') > 0 && Date.now() - +localStorage.getItem('bootAt') < 120000); localStorage.setItem('bootAt', String(Date.now())); } catch (e) {}
+  setTimeout(() => { try { localStorage.removeItem('bootAt'); } catch (e) {} }, 20000);
+  window.SAFE_MODE = crashed;
+  if (crashed) {
+    S.settings.view3d = false;
+    setTimeout(() => UI.toast('⚠️ تعطّل التطبيق في المرة السابقة — بدأ الآن بوضع آمن: أُوقف العرض ثلاثي الأبعاد، وأُوقفت خرائط الدول مؤقتاً', 8000), 1500);
+  }
   LG.setUI(S.settings.uiLang);
   Voice.init();
   S.tracks = await Store.getAll('tracks').catch(() => []);
@@ -6313,7 +6331,7 @@ async function boot() {
   setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
   setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
   setTimeout(async () => {
-    try { await Packs.init(); } catch (e) {}
+    try { if (!window.SAFE_MODE) await Packs.init(); } catch (e) {}
     try { await Fuel.init(); Fuel.refreshUI(); } catch (e) {}
     try { if (Object.keys(Packs.installed).length && S.settings.layer === 'vec' && MapView.map) MapView.setVectorLayer(true); } catch (e) {}
   }, 500);
