@@ -449,7 +449,7 @@ html.lang-en .switch-row input:checked::after { left: 23px; right: auto; }
 /* ===== UI zoom for big screens (set by UIScale → --uiz). Map is not zoomed. ===== */
 :root { --uiz: 1; }
 html.uiz #topbar, html.uiz #rec-panel, html.uiz .fab-col, html.uiz .bl-col,
-html.uiz #guide, html.uiz #guide-bottom, html.uiz #toolbar, html.uiz .sheet,
+html.uiz #guide, html.uiz #guide-bottom, html.uiz #nav-spd, html.uiz #toolbar, html.uiz .sheet,
 html.uiz .toast, html.uiz .start-overlay > * { zoom: var(--uiz); }
 html.uiz .sheet { max-height: calc(86vh / var(--uiz)); max-height: calc(86dvh / var(--uiz)); }
 @media (min-width: 768px) {
@@ -678,3 +678,25 @@ body:not(.net-on) .net-only, body:not(.share-on) .share-only, body.apk .no-apk {
 #sheet-menu .menu-group.folded > h3:not(.sub-h)::after { transform: translateY(-50%) rotate(180deg); }
 #sheet-menu .menu-group.folded > :not(:first-child) { display: none !important; }
 #sheet-menu .menu-group.folded { padding-bottom: 4px; }
+
+/* Speed while guiding: its own steady bubble above the bottom card (bottom-right, where the
+   speed sits when not guiding), not squeezed inside the card */
+.nav-spd { display: none; position: absolute; z-index: 940; right: calc(var(--sar) + 12px); bottom: calc(var(--sab) + 112px);
+  width: 68px; height: 68px; border-radius: 50%; background: var(--card); border: 3px solid var(--blue);
+  box-shadow: var(--shadow); flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+body.guiding .nav-spd { display: flex; }
+.nav-spd b { font-size: 25px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: center; }
+.nav-spd small { font-size: 10px; color: var(--muted); margin-top: 3px; }
+body.sheet-open .nav-spd { display: none; }
+
+/* Old car WebViews (Chrome 79): give the guidance overlays their own GPU layer so the
+   moving / tilted map under them can't make them flicker */
+.nav-top, .nav-bottom, .nav-spd, .fab-col, .bl-col, #topbar, #toolbar {
+  -webkit-transform: translateZ(0); transform: translateZ(0);
+  -webkit-backface-visibility: hidden; backface-visibility: hidden;
+}
+/* 3D: whatever the tilted map doesn't reach (top corners on wide screens) shows ground
+   colour fading into the sky, never white wedges */
+#stage.v3d { background: linear-gradient(to bottom, #cfdde9 0%, #cfdde9 8%, #e9e5dc 30%, #e9e5dc 100%); }
+html.night #stage.v3d { background: linear-gradient(to bottom, #0d1117 0%, #0d1117 8%, #1b1f24 30%, #1b1f24 100%); }
+#stage.v3d::after { height: 30%; }

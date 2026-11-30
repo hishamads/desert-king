@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1306,7 +1306,11 @@ const GPS = {
       const dt = (t - prev.t) / 1000;
       const d = haversine(prev.lat, prev.lon, c.latitude, c.longitude);
       // Derive speed from successive fixes if the device didn't provide it.
-      if (speed == null && dt > 0.5) speed = d > c.accuracy * 0.5 ? d / dt : 0;
+      // Car head units often send the same fix twice, or a fix without speed: keep the last
+      // speed for a few seconds instead of dropping to 0 / «--» (the number used to flicker).
+      if (speed == null && dt >= 1 && d > c.accuracy * 0.5) speed = d / dt;
+      if (speed == null && prev.speed != null && dt < 4) speed = prev.speed;
+      if (speed == null && dt >= 4) speed = 0;
       // Derive course when moving and the displacement exceeds the noise.
       if (course == null && speed > 1 && d > Math.max(3, c.accuracy * 0.3)) {
         course = bearing(prev.lat, prev.lon, c.latitude, c.longitude);
@@ -1889,14 +1893,18 @@ const Guide = {
     const t = S.target;
     if (!t) return;
     const banner = $('#guide'), nextEl = $('#guide-next'), noteEl = $('#guide-note');
-    $('#guide-name').textContent = (t.isPlan ? '🚗 ' : t.mode === 'track' ? '〰 ' : '◉ ') + t.name;
+    setTxt($('#guide-name'), (t.isPlan ? '🚗 ' : t.mode === 'track' ? '〰 ' : '◉ ') + t.name);
     if (!S.pos || t.dist == null) {
-      nextEl.textContent = 'بانتظار إشارة GPS…';
-      $('#guide-dist').textContent = '--';
+      setTxt(nextEl, 'بانتظار إشارة GPS…');
+      setTxt($('#guide-dist'), '--');
       return;
     }
     const kind = this.currentKind();
-    banner.classList.toggle('off', !t.isPlan || kind !== 'road');
+    // banner colour (green = paved, sand = unpaved) changes only after the kind holds for
+    // two updates in a row, so a single odd reading can't make it blink
+    const want = !t.isPlan || kind !== 'road';
+    if (t._offPend === want || banner.classList.contains('off') === want) banner.classList.toggle('off', want);
+    t._offPend = want;
 
     // Banner text: next turn (planned routes) or a plain direction.
     let text;
@@ -1909,32 +1917,39 @@ const Guide = {
     } else {
       text = X(`اتجه ${cardinal(t.brg)} — ${fmtDist(t.dist)}`, `Head ${cardinal(t.brg)} — ${fmtDist(t.dist)}`);
     }
-    nextEl.textContent = text;
+    setTxt(nextEl, text);
 
     // Bottom card: remaining distance, time and arrival clock.
-    $('#guide-dist').textContent = fmtDist(t.remaining);
+    setTxt($('#guide-dist'), fmtDist(t.remaining));
     const v = S.pos.speed;
     if (v && v > 1) {
       const ms = t.remaining / v * 1000, at = new Date(Date.now() + ms);
-      $('#guide-eta').textContent = `${fmtDurShort(ms)} · ${X('وصول', 'arrive')} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
-    } else $('#guide-eta').textContent = '';
-    $('#guide-brg').textContent = `${Math.round(t.brg)}°`;
-    $('#guide-card').textContent = X(cardinal(t.brg, 'ar'), cardinal(t.brg, 'en').toUpperCase());
+      setTxt($('#guide-eta'), `${fmtDurShort(ms)} · ${X('وصول', 'arrive')} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
+    } else setTxt($('#guide-eta'), '');
+    setTxt($('#guide-brg'), `${Math.round(t.brg)}°`);
+    setTxt($('#guide-card'), X(cardinal(t.brg, 'ar'), cardinal(t.brg, 'en').toUpperCase()));
 
     // Arrow: relative to where the phone/vehicle points when heading is known.
     const rel = S.heading != null ? angleDiff(t.brg, S.heading) : t.brg;
     $('#guide-arrow').style.transform = `rotate(${rel}deg)`;
     const off = t.mode === 'track' && t.offTrack > 80;
-    if (off && t.canReroute) { noteEl.textContent = X('🔄 جارٍ إعادة حساب المسار…', '🔄 Recalculating…'); noteEl.classList.add('warn'); }
-    else noteEl.textContent = off ? `${X('⚠️ خارج المسار بـ ', '⚠️ Off route by ')}${fmtDist(t.offTrack)}`
-      : (S.heading == null ? 'السهم بالنسبة للشمال — تحرّك أو فعّل البوصلة' : '');
+    if (off && t.canReroute) { setTxt(noteEl, X('🔄 جارٍ إعادة حساب المسار…', '🔄 Recalculating…')); noteEl.classList.add('warn'); }
+    else setTxt(noteEl, off ? `${X('⚠️ خارج المسار بـ ', '⚠️ Off route by ')}${fmtDist(t.offTrack)}`
+      : (S.heading == null ? 'السهم بالنسبة للشمال — تحرّك أو فعّل البوصلة' : ''));
     if (!(off && t.canReroute)) noteEl.classList.toggle('warn', off);
     const spdEl = $('#guide-spd');
-    if (spdEl) { const k = S.pos && S.pos.speed != null ? S.pos.speed * 3.6 : null; spdEl.textContent = k == null ? '--' : Math.round(k); }
+    if (spdEl) {
+      // steady number: light smoothing, and the text only changes when the value does
+      const k = S.pos && S.pos.speed != null ? S.pos.speed * 3.6 : null;
+      if (k == null) { if (Date.now() - (this._spdT || 0) > 5000) this._spd = null; }
+      else this._spdT = Date.now(), this._spd = this._spd == null || Math.abs(k - this._spd) > 25 ? k : this._spd + 0.5 * (k - this._spd);
+      const txt = this._spd == null ? '--' : String(this._spd < 2 ? 0 : Math.round(this._spd));
+      if (spdEl.textContent !== txt) spdEl.textContent = txt;
+    }
 
     const kindEl = $('#guide-kind');
     if (kind) {
-      kindEl.textContent = kind === 'road' ? 'معبّد' : kind === 'offroad' ? 'غير معبّد · مسار محفوظ' : 'غير معبّد · مباشر';
+      setTxt(kindEl, kind === 'road' ? 'معبّد' : kind === 'offroad' ? 'غير معبّد · مسار محفوظ' : 'غير معبّد · مباشر');
       kindEl.classList.toggle('off', kind !== 'road');
       kindEl.hidden = false;
     } else kindEl.hidden = true;
@@ -5688,6 +5703,10 @@ const Explore = {
     else Poi.open(it.k, it.p);
   }
 };
+
+/** Change an element's text only when it differs: no needless repaints over the moving
+ *  (and, in 3D, tilted) map — old car WebViews showed those as flicker. */
+function setTxt(el, v) { v = String(v); if (el && el.textContent !== v) el.textContent = v; }
 
 /** Heading-up: your setting, or the driving view while guidance runs. */
 function hup() { return !!(S.settings.headingUp || S.navHup); }
