@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.5.2';
+const APP_VERSION = '3.5.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -5022,38 +5022,114 @@ const Search = {
     return [];
   },
 
+  /** Online search, Google-style: suggestions while you type, typo-tolerant, places near
+   *  you first but anywhere found; a bare kind of place («مطعم», «صيدلية قريبة») lists the
+   *  nearest ones around you. Photon (OpenStreetMap) first, Nominatim as a fallback. */
   async fetchOnline(q) {
     q = (q || '').trim();
     if (/^[A-Za-z]{4}\s?\d{4}$/.test(q) && (S.settings.natKey || DEFAULT_NAT_KEY)) return this.fetchShort(q.replace(/\s/g, '').toUpperCase());
-    if (q.length < 3 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
+    if (q.length < 2 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
     if (q === this.onlineQ && this.online.length) return;
+    const seq = (this._seq = (this._seq || 0) + 1);
     this.onlineBusy = true; this.render();
     try {
       const c = MapView.map ? MapView.map.getCenter() : null;
-      const here0 = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
-      const cat = here0 && q.length <= 25 && this.CATS_ONLINE.find(x => x[0].test(q));
-      if (cat) {                                    // a kind of place → the nearest ones around you
-        const res = await this.fetchNearbyCat(q, cat, here0);
-        if ($('#srch-q').value.trim() !== q) return;
+      const here = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
+      // «مطعم»، «صيدلية قريبة»، «محطات وقود»: only the kind (plus words like قريب/حولي) → nearest around you
+      const cat = here && this.CATS_ONLINE.find(x => x[0].test(q));
+      const STOP = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'near', 'me', 'nearby', 'around'];
+      const rest = cat ? normAr(q.replace(cat[0], ' ')).split(/\s+/).filter(w => w && !STOP.includes(w) && w.length > 1).join('') : '';
+      if (cat && rest.length <= 2) {
+        const res = await this.fetchNearbyCat(q, cat, here);
+        if (seq !== this._seq) return;
         if (res.length) { this.online = res; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
       }
-      // Names: bias towards where you are (results nearby first), still finds places anywhere.
-      const vb = here0 ? `&viewbox=${(here0.lon - 1).toFixed(3)},${(here0.lat + 1).toFixed(3)},${(here0.lon + 1).toFixed(3)},${(here0.lat - 1).toFixed(3)}` : '';
-      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=15&accept-language=' + (LG.ui === 'en' ? 'en' : 'ar,en')
-        + vb + '&q=' + encodeURIComponent(q);
+      let res = await this.photon(q, here);
+      if (!res || !res.length) res = await this.nominatim(q, here);
+      if (seq !== this._seq) return;                                     // user kept typing
+      this.online = (res || []).map((x, i) => Object.assign(x, { rank: i }));
+      this.onlineQ = q;
+    } catch (e) { if (seq === this._seq) this.online = []; }
+    if (seq === this._seq) { this.onlineBusy = false; this.render(); }
+  },
+  async photon(q, here) {
+    try {
+      const url = 'https://photon.komoot.io/api/?limit=15&q=' + encodeURIComponent(q) + (LG.ui === 'en' ? '&lang=en' : '')
+        + (here ? `&lat=${here.lat.toFixed(4)}&lon=${here.lon.toFixed(4)}&location_bias_scale=0.4&zoom=11` : '');
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 7000);
+      const r = await fetch(url, { signal: ctl.signal }); clearTimeout(to);
+      if (!r.ok) return null;
+      const j = await r.json();
+      return (j.features || []).map(f => {
+        const p = f.properties || {}, [lo, la] = f.geometry.coordinates;
+        const kind = KIND_AR[p.osm_value] || (p.osm_key === 'highway' ? KIND_AR.major_road : p.osm_key === 'place' ? ['مكان', '📍'] : null);
+        const name = p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || q;
+        const where = [p.district || p.locality, p.city || p.county, p.state, p.country && !/السعودية|Saudi/.test(p.country) ? p.country : ''].filter(Boolean)
+          .filter((v, i, a) => a.indexOf(v) === i && v !== name).slice(0, 3).join('، ');
+        return { name, sub: where, lat: la, lon: lo, icon: kind ? kind[1] : '📍', label: kind ? kind[0] : 'مكان', type: 'net', place: p.osm_key === 'place' ? p.osm_value : '',
+                 d: here ? haversine(here.lat, here.lon, la, lo) : 0 };
+      });
+    } catch (e) { return null; }
+  },
+  async nominatim(q, here) {
+    try {
+      const vb = here ? `&viewbox=${(here.lon - 1).toFixed(3)},${(here.lat + 1).toFixed(3)},${(here.lon + 1).toFixed(3)},${(here.lat - 1).toFixed(3)}` : '';
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=15&addressdetails=1&accept-language=' + (LG.ui === 'en' ? 'en' : 'ar,en') + vb + '&q=' + encodeURIComponent(q);
       const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 8000);
       const r = await fetch(url, { signal: ctl.signal }); clearTimeout(to);
       const j = r.ok ? await r.json() : [];
-      if ($('#srch-q').value.trim() !== q) return;                       // user kept typing
-      const here = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
-      this.online = j.map(x => {
-        const la = +x.lat, lo = +x.lon;
-        return { name: (x.name || (x.display_name || '').split(',')[0] || q), sub: (x.display_name || '').split(',').slice(1, 3).join('،').trim(),
-                 lat: la, lon: lo, icon: '🌐', label: 'من الإنترنت', type: 'net', d: here ? haversine(here.lat, here.lon, la, lo) : 0 };
+      return j.map(x => {
+        const la = +x.lat, lo = +x.lon, kind = KIND_AR[x.type] || null, a = x.address || {};
+        const where = [a.suburb || a.neighbourhood || a.village, a.city || a.town || a.county, a.state].filter(Boolean).slice(0, 3).join('، ');
+        return { name: (x.name || (x.display_name || '').split(',')[0] || q), sub: where || (x.display_name || '').split(',').slice(1, 3).join('،').trim(),
+                 lat: la, lon: lo, icon: kind ? kind[1] : '📍', label: kind ? kind[0] : 'مكان', type: 'net', place: x.class === 'place' ? x.type : '',
+                 d: here ? haversine(here.lat, here.lon, la, lo) : 0 };
       });
-      this.onlineQ = q;
-    } catch (e) { this.online = []; }
-    this.onlineBusy = false; this.render();
+    } catch (e) { return []; }
+  },
+
+  /* ---- Google-style ranking: how well the name matches, then how close it is,
+   *  with cities/towns lifted and the online service's own order respected. ---- */
+  score(r, qn) {
+    if (r.type === 'coord') return -1e9;
+    if (r.type === 'nokey') return -1e8;
+    const n = normAr(r.name || '');
+    let rel = n === qn ? 0 : n.startsWith(qn) ? 1 : (' ' + n).includes(' ' + qn) ? 2 : qn.split(' ').every(t => n.includes(t)) ? 3 : 5;
+    if (r.type === 'wp' || r.type === 'trk') rel -= 1.5;                        // your own places first
+    const km = (r.d || 0) / 1000;
+    const big = { city: 3, town: 2, village: 1 }[r.place || (r.label === 'مدينة' ? 'city' : r.label === 'بلدة' ? 'town' : '')] || 0;
+    return rel * 3 + Math.log10(1 + km) * 1.6 - big * 1.2 + (r.rank != null ? r.rank * 0.15 : 0);
+  },
+  hist() { try { return JSON.parse(localStorage.getItem('srchHist') || '[]'); } catch (e) { return []; } },
+  remember(r) {
+    if (!r || r.type === 'coord' || r.lat == null) return;
+    const h = this.hist().filter(x => !(Math.abs(x.lat - r.lat) < 1e-4 && Math.abs(x.lon - r.lon) < 1e-4));
+    h.unshift({ name: r.name, sub: r.sub || '', lat: r.lat, lon: r.lon, icon: r.icon || '📍', label: r.label || '' });
+    try { localStorage.setItem('srchHist', JSON.stringify(h.slice(0, 8))); } catch (e) {}
+  },
+  /** Empty box: kind-of-place chips (like Google) + your recent searches. */
+  renderHome(box) {
+    const chips = [['🍽️', 'مطعم'], ['⛽', 'محطة وقود'], ['☕', 'مقهى'], ['🏥', 'مستشفى'], ['💊', 'صيدلية'], ['🛒', 'سوبرماركت'], ['🕌', 'مسجد'], ['🏨', 'فندق'], ['🏦', 'صراف'], ['🔧', 'ورشة']];
+    const here = S.pos || (MapView.map ? (c => ({ lat: c.lat, lon: c.lng }))(MapView.map.getCenter()) : null);
+    this.results = this.hist().map(x => Object.assign({}, x, { type: 'hist', d: here ? haversine(here.lat, here.lon, x.lat, x.lon) : 0 }));
+    box.innerHTML = `<div class="srch-chips">${chips.map(c => `<button type="button" class="chip" data-act="srch-chip" data-q="${c[1]}">${c[0]} ${c[1]}</button>`).join('')}</div>` +
+      (this.results.length ? `<p class="srch-h">عمليات بحث سابقة</p>` + this.results.map((r, k) => this.itemHtml(r, k, '🕘')).join('') : '');
+  },
+  itemHtml(r, k, ico) {
+    const qn = normAr($('#srch-q').value || '');
+    let nm = escapeHtml(r.name);
+    if (qn && r.type !== 'hist') {                       // bold the part you typed, like Google
+      const i = normAr(r.name).indexOf(qn);
+      if (i >= 0 && normAr(r.name).length === r.name.length) nm = escapeHtml(r.name.slice(0, i)) + '<mark>' + escapeHtml(r.name.slice(i, i + qn.length)) + '</mark>' + escapeHtml(r.name.slice(i + qn.length));
+    }
+    const dir = r.d && S.pos ? ' ' + cardinal(bearing(S.pos.lat, S.pos.lon, r.lat, r.lon)) : '';
+    return `
+      <button class="srch-item" data-act="srch-pick" data-k="${k}">
+        <span class="srch-ico">${ico || r.icon}</span>
+        <span class="srch-txt"><b>${nm}</b>${r.en ? ` <small class="ltr">${escapeHtml(r.en)}</small>` : ''}<br>
+        <small><span>${escapeHtml(r.label || '')}</span>${r.sub ? ' · ' + escapeHtml(r.sub) : ''}</small></span>
+        ${r.d ? `<span class="srch-d"><b class="ltr">${fmtDist(r.d)}</b><small>${dir}</small></span>` : ''}
+      </button>`;
   },
 
   async open() {
@@ -5072,28 +5148,26 @@ const Search = {
 
   render() {
     const q = $('#srch-q').value;
+    const box = $('#srch-res');
+    if (!q.trim()) { this.renderHome(box); return; }
     this.results = this.query(q);
     if (this.onlineQ.replace(/\s/g, '').toUpperCase() === q.trim().replace(/\s/g, '').toUpperCase()) {
       const have = this.results;
-      this.results = have.concat(this.online.filter(o => !have.some(h => Math.abs(h.lat - o.lat) < 0.002 && Math.abs(h.lon - o.lon) < 0.002)))
-        .sort((a, b) => (a.type === 'coord' ? -1 : 0) - (b.type === 'coord' ? -1 : 0) || (a.type === 'nokey' ? -1 : 0) - (b.type === 'nokey' ? -1 : 0) || (a.d || 0) - (b.d || 0));
+      this.results = have.concat(this.online.filter(o => !have.some(h => Math.abs(h.lat - o.lat) < 0.002 && Math.abs(h.lon - o.lon) < 0.002)));
     }
-    const box = $('#srch-res');
-    if (!q.trim()) { box.innerHTML = ''; return; }
+    const qn = normAr(q);
+    const catQ = this.online.length && this.online[0].type === 'net' && this.online[0].rank == null;   // nearest-of-a-kind list: by distance
+    this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
-    box.innerHTML = this.results.map((r, k) => `
-      <button class="srch-item" data-act="srch-pick" data-k="${k}">
-        <span class="srch-ico">${r.icon}</span>
-        <span class="srch-txt"><b>${escapeHtml(r.name)}</b>${r.en ? ` <small class="ltr">${escapeHtml(r.en)}</small>` : ''}<br>
-        <small><span>${escapeHtml(r.label)}</span>${r.sub ? ' · ' + escapeHtml(r.sub) : ''}${r.d ? ' · <span class="ltr">' + fmtDist(r.d) + '</span>' : ''}</small></span>
-      </button>`).join('') + busy;
+    box.innerHTML = this.results.map((r, k) => this.itemHtml(r, k)).join('') + busy;
   },
 
   pick(k) {
     const r = this.results && this.results[k];
     if (!r) return;
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
+    this.remember(r);
     setFollow(false);
     if (S.view === 'map' && MapView.map) MapView.map.setView([r.lat, r.lon], Math.max(MapView.map.getZoom(), r.type === 'idx' && r.label === 'مدينة' ? 11 : 14));
     else { Radar.center = { lat: r.lat, lon: r.lon }; Radar.draw(); }
@@ -5686,6 +5760,7 @@ const Actions = {
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
+  'srch-chip'(el) { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); },
   'pack-dl'(el) { Packs.download(el.dataset.cc); },
   'pack-rm'(el) { Packs.remove(el.dataset.cc); },
   'car-color'(el) { setCarColor(el.dataset.c); },
@@ -5746,7 +5821,7 @@ const Actions = {
 
 function bindUI() {
   let _srchN, _srchT = null;
-  $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 900); });
+  $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');

@@ -627,3 +627,15 @@ html.night .me-pick button.on { background: #18335c; color: #8ab4f8; }
 .pack-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .pack-row small { display: block; color: var(--muted, #6c757d); font-size: 12px; margin-top: 2px; }
 .pack-btns .btn { margin-inline-start: 6px; padding: 6px 12px; }
+
+/* ===== Search, Google-style ===== */
+.srch-chips { display: flex; flex-wrap: wrap; padding: 4px 0 8px; }
+.srch-chips .chip { margin: 3px; padding: 7px 12px; border-radius: 18px; border: 1px solid var(--line); background: #f8f9fa; font-size: 13px; }
+html.night .srch-chips .chip { background: #1f2630; color: #e6e6e6; }
+.srch-h { margin: 6px 4px 2px; font-size: 12px; color: var(--muted, #6c757d); }
+.srch-item { display: flex; align-items: center; }
+.srch-item .srch-txt { flex: 1; min-width: 0; }
+.srch-item mark { background: none; color: inherit; font-weight: 900; text-decoration: underline; text-decoration-color: rgba(26,115,232,.5); }
+.srch-d { flex: none; text-align: center; padding: 0 6px; font-size: 12px; }
+.srch-d b, .srch-d small { display: block; }
+.srch-d small { color: var(--muted, #6c757d); }
