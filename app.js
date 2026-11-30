@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.4.1';
+const APP_VERSION = '3.4.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -2785,7 +2785,9 @@ const MapView = {
     // No automatic return: the map goes back to your position only when you press «موقعي».
     this.map.on('click', () => { if (S.selTrack) { S.selTrack = null; this.renderTracks(); } });
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
-    this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) z.manual = Date.now() + 60000; });
+    this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) { z.manual = Date.now() + 60000; z.user = true; } });
+    // the zoom you pick by hand becomes the zoom the map keeps
+    this.map.on('zoomend', () => { const z = this.zAuto; if (z && z.user && !z.busy) { z.user = false; if (!z.fast) z.base = this.map.getZoom(); else z.base = this.map.getZoom() + 1; } });
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
     // Long-press (iOS/Android) or right-click: drop a pin there.
     // Long-press anywhere (with or without a place there) → card with «الاتجاه إلى هنا»,
@@ -3101,16 +3103,14 @@ const MapView = {
     z.t = now;
     z.sp = z.sp == null ? kmh : z.sp + (1 - Math.exp(-dt / 8)) * (kmh - z.sp);
     if (now < z.manual || z.busy) return;
-    if (z.sp < 6) return;                     // standing / walking pace: keep the zoom you chose
+    // The zoom stays as you set it. Only at 100 km/h and above it steps out one level
+    // (more road ahead), and comes back when you slow below 90.
+    if (z.base == null) z.base = this.map.getZoom();
+    if (!z.fast && z.sp >= 100) z.fast = true;
+    else if (z.fast && z.sp < 90) z.fast = false;
     const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
     if (now - z.last < pace[0]) return;
-
-    // ≤10 km/h → 18.3 · 30 → 17.1 · 60 → 16.4 · 100 → 15.8 · ≥140 → 15.5
-    let tz = 18.3 - 0.75 * Math.log2(Math.max(z.sp, 10) / 10);
-    tz = Math.max(15.5, Math.min(18.3, tz));
-    const td = this.turnDist();                                         // a turn is coming: zoom in
-    if (td != null && td < 400) tz = Math.max(tz, 17 - td / 400);
-    if (S.settings.view3d) tz = Math.min(18.5, tz + 0.3);
+    let tz = z.fast ? Math.max(14.5, z.base - 1) : z.base;
     tz = Math.min(tz, this.map.getMaxZoom());
     const cur = this.map.getZoom(), diff = tz - cur;
     if (Math.abs(diff) < 0.2) return;
