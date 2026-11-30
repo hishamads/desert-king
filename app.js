@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.3.1';
+const APP_VERSION = '3.4.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -129,7 +129,7 @@ const Poi = {
     if (MapView.map) {
       if (!MapView.map.getPane('fuel')) { const pn = MapView.map.createPane('fuel'); pn.style.zIndex = 450; }
       this.group = L.layerGroup().addTo(MapView.map);
-      MapView.map.on('moveend zoomend', () => this.draw());
+      MapView.map.on('moveend zoomend', () => this.draw(true));
     }
     // Core layers ship with the app: read them from the bundled file the first time (no internet needed).
     if (!this.t.core) await this.loadFile('core', true);
@@ -223,11 +223,15 @@ const Poi = {
     return false;
   },
 
-  draw() {
+  draw(fromMove) {
     const m = MapView.map; if (!m || !this.group) return;
+    const z = m.getZoom(), vb = m.getBounds();
+    // while driving the map moves all the time: redraw only when the view leaves what was drawn
+    if (fromMove && this._drawn && Math.abs(this._drawn.z - z) < 0.01 && this._drawn.b.contains(vb) && S.view === 'map') return;
     this.group.clearLayers();
-    if (S.view !== 'map') return;
-    const z = m.getZoom(), b = m.getBounds().pad(0.15), big = z >= 13;
+    if (S.view !== 'map') { this._drawn = null; return; }
+    const b = vb.pad(0.6), big = z >= 13;
+    this._drawn = { z, b };
     let budget = big ? 500 : 1500;
     for (const k of Object.keys(POI_KINDS)) {
       const K = POI_KINDS[k];
@@ -416,7 +420,7 @@ const Car3D = {
     this.el.style.display = on ? 'block' : 'none';
     document.body.classList.toggle('car3d-on', on);
     if (!on) return;
-    const m = MapView.map, p = m.latLngToContainerPoint([S.pos.lat, S.pos.lon]);
+    const np = MapView.navPos || S.pos, m = MapView.map, p = m.latLngToContainerPoint([np.lat, np.lon]);
     this.car.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     const heading = MapView._lastHd != null ? MapView._lastHd : (S.heading || 0);
     const hd = heading - MapView.screenRot();
@@ -2944,15 +2948,96 @@ const MapView = {
       }).addTo(this.map);
       this.acc = L.circle(ll, { radius: S.pos.acc, color: '#1a73e8', weight: 1, fillOpacity: .1, interactive: false }).addTo(this.map);
     } else {
-      this.me.setLatLng(ll);
-      this.acc.setLatLng(ll).setRadius(S.pos.acc);
+      this.acc.setRadius(S.pos.acc);
+    }
+    if (S.follow && S.view === 'map' && this.firstFix) { this.map.setView(ll, 17, { animate: false }); this.firstFix = false; }
+    this.navFix();
+    if (S.follow && S.view === 'map') this.autoZoom();
+  },
+
+  /* ---- Smooth movement & rotation (like Google): one 60 fps loop moves the marker,
+   *  the map and its rotation together. Between GPS fixes (≈1/s) the position glides
+   *  ahead from speed and heading; a new fix is blended in over ~½ s instead of
+   *  jumping; the heading eases; standing still, GPS jitter is ignored. ---- */
+  navFix() {
+    const now = performance.now(), n = this.nav || (this.nav = { fix: null, off: { la: 0, lo: 0, t: now }, hd: null, raf: 0, me: 0 });
+    const v = S.pos.speed != null && isFinite(S.pos.speed) ? S.pos.speed : 0;
+    const cur = n.fix ? this.navPredict(now) : null;
+    let lat = S.pos.lat, lon = S.pos.lon;
+    if (cur && v < 0.8 && haversine(cur.lat, cur.lon, lat, lon) < Math.max(5, (S.pos.acc || 10) * 0.5)) { lat = cur.lat; lon = cur.lon; }   // standing: hold still
+    n.fix = { lat, lon, t: now, v, hd: S.heading };
+    // carry the difference between where the marker is drawn and the new fix, then fade it out
+    if (cur && haversine(cur.lat, cur.lon, lat, lon) < 80) n.off = { la: cur.lat - lat, lo: cur.lon - lon, t: now };
+    else n.off = { la: 0, lo: 0, t: now };
+    this.navKick();
+  },
+  navPredict(now) {
+    const n = this.nav, f = n.fix; if (!f) return null;
+    let lat = f.lat, lon = f.lon;
+    if (f.v >= 0.8 && f.hd != null) {
+      const dt = Math.min((now - f.t) / 1000, 1.5), dist = f.v * dt, h = f.hd * Math.PI / 180;
+      lat += (dist * Math.cos(h)) / 111320; lon += (dist * Math.sin(h)) / (111320 * Math.cos(lat * Math.PI / 180));
+    }
+    const k = Math.exp(-(now - n.off.t) / 450);
+    return { lat: lat + n.off.la * k, lon: lon + n.off.lo * k };
+  },
+  navKick() { if (this.nav && !this.nav.raf) { this.nav.last = performance.now(); this.nav.raf = requestAnimationFrame(t => this.navFrame(t)); } },
+  navFrame(now) {
+    const n = this.nav; n.raf = 0;
+    const m = this.map; if (!m || !S.pos || !n.fix) return;
+    const dt = Math.min(Math.max((now - (n.last || now)) / 1000, 0), 0.25); n.last = now;
+    const p = this.navPredict(now); this.navPos = p;
+    const ll = L.latLng(p.lat, p.lon);
+    if (this.me) this.me.setLatLng(ll);
+    if (this.acc) this.acc.setLatLng(ll);
+    // heading: ease towards the target (ignore it when standing — compass/GPS wobble)
+    let easing = false;
+    const target = S.heading;
+    if (target != null) {
+      if (n.hd == null) n.hd = target;
+      const diff = angleDiff(target, n.hd);
+      if (Math.abs(diff) > 0.3) { n.hd = (n.hd + diff * (1 - Math.exp(-dt / 0.7)) + 360) % 360; easing = true; } else n.hd = target;
+      this._lastHd = n.hd;
+    }
+    // map rotation follows the eased heading
+    if (m.setBearing) {
+      const want = S.settings.headingUp && n.hd != null ? n.hd : 0;
+      if (Math.abs(angleDiff(want, this.screenRot())) > 0.15) m.setBearing((360 - want) % 360);
+    }
+    this.paintHeading();
+    // keep the position where it belongs on the screen
+    if (S.follow && S.view === 'map' && !m._animatingZoom && !(m.dragging && m.dragging.moving && m.dragging.moving())) {
+      const d = this.followDelta(ll);
+      if (d && (Math.abs(d.x) > 0.05 || Math.abs(d.y) > 0.05)) {
+        if (Math.abs(d.x) > 400 || Math.abs(d.y) > 400) m.panBy(d, { animate: false });
+        else { m._rawPanBy(d); m.fire('move'); n.moved = true; }
+      }
+      if (n.moved && now - (n.me || 0) > 600) { n.me = now; n.moved = false; m.fire('moveend'); }   // tiles/places load while moving
     }
     Car3D.update();
-    if (S.follow && S.view === 'map') {
-      if (this.firstFix) { this.map.setView(ll, 17, { animate: false }); this.firstFix = false; this.followTo(ll, false); }
-      else this.followTo(ll, true);
-      this.autoZoom();
-    }
+    const moving = n.fix.v >= 0.8 && now - n.fix.t < 3000;
+    const fading = Math.exp(-(now - n.off.t) / 450) * (Math.abs(n.off.la) + Math.abs(n.off.lo)) * 111320 > 0.2;
+    if (moving || fading || easing) this.navKick();
+    else if (n.moved) { n.moved = false; m.fire('moveend'); }
+  },
+  /** Container-pixel shift that puts `ll` on its target spot of the screen. */
+  followDelta(ll) {
+    const m = this.map, T = this.targetScreen(); if (!T) return null;
+    try {
+      const d = m.latLngToContainerPoint(ll).subtract(m.latLngToContainerPoint(this.screenToLatLng(T.x, T.y)));
+      return isFinite(d.x) && isFinite(d.y) ? d : null;
+    } catch (e) { return null; }
+  },
+  /** Turn the marker (cone, car, arrow …) to the eased heading. */
+  paintHeading() {
+    if (!this.me) return;
+    const el = this.me.getElement(); const me = el && el.firstElementChild; if (!me) return;
+    const cone = me.firstElementChild;
+    me.classList.toggle('no-heading', S.heading == null);
+    const r = ((this._lastHd || 0) - this.screenRot()).toFixed(1);
+    if (cone && S.heading != null) cone.style.transform = `rotate(${r}deg)`;
+    const ic = me.querySelector('.me-ic');
+    if (ic && ic.dataset.turn) ic.style.transform = `rotate(${r}deg)`;
   },
 
   /** Keep the position in view: centred normally; in the 3D view low on the screen
@@ -2992,15 +3077,8 @@ const MapView = {
     const m = this.map; if (!m) return;
     const el = m.getContainer(), sz = m.getSize();
     if (!S.settings.view3d && (Math.abs(sz.x - el.clientWidth) > 1 || Math.abs(sz.y - el.clientHeight) > 1)) m.invalidateSize({ animate: false });
-    const T = this.targetScreen();
-    let d = null;
-    try {
-      if (T) {
-        const tc = m.latLngToContainerPoint(this.screenToLatLng(T.x, T.y));
-        d = m.latLngToContainerPoint(ll).subtract(tc);
-      }
-    } catch (e) { d = null; }
-    if (!d || !isFinite(d.x) || !isFinite(d.y)) {      // fallback: plain centring
+    const d = this.followDelta(ll);
+    if (!d) {      // fallback: plain centring
       if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false });
       return;
     }
@@ -3057,6 +3135,7 @@ const MapView = {
   /** Heading-up: keep the direction of travel pointing up (like Google Maps). */
   applyBearing() {
     if (!this.map || !this.map.setBearing) return;
+    if (this.nav && this.nav.fix) { this.navKick(); return; }        // eased by the smooth loop
     const want = (S.settings.headingUp && S.heading != null) ? S.heading : 0;   // direction to show at the top
     if (Math.abs(angleDiff(want, this.screenRot())) >= 2) this.map.setBearing((360 - want) % 360);
   },
@@ -3070,6 +3149,7 @@ const MapView = {
     const me = el.firstElementChild;
     const cone = me && me.firstElementChild;
     if (!cone) return;
+    if (this.nav && this.nav.fix) { this.navKick(); return; }          // eased by the smooth loop
     me.classList.toggle('no-heading', S.heading == null);
     if (S.heading != null) { this._lastHd = S.heading; cone.style.transform = `rotate(${S.heading - this.screenRot()}deg)`; }
     const ic = me.querySelector('.me-ic');            // car / arrow / motorbike turn with the travel direction

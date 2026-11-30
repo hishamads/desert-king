@@ -324,7 +324,7 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 .me-dot { position: absolute; left: 50%; top: 50%; width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; background: var(--blue); border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .me.no-heading .me-cone { display: none; }
 .me-car .me-cone, .me-arrow .me-cone, .me-bike .me-cone { display: none; }
-.me-ic { position: absolute; left: 0; top: 0; width: 70px; height: 70px; transform-origin: 35px 35px; transition: transform .35s linear; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
+.me-ic { position: absolute; left: 0; top: 0; width: 70px; height: 70px; transform-origin: 35px 35px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
 .me-ic svg { display: block; }
 .me-walk { position: absolute; left: 17px; top: 17px; width: 36px; height: 36px; border-radius: 50%; background: #fff; border: 3px solid var(--blue); font-size: 22px; line-height: 30px; text-align: center; box-sizing: border-box; }
 html:not(.night) .me-car svg path[fill^="url(#mehb"], html:not(.night) .me-bike svg path[fill^="url(#mehb"] { opacity: .75; }
@@ -535,7 +535,7 @@ html.night #ex-chips .chip.on { background: var(--blue); color: #fff; }
   transform-origin: 50% 100%; transform: rotateX(var(--tilt, 58deg)); transform-style: preserve-3d;
   pointer-events: none; z-index: 420; }
 #car3d .c3 { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
-#car3d .c3-rot { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; transition: transform .35s linear; }
+#car3d .c3-rot { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
 #car3d i { position: absolute; display: block; }
 #car3d .c3g { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
 #car3d .c3f { position: absolute; display: block; box-sizing: border-box; }
