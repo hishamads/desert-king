@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.2';
+const APP_VERSION = '3.7.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -3132,7 +3132,17 @@ const MapView = {
     if (this.acc) this.acc.setLatLng(ll);
     // heading: ease towards the target (ignore it when standing — compass/GPS wobble)
     let easing = false;
-    const target = S.heading;
+    // Slow driving: GPS course wobbles, so small changes are ignored (dead band grows as you
+    // slow down) and turning is calmer — the map stays still in traffic and car parks.
+    const raw = this.roadHeading(), v = S.pos.speed != null ? S.pos.speed : 0;
+    const band = v < 0.8 ? 40 : v < 2.5 ? 20 : v < 5 ? 10 : v < 8 ? 4 : 1.5;
+    if (raw == null) n.hold = null;
+    else if (n.hold == null || now < (n.trackTo || 0) || Math.abs(angleDiff(raw, n.hold)) > band) {
+      // a real turn: follow it smoothly for a moment (no 20° steps), then settle again
+      if (n.hold != null && !(now < (n.trackTo || 0))) n.trackTo = now + 1500;
+      n.hold = raw;
+    }
+    const target = n.hold, slow = v < 5 ? 1.6 : v < 8 ? 1.2 : 1;
     if (target != null) {
       // two eased headings: the MAP turns a little faster (≈0.45 s) than the MARKER (≈0.7 s),
       // so the road ahead lines up first and the marker settles into it
@@ -3142,8 +3152,10 @@ const MapView = {
         if (Math.abs(diff) <= 0.3) return target;
         easing = true; return (cur + diff * (1 - Math.exp(-dt / tau)) + 360) % 360;
       };
-      n.hd = ease(n.hd, 0.7);
-      n.hdMap = ease(n.hdMap, 0.45);
+      // heading-up: marker and map share one heading, so the marker always stands straight
+      // up the screen (it used to lag the map and look slanted across the road)
+      n.hdMap = ease(n.hdMap, 0.5 * slow);
+      n.hd = hup() ? n.hdMap : ease(n.hd, 0.6 * slow);
       this._lastHd = n.hd;
     }
     // map rotation follows its (faster) eased heading
@@ -3168,6 +3180,24 @@ const MapView = {
     if (moving || fading || easing || panning) this.navKick();
     else if (n.moved) { n.moved = false; m.fire('moveend'); }
   },
+  /** Direction to show. While driving a planned route and on it, the ROAD's direction a
+   *  little ahead (like Google: the marker sits along the road, not on a wobbly GPS course);
+   *  otherwise the fused GPS/compass heading. */
+  roadHeading() {
+    const t = S.target, p = S.pos;
+    try {
+      if (t && t.mode === 'track' && t.isPlan && t.along != null && t.offTrack != null && t.offTrack < 25
+          && p && p.speed != null && p.speed > 1.5) {
+        const a = this.pathAt(t.along), b = this.pathAt(t.along + Math.max(15, p.speed * 1.5));
+        if (haversine(a[0], a[1], b[0], b[1]) > 5) {
+          const rb = bearing(a[0], a[1], b[0], b[1]);
+          // trust the road unless you're clearly heading another way (U-turn, wrong carriageway)
+          if (S.heading == null || Math.abs(angleDiff(rb, S.heading)) < 60) return rb;
+        }
+      }
+    } catch (e) {}
+    return S.heading;
+  },
   /** Container-pixel shift that puts `ll` on its target spot of the screen. */
   followDelta(ll) {
     const m = this.map, T = this.targetScreen(); if (!T) return null;
@@ -3181,7 +3211,7 @@ const MapView = {
     if (!this.me) return;
     const el = this.me.getElement(); const me = el && el.firstElementChild; if (!me) return;
     const cone = me.firstElementChild;
-    me.classList.toggle('no-heading', S.heading == null);
+    me.classList.toggle('no-heading', S.heading == null && this._lastHd == null);
     const r = ((this._lastHd || 0) - this.screenRot()).toFixed(1);
     if (cone && S.heading != null) cone.style.transform = `rotate(${r}deg)`;
     const ic = me.querySelector('.me-ic');
