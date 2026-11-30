@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.5.1';
+const APP_VERSION = '3.5.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -3059,14 +3059,21 @@ const MapView = {
     let easing = false;
     const target = S.heading;
     if (target != null) {
-      if (n.hd == null) n.hd = target;
-      const diff = angleDiff(target, n.hd);
-      if (Math.abs(diff) > 0.3) { n.hd = (n.hd + diff * (1 - Math.exp(-dt / 0.7)) + 360) % 360; easing = true; } else n.hd = target;
+      // two eased headings: the MAP turns a little faster (≈0.45 s) than the MARKER (≈0.7 s),
+      // so the road ahead lines up first and the marker settles into it
+      const ease = (cur, tau) => {
+        if (cur == null) return target;
+        const diff = angleDiff(target, cur);
+        if (Math.abs(diff) <= 0.3) return target;
+        easing = true; return (cur + diff * (1 - Math.exp(-dt / tau)) + 360) % 360;
+      };
+      n.hd = ease(n.hd, 0.7);
+      n.hdMap = ease(n.hdMap, 0.45);
       this._lastHd = n.hd;
     }
-    // map rotation follows the eased heading
+    // map rotation follows its (faster) eased heading
     if (m.setBearing) {
-      const want = S.settings.headingUp && n.hd != null ? n.hd : 0;
+      const want = S.settings.headingUp && n.hdMap != null ? n.hdMap : 0;
       if (Math.abs(angleDiff(want, this.screenRot())) > 0.15) m.setBearing((360 - want) % 360);
     }
     this.paintHeading();
