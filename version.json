@@ -1,0 +1,20 @@
+{
+ "v": "3.4.3",
+ "kb": 1078,
+ "files": [
+  "index.html",
+  "app.js",
+  "style.css",
+  "sw.js",
+  "lang.js",
+  "manifest.json",
+  "vector/index.json",
+  "vector/pois-core.json",
+  "كشتات-حسب-المنطقة.gpx",
+  "lib/leaflet-rotate.js",
+  "lib/leaflet.css",
+  "lib/leaflet.js",
+  "lib/pmtiles.js",
+  "lib/protomaps-leaflet.js"
+ ]
+}

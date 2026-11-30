@@ -5490,7 +5490,7 @@ const Actions = {
   'voice-toggle'() { Voice.unlock(); Voice.toggle(); },
   'voice-repeat'() { Voice.repeat(); },
   'voice-test'() { Voice.test(); },
-  'app-update'() { if (window.AndroidApp && AndroidApp.updateApk) ApkUpdate.check(true); else forceUpdate(); },
+  'app-update'() { if (window.AndroidApp && AndroidApp.webUpdate) ApkUpdate.check(true); else forceUpdate(); },
   'app-install'() { Install.prompt(); },
   'vec-rm'() { Vector.remove(); },
   'dl-cancel'() { Offline.abort = true; },
@@ -5634,62 +5634,57 @@ function bindUI() {
 /* =====================================================================
  * §19 BOOT
  * ===================================================================== */
-/** Android app: «تحديث التطبيق الآن» looks for a newer APK on GitHub (Releases of
- *  hishamads/desert-king), downloads it inside the app and opens Android's installer. */
+/** Android app: «تحديث التطبيق الآن» compares with version.json on the GitHub site and,
+ *  if newer, downloads just the app files (a few hundred KB — maps are not re-downloaded),
+ *  swaps them in and restarts the page. No reinstall needed. */
 const ApkUpdate = {
-  API: 'https://api.github.com/repos/hishamads/desert-king/releases/latest',
+  URL: 'https://hishamads.github.io/desert-king/version.json',
   newer(a, b) {                       // is version a newer than b?
     const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number);
     for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
     return false;
   },
-  current() { try { return AndroidApp.appVersion() || APP_VERSION; } catch (e) { return APP_VERSION; } },
-  async latest() {
-    const r = await Search.natGet(this.API, '');
-    const j = r && r.json; if (!j || !j.tag_name) return null;
-    const a = (j.assets || []).find(x => /\.apk$/i.test(x.name || ''));
-    return a ? { v: j.tag_name.replace(/^v/, ''), url: a.browser_download_url, mb: Math.round((a.size || 0) / 1048576), notes: j.body || '' } : null;
+  async remote() {
+    const r = await Search.natGet(this.URL + '?u=' + Date.now(), '');      // native request: not served from the app's own copy
+    const j = r && r.json; return j && j.v && Array.isArray(j.files) ? j : null;
   },
   async check(manual) {
     if (navigator.onLine === false) { if (manual) UI.toast('يلزم اتصال بالإنترنت للتحديث'); return; }
-    if (this.busy) { UI.toast('⏳ التحديث قيد التنزيل…'); return; }
+    if (this.busy) { UI.toast('⏳ التحديث جارٍ…'); return; }
     if (manual) UI.toast('⏳ جارٍ البحث عن تحديث…', 3000);
-    let L0 = null; try { L0 = await this.latest(); } catch (e) {}
-    const cur = this.current();
-    if (!L0) { if (manual) UI.toast('تعذّر الوصول إلى GitHub — حاول لاحقاً'); return; }
-    if (!this.newer(L0.v, cur)) { if (manual) UI.toast(`✓ أنت على آخر إصدار (${cur})`); return; }
-    if (!manual) { UI.toast(`⬆️ يوجد إصدار جديد للتطبيق ${L0.v} — من ⚙️ الإعدادات «تحديث التطبيق الآن»`, 6000); return; }
-    // already downloaded (e.g. waiting for "allow installs")?
-    try { if (localStorage.getItem('apkDownloaded') === L0.v && AndroidApp.installDownloaded && AndroidApp.installDownloaded()) return; } catch (e) {}
-    if (!confirm(`يوجد إصدار جديد ${L0.v} (الحالي ${cur}).\nالحجم ${L0.mb} ميجا — يُفضَّل عبر واي فاي.\n\nتنزيله الآن ثم تثبيته؟ مواقعك المحفوظة باقية.`)) return;
-    this.busy = true; this.ver = L0.v;
-    window.__updProgress = (pct, d, t) => {
+    let R = null; try { R = await this.remote(); } catch (e) {}
+    if (!R) { if (manual) UI.toast('تعذّر الوصول إلى GitHub — حاول لاحقاً'); return; }
+    if (!this.newer(R.v, APP_VERSION)) { if (manual) UI.toast(`✓ أنت على آخر إصدار (${APP_VERSION})`); return; }
+    if (!manual) { UI.toast(`⬆️ يوجد إصدار جديد ${R.v} — من ⚙️ الإعدادات «تحديث التطبيق الآن»`, 6000); return; }
+    if (S.rec.status !== 'idle' && !confirm('يوجد تسجيل جارٍ (محفوظ تلقائياً). متابعة التحديث؟')) return;
+    if (!confirm(`يوجد إصدار جديد ${R.v} (الحالي ${APP_VERSION}).\nحجم التحديث نحو ${Math.max(1, Math.round(R.kb / 1024 * 10) / 10)} ميجا — الخرائط لا يُعاد تنزيلها.\n\nتحديث الآن؟ مواقعك المحفوظة باقية.`)) return;
+    this.busy = true;
+    window.__webUpdProgress = (i, n) => {
       const bar = this.bar(); bar.style.display = 'block';
-      bar.firstElementChild.style.width = Math.max(0, pct) + '%';
-      bar.lastElementChild.textContent = `⬇ تنزيل التحديث ${L0.v}: ${pct >= 0 ? pct + '%' : ''} (${d}/${t || '?'} ميجا) — يمكنك متابعة القيادة`;
+      bar.firstElementChild.style.width = Math.round(i / n * 100) + '%';
+      bar.lastElementChild.textContent = `⬇ تحديث التطبيق إلى ${R.v}: ${i}/${n}`;
     };
-    window.__updDone = (ok, msg) => {
+    window.__webUpdDone = async (ok, msg) => {
       this.busy = false; this.bar().style.display = 'none';
-      if (!ok) { UI.toast('تعذّر تنزيل التحديث — حاول لاحقاً', 5000); return; }
-      try { localStorage.setItem('apkDownloaded', this.ver); } catch (e) {}
-      if (msg === 'allow') UI.toast('اسمح بتثبيت التطبيقات من «ملاحة ملك الصحراء» ثم ارجع واضغط «تحديث التطبيق الآن» مرة أخرى — لن يُعاد التنزيل', 9000);
-      else UI.toast('✓ اكتمل التنزيل — اضغط «تثبيت» في النافذة', 6000);
+      if (!ok) { UI.toast('تعذّر التحديث — حاول لاحقاً', 5000); return; }
+      UI.toast(`✓ تم التحديث إلى ${R.v} — إعادة التشغيل…`, 3000);
+      try {                                  // drop the old cached copy, then restart with the new files
+        if ('serviceWorker' in navigator) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); }
+        if ('caches' in window) { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('desertnav-shell-') || k === 'desertnav-cdn-v1').map(k => caches.delete(k))); }
+      } catch (e) {}
+      setTimeout(() => location.replace(location.pathname + '?u=' + Date.now()), 900);
     };
-    window.__updProgress(0, 0, L0.mb);
-    AndroidApp.updateApk(L0.url);
+    window.__webUpdProgress(0, R.files.length);
+    AndroidApp.webUpdate(R.files.join('\n'), R.v);
   },
   bar() {
     let b = document.getElementById('upd-bar');
-    if (!b) {
-      b = document.createElement('div'); b.id = 'upd-bar';
-      b.innerHTML = '<i></i><span></span>';
-      document.body.appendChild(b);
-    }
+    if (!b) { b = document.createElement('div'); b.id = 'upd-bar'; b.innerHTML = '<i></i><span></span>'; document.body.appendChild(b); }
     return b;
   },
-  /** Once a day, quietly: tell about a new version (no download without asking). */
+  /** Once a day, quietly: tell about a new version (nothing is downloaded without asking). */
   auto() {
-    if (!(window.AndroidApp && AndroidApp.updateApk)) return;
+    if (!(window.AndroidApp && AndroidApp.webUpdate)) return;
     let last = 0; try { last = +localStorage.getItem('apkCheckAt') || 0; } catch (e) {}
     if (Date.now() - last < 864e5) return;
     try { localStorage.setItem('apkCheckAt', String(Date.now())); } catch (e) {}
