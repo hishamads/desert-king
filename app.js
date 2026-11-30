@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.6.1';
+const APP_VERSION = '3.6.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -5046,7 +5046,8 @@ const Search = {
       const p = await Share.resolveShort(url);
       if ($('#srch-q').value.trim() !== q) return;
       this.online = p ? [{ name: p.name || 'موقع من رابط جوجل ماب', sub: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, icon: '🎯', label: 'رابط جوجل ماب', type: 'coord' }]
-                      : [{ name: 'تعذّر قراءة الرابط المختصر', sub: 'افتحه في جوجل ماب، ثم اضغط على الدبوس وانسخ الإحداثيات (مثل 24.7136, 46.6753) والصقها هنا', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }];
+                      : [{ name: 'تعذّر قراءة الرابط المختصر هنا', sub: 'افتحه في جوجل ماب واضغط على الدبوس وانسخ الإحداثيات (مثل 24.7136, 46.6753) والصقها هنا', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }]
+                        .concat(Share.chan() ? [{ name: '📤 أرسل الرابط كما هو لأجهزتي', sub: 'تطبيق السيارة يقرأ الرابط بنفسه ويعرض الموقع', lat: 0, lon: 0, icon: '🚗', label: '', type: 'sendlink', url }] : []);
       this.onlineQ = q; this.onlineBusy = false; this.render(); return;
     }
     if (q.length < 2 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
@@ -5113,7 +5114,7 @@ const Search = {
    *  with cities/towns lifted and the online service's own order respected. ---- */
   score(r, qn) {
     if (r.type === 'coord') return -1e9;
-    if (r.type === 'nokey' || r.type === 'msg') return -1e8;
+    if (r.type === 'nokey' || r.type === 'msg' || r.type === 'sendlink') return -1e8;
     const n = normAr(r.name || '');
     let rel = n === qn ? 0 : n.startsWith(qn) ? 1 : (' ' + n).includes(' ' + qn) ? 2 : qn.split(' ').every(t => n.includes(t)) ? 3 : 5;
     if (r.type === 'wp' || r.type === 'trk') rel -= 1.5;                        // your own places first
@@ -5188,6 +5189,7 @@ const Search = {
     const r = this.results && this.results[k];
     if (!r) return;
     if (r.type === 'msg') return;
+    if (r.type === 'sendlink') { Share.sendLink(r.url); return; }
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
     this.remember(r);
     setFollow(false);
@@ -5493,6 +5495,16 @@ const Share = {
       UI.toast('📤 أُرسل «' + p.name + '» إلى أجهزتك', 3500);
     } catch (e) { UI.toast('تعذّر الإرسال — حاول لاحقاً'); }
   },
+  async sendLink(url) {
+    const c = this.chan();
+    if (!c || navigator.onLine === false) { UI.toast('يلزم إنترنت وقناة مشاركة'); return; }
+    const msg = { k: 'dk1', name: 'موقع من رابط جوجل ماب', url, from: this.devName(), dev: this.dev() };
+    try {
+      const r = await fetch(this.HOST + encodeURIComponent(c), { method: 'POST', body: JSON.stringify(msg) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      UI.toast('📤 أُرسل الرابط — سيظهر الموقع في السيارة', 4000);
+    } catch (e) { UI.toast('تعذّر الإرسال — حاول لاحقاً'); }
+  },
   async poll(manual) {
     const c = this.chan(); if (!c || navigator.onLine === false || this._busy) { if (manual && !c) UI.toast('اكتب اسم القناة أولاً'); return; }
     this._busy = true;
@@ -5507,9 +5519,15 @@ const Share = {
         if (ev.event !== 'message') continue;
         last = ev.id;
         let m; try { m = JSON.parse(ev.message); } catch (e) { continue; }
-        if (!m || m.k !== 'dk1' || !isFinite(m.lat) || !isFinite(m.lon)) continue;
+        if (!m || m.k !== 'dk1') continue;
         if (l.some(x => x.id === ev.id)) continue;
         if (m.dev === this.dev()) continue;                          // my own message coming back
+        if ((!isFinite(m.lat) || !isFinite(m.lon)) && m.url) {       // a raw link: read it here
+          const p = await this.resolveShort(m.url);
+          if (p) { m.lat = p.lat; m.lon = p.lon; if (p.name) m.name = p.name; }
+          else { m.lat = null; m.lon = null; m.name = 'رابط لم يُقرأ — اضغط لفتحه'; }
+        }
+        if (m.lat != null && (!isFinite(m.lat) || !isFinite(m.lon))) continue;
         l.unshift({ id: ev.id, t: (ev.time || 0) * 1000 || Date.now(), name: m.name || 'موقع', lat: m.lat, lon: m.lon, url: m.url, from: m.from || '' });
         added++;
       }
@@ -5547,6 +5565,7 @@ const Share = {
     const find = t => {
       if (!t) return null;
       t = String(t);
+      for (let k = 0; k < 2; k++) { try { const d = decodeURIComponent(t); if (d === t) break; t = d; } catch (e) { break; } }   // consent pages wrap the target in continue=
       let p = null;
       try { p = parsePair(t.length > 3000 ? t.slice(0, 3000) : t); } catch (e) {}
       if (p) return p;
@@ -5616,10 +5635,10 @@ const Explore = {
     let items = [];
     if (this.kind === 'shared') {
       const L0 = Share.list();
-      items = L0.map(x => ({ name: x.name, icon: x.mine ? '📤' : '📥', label: (x.mine ? 'أرسلته · ' : 'من ' + (x.from || 'جهاز آخر') + ' · ') + Share.ago(x.t), lat: x.lat, lon: x.lon, d: haversine(f.lat, f.lon, x.lat, x.lon), shared: x }));
+      items = L0.map(x => ({ name: x.name, icon: x.lat == null ? '🔗' : x.mine ? '📤' : '📥', label: (x.mine ? 'أرسلته · ' : 'من ' + (x.from || 'جهاز آخر') + ' · ') + Share.ago(x.t), lat: x.lat, lon: x.lon, d: x.lat == null ? 0 : haversine(f.lat, f.lon, x.lat, x.lon), shared: x }));
       this.items = items;
       list.innerHTML = items.length ? items.map((it, i) => `<button type="button" class="list-item ex-item" data-act="ex-go" data-i="${i}"><span class="ex-ic">${it.icon}</span>
-        <span class="ex-tx"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(it.label)}</small></span><span class="ex-d"><b class="ltr">${fmtDist(it.d)}</b><small>${cardinal(bearing(f.lat, f.lon, it.lat, it.lon))}</small></span></button>`).join('')
+        <span class="ex-tx"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(it.label)}</small></span>${it.lat == null ? '' : `<span class="ex-d"><b class="ltr">${fmtDist(it.d)}</b><small>${cardinal(bearing(f.lat, f.lon, it.lat, it.lon))}</small></span>`}</button>`).join('')
         : '<p class="muted" style="padding:12px">لا توجد مواقع مشتركة بعد.</p>';
       $('#ex-from').textContent = 'الأحدث أولاً — المسافة ' + f.txt.replace(/^من /, 'من ');
       return;
@@ -5645,9 +5664,11 @@ const Explore = {
   },
   pick(i) {
     const it = this.items[i]; if (!it) return;
+    if (it.shared && it.lat == null) { if (it.shared.url) window.open(it.shared.url, '_blank'); return; }
     UI.closeSheet();
     if (S.view === 'map' && MapView.map) { setFollow(false); MapView.map.setView([it.lat, it.lon], Math.max(MapView.map.getZoom(), 15)); }
     if (it.w) Place.openWp(it.w);
+    else if (it.shared && it.lat == null) { if (it.shared.url) window.open(it.shared.url, '_blank'); }
     else if (it.shared) Place.openNamed({ lat: it.lat, lon: it.lon, name: it.name, icon: it.icon, label: it.label });
     else Poi.open(it.k, it.p);
   }
