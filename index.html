@@ -197,6 +197,7 @@
     </div>
     <div class="act-row">
       <button class="act" id="pl-save" data-act="pl-save"><i>📍</i><span>حفظ</span></button>
+      <button class="act" id="pl-fav" data-act="pl-fav"><i>☆</i><span>مفضلة</span></button>
       <button class="act net-only share-only" data-act="pl-send"><i>📤</i><span>لأجهزتي</span></button>
       <button class="act net-only no-apk" data-act="pl-wa"><i>💬</i><span>واتساب</span></button>
       <button class="act" data-act="pl-share"><i>↗</i><span>مشاركة</span></button>
@@ -280,6 +281,20 @@
 
   <!-- 4c. Lists: waypoints / tracks / offline regions -->
   <!-- Explore: nearby places, nearest first (works offline) -->
+  <section class="sheet" id="sheet-favpick" aria-label="المفضلة">
+    <div class="sheet-head"><h2>⭐ المفضلة</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div class="tool-grid fav-pick">
+      <button class="tool" id="fc-home" data-act="fav-set" data-k="home"><span>🏠</span><b>تعيين كمنزل</b><small>اختصار في «إلى أين؟»</small></button>
+      <button class="tool" id="fc-work" data-act="fav-set" data-k="work"><span>💼</span><b>تعيين كعمل</b><small>اختصار في «إلى أين؟»</small></button>
+      <button class="tool" id="fc-star" data-act="fav-set" data-k="star" style="grid-column: 1 / -1"><span>⭐</span><b>إضافة إلى المفضلة</b><small>قائمة أماكني المفضلة</small></button>
+    </div>
+  </section>
+
+  <section class="sheet sheet-tall" id="sheet-favset" aria-label="تعيين مكان">
+    <div class="sheet-head"><h2 id="fs-title">تعيين</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div id="fs-body"></div>
+  </section>
+
   <section class="sheet" id="sheet-tools" aria-label="حفظ وأدوات">
     <div class="sheet-head"><h2>حفظ وأدوات</h2><button class="x" data-act="close-sheet">✕</button></div>
     <div class="tool-grid">
@@ -486,6 +501,7 @@
 
   <section class="sheet" id="sheet-plan" aria-label="تخطيط المسار">
     <div class="sheet-head"><h2>🧭 الوجهة والمسار</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div id="plan-favs"></div>
     <label class="fld">من
       <select id="plan-from"></select>
     </label>

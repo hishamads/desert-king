@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.1';
+const APP_VERSION = '3.7.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -44,7 +44,10 @@ const DEFAULT_NAT_KEY = '';
     getVoices() { return voices; },
     speak(u) {
       if (!u || !(u.volume > 0) || !String(u.text || '').trim()) return;
-      try { AndroidApp.speak(String(u.text), (u.voice && u.voice.lang) || u.lang || 'ar-SA', +u.rate || 1, +u.pitch || 1, +u.volume); } catch (e) {}
+      const go = () => { try { AndroidApp.speak(String(u.text), (u.voice && u.voice.lang) || u.lang || 'ar-SA', +u.rate || 1, +u.pitch || 1, +u.volume); } catch (e) {} };
+      go();
+      // the engine may still be starting (first words after launch were lost): try once more
+      try { if (AndroidApp.ttsInfo && /غير جاهز/.test(AndroidApp.ttsInfo())) setTimeout(go, 1500); } catch (e) {}
       if (typeof u.onend === 'function') setTimeout(() => u.onend({}), 400 + String(u.text).length * 70);
     },
     cancel() { try { AndroidApp.stopSpeak(); } catch (e) {} },
@@ -2016,12 +2019,12 @@ const Voice = {
     const lang = opt.lang || S.settings.voiceLang || 'ar';
     this.lastText = text; this.lastLang = lang;
     if (!opt.urgent && speechSynthesis.pending) return false;           // do not pile up stale messages
-    const u = new SpeechSynthesisUtterance(text);
+    const u = new SpeechSynthesisUtterance(this.clean(text, lang));
     const v = this.pick(lang);
     if (v) u.voice = v;
     u.lang = v ? v.lang : (lang === 'en' ? 'en-US' : 'ar-SA');
     u.volume = Math.max(0.1, Math.min(1, +S.settings.voiceVol || 1));
-    u.rate = lang === 'en' ? 1 : 0.95;
+    u.rate = lang === 'en' ? 1 : 0.9;
     if (!v && this.voices.length && !this.warned) {
       this.warned = true;
       UI.toast('لا يوجد صوت متاح على الجهاز للغة المختارة — من الآيفون: الإعدادات ← إمكانية الوصول ← المحتوى المنطوق ← الأصوات', 8000);
@@ -2029,6 +2032,14 @@ const Voice = {
     const go = () => { try { speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) {} };
     if (opt.urgent) { try { speechSynthesis.cancel(); } catch (e) {} setTimeout(go, 70); } else go();
     return true;
+  },
+
+  /** Why speech can't be heard on this device, in plain words ('' = should work). */
+  problem() {
+    if (window.AndroidApp && AndroidApp.ttsInfo) { try { return AndroidApp.ttsInfo() || ''; } catch (e) { return ''; } }
+    if (!this.supported()) return 'هذا المتصفح لا يدعم النطق';
+    if (this.voices.length && !this.pick(S.settings.voiceLang)) return 'لا يوجد صوت عربي على الجهاز — الإعدادات ← إمكانية الوصول ← المحتوى المنطوق ← الأصوات ← العربية';
+    return '';
   },
 
   repeat() { if (this.lastText) this.say(this.lastText, { lang: this.lastLang, urgent: true }); },
@@ -2039,10 +2050,32 @@ const Voice = {
     const en = lang === 'en';
     if (m < 1000) {
       const r = m >= 100 ? Math.round(m / 50) * 50 : Math.max(10, Math.round(m / 10) * 10);
-      return en ? `${r} meters` : `${r} متر`;
+      return en ? `${r} meters` : this.arMeters(r);
     }
-    const k = Math.round(m / 100) / 10;
-    return en ? `${k} ${k === 1 ? 'kilometer' : 'kilometers'}` : `${k} ${k === 1 ? 'كيلومتر' : 'كيلومتر'}`;
+    if (en) { const k = Math.round(m / 100) / 10; return `${k} ${k === 1 ? 'kilometer' : 'kilometers'}`; }
+    // Arabic, the way people say it: «كيلو ونص», «كيلوين», «ثلاثة كيلو» — no «واحد فاصلة خمسة»
+    const k = m < 10000 ? Math.round(m / 500) / 2 : Math.round(m / 1000), w = Math.floor(k), half = k - w >= 0.5;
+    const AR = ['', 'واحد', 'اثنين', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة', 'عشرة'];
+    const base = w === 1 ? 'كيلو' : w === 2 ? 'كيلوين' : w <= 10 ? `${AR[w]} كيلو` : `${w} كيلو`;
+    return half ? `${base} ونص` : base;
+  },
+  /** Arabic meters said naturally (مية، ميتين، ٣٠٠ متر). */
+  arMeters(r) { return r === 100 ? 'مية متر' : r === 200 ? 'ميتين متر' : r === 150 ? 'مية وخمسين متر' : `${r} متر`; },
+
+  /** Clean an Arabic sentence for the speech engine: no emoji, symbols or dashes it would
+   *  read aloud or stumble on; exit numbers as ordinals. */
+  clean(t, lang) {
+    t = String(t)
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2190}-\u{21FF}]/gu, '')
+      .replace(/\s*[—–]\s*/g, lang === 'en' ? ', ' : '، ')
+      .replace(/[·•|]/g, '، ').replace(/°/g, lang === 'en' ? ' degrees' : ' درجة');
+    if (lang !== 'en') {
+      const ORD = ['', 'الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن'];
+      t = t.replace(/المخرج (\d)\b/g, (x, n) => 'المخرج ' + (ORD[+n] || n))
+        .replace(/(\d+) متر/g, (x, n) => this.arMeters(+n))
+        .replace(/ـ/g, '');
+    }
+    return t.replace(/\s{2,}/g, ' ').trim();
   },
   /** Names written in Arabic are not read by an English voice. */
   nm(name, lang) { return (name && !(lang === 'en' && /[؀-ۿ]/.test(name))) ? name : ''; },
@@ -2050,6 +2083,7 @@ const Voice = {
   /** Announce the start of guidance. */
   onStart(t) {
     t.v = null;
+    if (S.settings.voiceOn && !this.startWarned) { const why = this.problem(); if (why) { this.startWarned = true; setTimeout(() => UI.toast('🔇 التوجيه الصوتي لا يعمل: ' + why, 9000), 2500); } }
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang);
     const d = t.remaining != null ? t.remaining : (S.pos ? haversine(S.pos.lat, S.pos.lon, t.lat, t.lon) : null);
     const ds = d != null ? this.dist(d, lang) : '';
@@ -2144,6 +2178,8 @@ const Voice = {
 
   test() {
     this.unlock();
+    const why = this.problem();
+    if (why) UI.toast('🔇 ' + why, 9000);
     const lang = S.settings.voiceLang;
     this.say(lang === 'en' ? 'Voice test. Voice guidance is working.' : 'اختبار الصوت. التوجيه الصوتي يعمل.', { urgent: true, force: true });
   },
@@ -2212,7 +2248,7 @@ const Router = {
       }
     }
     const mod = this.MOD[m.modifier] || '';
-    const name = nm ? ` — ${nm}` : '';
+    const name = nm ? (forVoice ? ` إلى ${nm}` : ` — ${nm}`) : '';
     if (m.modifier === 'uturn') return 'استدر للخلف' + name;
     switch (m.type) {
       case 'depart': return 'انطلق' + name;
@@ -2670,6 +2706,11 @@ const PlanUI = {
   options(isFrom) {
     const o = [];
     if (isFrom) o.push(['me', '📡 موقعي الحالي']);
+    const favs = Fav.all();
+    if (favs.length) {
+      o.push(['__group', '⭐ المفضلة']);
+      for (const w of favs) o.push(['wp:' + w.id, `${w.fav === 'star' ? '⭐' : FAV_KINDS[w.fav].icon} ${w.name}`]);
+    }
     const wps = [...S.waypoints].filter(w => w.region !== REGION_REF)
       .sort((a, b) => regionRank(a.region || REGION_MINE) - regionRank(b.region || REGION_MINE)
         || (a.region || '').localeCompare(b.region || '', 'ar') || a.name.localeCompare(b.name, 'ar'));
@@ -2712,6 +2753,8 @@ const PlanUI = {
     this.result = null;
     $('#plan-summary').hidden = true;
     $('#plan-go').disabled = true;
+    $('#plan-favs').innerHTML = Fav.rowHtml();
+    $('#plan-favs').hidden = !!toKey;
     $('#plan-last').hidden = !S.lastPlan;
     if (S.lastPlan) $('#plan-last').textContent = `↺ آخر مسار محسوب: ${S.lastPlan.name} (يعمل دون اتصال)`;
     UI.openSheet('sheet-plan');
@@ -3887,6 +3930,107 @@ const Radar = {
  * §12b PLACE CARD — tap a point (or long-press anywhere) to see its info
  * and pick it as the destination, like Google Maps.
  * ===================================================================== */
+/* =========================================================================
+ * Favourites (like Google Maps): 🏠 Home, 💼 Work and ⭐ starred places.
+ * They are ordinary saved places with a `fav` mark ('home' | 'work' | 'star'),
+ * so they work offline, show on the map and travel with backups.
+ * ========================================================================= */
+const FAV_KINDS = { home: { icon: '🏠', label: 'المنزل', cat: 'home' }, work: { icon: '💼', label: 'العمل', cat: 'work' }, star: { icon: '⭐', label: 'المفضلة' } };
+const Fav = {
+  get(kind) { return S.waypoints.find(w => w.fav === kind); },
+  stars() { return S.waypoints.filter(w => w.fav === 'star').sort((a, b) => (b.favAt || 0) - (a.favAt || 0)); },
+  all() { return ['home', 'work'].map(k => this.get(k)).filter(Boolean).concat(this.stars()); },
+
+  async mark(w, kind) {
+    if (kind === 'home' || kind === 'work') {
+      const old = this.get(kind);
+      if (old && old !== w) { delete old.fav; await Store.put('waypoints', old); }
+    }
+    if (kind) { w.fav = kind; w.favAt = Date.now(); } else { delete w.fav; delete w.favAt; }
+    await Store.put('waypoints', w);
+    MapView.renderWaypoints();
+  },
+
+  /** From the place card: set the shown place as home / work, or star / unstar it. */
+  async fromPlace(kind) {
+    const i = Place.info();
+    let w = i.w;
+    if (w && kind === 'star' && w.fav === 'star') { await this.mark(w, null); UI.toast('أُزيل من المفضلة'); Place.openWp(w); return; }
+    if (w && (kind === 'home' || kind === 'work') && w.fav === kind) { await this.mark(w, null); UI.toast(`أُلغي تعيينه ${FAV_KINDS[kind].label}`); Place.openWp(w); return; }
+    if (!w) {
+      const K = FAV_KINDS[kind];
+      w = { id: uid(), name: kind === 'star' ? (i.name && i.name !== 'نقطة محددة' ? i.name : 'مكان مفضل') : K.label,
+            cat: K.cat || Place.guessCat(i) || 'other', lat: i.lat, lon: i.lon, alt: null, created: Date.now() };
+      await Waypoints.add(w);
+    }
+    await this.mark(w, kind);
+    navigator.vibrate && navigator.vibrate(40);
+    UI.toast(kind === 'star' ? `⭐ أُضيف «${w.name}» إلى المفضلة` : `${FAV_KINDS[kind].icon} تم تعيين ${FAV_KINDS[kind].label}`);
+    Place.openWp(w);
+  },
+
+  /** Tap on 🏠 / 💼: route there, or ask where it is the first time. */
+  go(kind) {
+    const w = this.get(kind);
+    if (w) { UI.closeSheet(); PlanUI.open('wp:' + w.id, true); return; }
+    this.askSet(kind);
+  },
+  askSet(kind) {
+    const K = FAV_KINDS[kind];
+    $('#fs-title').textContent = `${K.icon} تعيين ${K.label}`;
+    const list = S.waypoints.filter(w => w.region !== REGION_REF).slice().sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 30);
+    $('#fs-body').innerHTML =
+      `<button class="btn btn-block btn-primary" data-act="fav-here" data-k="${kind}"${S.pos ? '' : ' disabled'}>📡 موقعي الحالي${S.pos ? '' : ' (بانتظار GPS)'}</button>
+       <button class="btn btn-block" style="margin-top:8px" data-act="fav-map" data-k="${kind}">🗺️ أختاره من الخريطة</button>` +
+      (list.length ? `<p class="srch-h">أو من أماكنك المحفوظة</p>` + list.map(w => {
+        const c = CATS[w.cat] || CATS.other;
+        return `<button class="srch-item" data-act="fav-pickwp" data-k="${kind}" data-id="${w.id}"><span class="srch-ico">${c.icon}</span><span class="srch-txt"><b>${escapeHtml(w.name)}</b><br><small>${escapeHtml(c.label)}</small></span></button>`;
+      }).join('') : '');
+    UI.openSheet('sheet-favset');
+  },
+  async setHere(kind) {
+    if (!S.pos) return;
+    const K = FAV_KINDS[kind];
+    const w = { id: uid(), name: K.label, cat: K.cat, lat: S.pos.lat, lon: S.pos.lon, alt: S.pos.alt != null ? Math.round(S.pos.alt) : null, created: Date.now() };
+    await Waypoints.add(w); await this.mark(w, kind);
+    UI.closeSheet(); UI.toast(`${K.icon} تم تعيين ${K.label} على موقعك الحالي`);
+  },
+  async setWp(kind, id) {
+    const w = S.waypoints.find(x => x.id === id); if (!w) return;
+    await this.mark(w, kind);
+    UI.closeSheet(); UI.toast(`${FAV_KINDS[kind].icon} «${w.name}» صار ${FAV_KINDS[kind].label}`);
+  },
+
+  /** Shortcut tiles (🏠 · 💼 · starred) for the top of search and «إلى أين؟». */
+  rowHtml() {
+    const here = S.pos;
+    const tile = (kind) => {
+      const w = this.get(kind), K = FAV_KINDS[kind];
+      const sub = w ? (here ? fmtDist(haversine(here.lat, here.lon, w.lat, w.lon)) : escapeHtml(w.name)) : 'اضغط للتعيين';
+      return `<button type="button" class="fav-tile${w ? '' : ' unset'}" data-act="fav-go" data-k="${kind}"><i>${K.icon}</i><b>${K.label}</b><small class="ltr">${sub}</small></button>`;
+    };
+    const stars = this.stars().slice(0, 8).map(w => {
+      const c = CATS[w.cat] || CATS.other;
+      const sub = here ? fmtDist(haversine(here.lat, here.lon, w.lat, w.lon)) : '';
+      return `<button type="button" class="fav-tile" data-act="fav-open" data-id="${w.id}"><i>${c.icon}<em>⭐</em></i><b>${escapeHtml(w.name)}</b><small class="ltr">${sub}</small></button>`;
+    }).join('');
+    return `<div class="fav-row">${tile('home')}${tile('work')}${stars}<button type="button" class="fav-tile more" data-act="fav-list"><i>⭐</i><b>المفضلة</b><small>${this.stars().length}</small></button></div>`;
+  },
+
+  /** Place-card chooser: 🏠 / 💼 / ⭐ with the current state ticked. */
+  openChooser() {
+    const w = Place.info().w, f = w && w.fav;
+    $('#fc-home').classList.toggle('on', f === 'home');
+    $('#fc-work').classList.toggle('on', f === 'work');
+    $('#fc-star').classList.toggle('on', f === 'star');
+    $('#fc-home b').textContent = f === 'home' ? 'إلغاء المنزل' : 'تعيين كمنزل';
+    $('#fc-work b').textContent = f === 'work' ? 'إلغاء العمل' : 'تعيين كعمل';
+    $('#fc-star b').textContent = f === 'star' ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة';
+    UI._keepPin = true;
+    UI.openSheet('sheet-favpick');
+  }
+};
+
 const Place = {
   cur: null,
 
@@ -3930,7 +4074,7 @@ const Place = {
     const c = this.cur;
     if (c.type === 'wp') {
       const cat = CATS[c.w.cat] || CATS.other;
-      return { lat: c.w.lat, lon: c.w.lon, name: c.w.name, icon: cat.icon, label: cat.label, w: c.w };
+      return { lat: c.w.lat, lon: c.w.lon, name: c.w.name, icon: cat.icon, label: c.w.fav ? `${FAV_KINDS[c.w.fav].icon} ${FAV_KINDS[c.w.fav].label} · ${cat.label}` : cat.label, w: c.w };
     }
     return { lat: c.lat, lon: c.lon, name: c.name || 'نقطة محددة', icon: c.icon || '📌', label: c.label || 'دبوس من الخريطة' };
   },
@@ -3950,6 +4094,7 @@ const Place = {
     if (w && Router.findApproachTrack(w)) meta += '<div class="pl-note">〰 لها مسار غير معبّد محفوظ — «الاتجاهات» تستخدمه تلقائياً</div>';
     $('#pl-meta').innerHTML = meta;
     $('#pl-save').hidden = !!w;
+    { const f = w && w.fav, b = $('#pl-fav'); if (b) { b.querySelector('i').textContent = f === 'home' ? '🏠' : f === 'work' ? '💼' : f === 'star' ? '⭐' : '☆'; b.querySelector('span').textContent = f ? FAV_KINDS[f].label : 'مفضلة'; b.classList.toggle('on', !!f); } }
     $('#pl-photo').hidden = !w;
     $('#pl-photo span').textContent = w && w.photo ? 'تغيير الصورة' : 'صورة';
     $('#pl-photo-del').hidden = !(w && w.photo);
@@ -5164,7 +5309,7 @@ const Search = {
     const chips = [['🍽️', 'مطعم'], ['⛽', 'محطة وقود'], ['☕', 'مقهى'], ['🏥', 'مستشفى'], ['💊', 'صيدلية'], ['🛒', 'سوبرماركت'], ['🕌', 'مسجد'], ['🏨', 'فندق'], ['🏦', 'صراف'], ['🔧', 'ورشة']];
     const here = S.pos || (MapView.map ? (c => ({ lat: c.lat, lon: c.lng }))(MapView.map.getCenter()) : null);
     this.results = this.hist().map(x => Object.assign({}, x, { type: 'hist', d: here ? haversine(here.lat, here.lon, x.lat, x.lon) : 0 }));
-    box.innerHTML = `<div class="srch-chips">${chips.map(c => `<button type="button" class="chip" data-act="srch-chip" data-q="${c[1]}">${c[0]} ${c[1]}</button>`).join('')}</div>` +
+    box.innerHTML = Fav.rowHtml() + `<div class="srch-chips">${chips.map(c => `<button type="button" class="chip" data-act="srch-chip" data-q="${c[1]}">${c[0]} ${c[1]}</button>`).join('')}</div>` +
       (this.results.length ? `<p class="srch-h">عمليات بحث سابقة</p>` + this.results.map((r, k) => this.itemHtml(r, k, '🕘')).join('') : '');
   },
   itemHtml(r, k, ico) {
@@ -5876,6 +6021,14 @@ const Actions = {
   'pl-route'() { Place.route(); },
   'pl-direct'() { Place.direct(); },
   'pl-save'() { Place.save(); },
+  'pl-fav'() { Fav.openChooser(); },
+  'fav-set'(el) { Fav.fromPlace(el.dataset.k); },
+  'fav-go'(el) { Fav.go(el.dataset.k); },
+  'fav-open'(el) { const w = S.waypoints.find(x => x.id === el.dataset.id); if (!w) return; UI.closeSheet(); PlanUI.open('wp:' + w.id, true); },
+  'fav-here'(el) { Fav.setHere(el.dataset.k); },
+  'fav-map'(el) { UI.closeSheet(); UI.toast(`اضغط مطولاً على مكان ${FAV_KINDS[el.dataset.k].label} في الخريطة، ثم «☆ مفضلة» ← «تعيين»`, 6000); },
+  'fav-pickwp'(el) { Fav.setWp(el.dataset.k, el.dataset.id); },
+  'fav-list'() { Lists.render(); UI.openSheet('sheet-lists'); setTabActive('open-lists'); },
   'pl-copy'() { Place.copy(); },
   'pl-share'() { Place.share(); },
   'pl-wa'() { Place.whatsapp(); },

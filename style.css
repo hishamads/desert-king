@@ -506,7 +506,10 @@ html.night .plan-summary, html.night .pl-coords, html.night .srch-input, html.ni
 html.night .fld input:focus, html.night .fld select:focus, html.night .srch-input:focus { background: #2b3139; color: var(--ink); }
 html.night .wp-ico, html.night .fuel-ic { background: #2b3139; }
 html.night .tab-btn.active .tb-ico { background: #2d4a73; }
-html.night .leaflet-container { background: #1b1f24; }
+html.night .leaflet-container { background-color: #1b1f24 !important; background-image: none !important; }
+/* graphic map: empty areas (edges of the tilted 3D view) take the map's own ground colour */
+html.map-vec .leaflet-container { background-color: #e2dfda !important; background-image: none !important; }
+html.night.map-vec .leaflet-container { background-color: #34373d !important; }
 /* raster maps at night: satellite dimmed, street/terrain maps inverted to dark */
 html.night .leaflet-tile-pane { filter: brightness(.62) contrast(1.05); }
 html.night.map-street .leaflet-tile-pane { filter: invert(.92) hue-rotate(180deg) brightness(.9) contrast(.9); }
@@ -698,5 +701,22 @@ body.sheet-open .nav-spd { display: none; }
 /* 3D: whatever the tilted map doesn't reach (top corners on wide screens) shows ground
    colour fading into the sky, never white wedges */
 #stage.v3d { background: linear-gradient(to bottom, #cfdde9 0%, #cfdde9 8%, #e9e5dc 30%, #e9e5dc 100%); }
-html.night #stage.v3d { background: linear-gradient(to bottom, #0d1117 0%, #0d1117 8%, #1b1f24 30%, #1b1f24 100%); }
+html.night #stage.v3d { background: linear-gradient(to bottom, #0d1117 0%, #0d1117 8%, #34373d 30%, #34373d 100%); }
 #stage.v3d::after { height: 30%; }
+
+/* Favourites: 🏠 · 💼 · ⭐ shortcut tiles (search and «إلى أين؟») */
+.fav-row { display: grid; grid-auto-flow: column; grid-auto-columns: 92px; grid-gap: 8px; overflow-x: auto; padding: 4px 0 10px; scrollbar-width: none; }
+.fav-row::-webkit-scrollbar { display: none; }
+.fav-tile { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 14px; background: #f8f9fa; border: 1px solid var(--line); color: var(--ink); min-width: 0; }
+.fav-tile i { font-style: normal; font-size: 24px; line-height: 30px; position: relative; }
+.fav-tile i em { font-style: normal; font-size: 11px; position: absolute; top: -4px; left: -10px; }
+.fav-tile b { font-size: 13px; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav-tile small { font-size: 11px; color: var(--muted); }
+.fav-tile.unset small { color: var(--blue); }
+.fav-tile.more { background: transparent; border-style: dashed; }
+.fav-tile:active { transform: scale(.96); }
+html.night .fav-tile, html.night .tool { background: #2b3139; }
+.act.on { color: #b06000; }
+.act.on i { background: #fef7e0; border-color: #f9d27a; }
+.fav-pick .tool.on { background: #fef7e0; border-color: #f9d27a; }
+#plan-favs[hidden] { display: none; }
