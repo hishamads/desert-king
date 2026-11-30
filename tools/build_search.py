@@ -53,10 +53,10 @@ def work(item):
     return out
 
 def main():
-    parts = sorted(glob.glob('vector/ksa.pmtiles.part*'))
-    with open('/tmp/ksa.pmtiles', 'wb') as o:
+    parts = sorted(glob.glob(os.environ.get('PARTS', 'vector/ksa.pmtiles.part*')))
+    with open('/tmp/search-src.pmtiles', 'wb') as o:
         for p in parts: o.write(open(p, 'rb').read())
-    f = open('/tmp/ksa.pmtiles', 'rb')
+    f = open('/tmp/search-src.pmtiles', 'rb')
     reader = Reader(MmapSource(f))
     items = list(all_tiles(reader.get_bytes))
     print('tiles', len(items), flush=True)
@@ -77,9 +77,9 @@ def main():
     ki = {k: i for i, k in enumerate(kinds)}
     d = [[v[0], v[1], v[2], v[3], ki[v[4]]] for v in final.values()]
     d.sort(key=lambda r: r[0])
-    json.dump({'v': 1, 'kinds': kinds, 'd': d}, open('vector/search.json', 'w', encoding='utf-8'),
+    json.dump({'v': 1, 'kinds': kinds, 'd': d}, open(os.environ.get('OUT', 'vector/search.json'), 'w', encoding='utf-8'),
               ensure_ascii=False, separators=(',', ':'))
-    print('entries', len(d), 'kinds', len(kinds), 'bytes', os.path.getsize('vector/search.json'))
+    print('entries', len(d), 'kinds', len(kinds), 'bytes', os.path.getsize(os.environ.get('OUT', 'vector/search.json')))
     from collections import Counter
     print(Counter(v[4] for v in final.values()).most_common(60))
 

@@ -1,0 +1,38 @@
+# Builds the OPTIONAL country packs (vector map in parts, search, places, roads) into
+# vector/countries/<cc>/ for the app's «خرائط الدول». Runs only when started by hand.
+name: Build country packs
+on:
+  workflow_dispatch:
+    inputs:
+      countries: { description: 'Country codes (space separated)', default: 'ae kw qa om' }
+      ksa_tour:  { description: 'Also build KSA hotels/malls/tourist places (yes/no)', default: 'yes' }
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install pmtiles mapbox-vector-tile numpy scipy
+      - name: Install pmtiles CLI
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          url=$(gh api repos/protomaps/go-pmtiles/releases/latest --jq '.assets[]|select(.name|test("Linux_x86_64"))|.browser_download_url')
+          curl -sL "$url" | tar xz pmtiles && ./pmtiles version
+      - name: Build packs
+        run: |
+          B=$(curl -s https://build-metadata.protomaps.dev/builds.json | python3 -c "import json,sys;print(sorted(json.load(sys.stdin),key=lambda b:b['key'])[-1]['key'])")
+          for cc in ${{ github.event.inputs.countries }}; do tools/build_country.sh $cc "https://build.protomaps.com/$B"; done
+          python3 tools/make_catalog.py
+      - name: KSA hotels / malls / tourist places
+        if: github.event.inputs.ksa_tour == 'yes'
+        run: SETS=tour python3 tools/build_pois.py
+      - name: Commit
+        run: |
+          rm -f pmtiles
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add vector/countries vector/pois-tour.json 2>/dev/null || git add vector/countries
+          git diff --cached --quiet || (git commit -m "Build country packs: ${{ github.event.inputs.countries }}" && git pull --rebase -q && git push)

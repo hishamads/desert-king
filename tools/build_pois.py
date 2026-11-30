@@ -7,14 +7,14 @@ vector/pois-extra.json — downloaded once by the app on request:
 Format: {"v":1,"t":<unix>,"kinds":[...],"d":[[lat,lon,kindIdx,"name","brand"],...]}
 Run:  python tools/build_pois.py   (needs internet)
 """
-import json, time, urllib.request, urllib.parse, re, sys
+import json, time, urllib.request, urllib.parse, re, sys, os
 from collections import Counter
 
 EPS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter',
        'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter']
 
 def q(body):
-    query = '[out:json][timeout:600];area["ISO3166-1"="SA"][admin_level=2]->.a;(' + body + ');out center tags;'
+    query = '[out:json][timeout:600];area["ISO3166-1"="' + CC + '"][admin_level=2]->.a;(' + body + ');out center tags;'
     for _ in range(3):
         for ep in EPS:
             try:
@@ -27,6 +27,8 @@ def q(body):
                 print('fail', ep, e, file=sys.stderr)
         time.sleep(30)
     raise SystemExit('overpass failed')
+
+CC = os.environ.get('CC', 'SA').upper()
 
 def sel(f):
     return ''.join(f'{t}[{f}](area.a);' for t in ('node', 'way'))
@@ -48,6 +50,20 @@ def kind_extra(t):
     if s in ('convenience', 'grocery', 'general'): return 'grocery'
     if a == 'cafe' or s == 'coffee': return 'cafe'
 
+def kind_tour(t):
+    a, s, tr, hs, le = t.get('amenity'), t.get('shop'), t.get('tourism'), t.get('historic'), t.get('leisure')
+    if tr in ('hotel', 'motel', 'guest_house', 'apartment', 'hostel', 'chalet', 'resort') : return 'hotel'
+    if s in ('mall', 'department_store'): return 'mall'
+    if tr in ('attraction', 'museum', 'viewpoint', 'theme_park', 'zoo', 'gallery', 'aquarium') or hs in ('castle', 'fort', 'monument', 'archaeological_site', 'ruins', 'memorial') or le in ('park', 'water_park', 'beach_resort'):
+        return 'tour'
+
+def kind_all(t):
+    return kind_core(t) or kind_extra(t) or kind_tour(t)
+
+TOUR_Q = (sel('tourism~"^(hotel|motel|guest_house|apartment|hostel|chalet|resort|attraction|museum|viewpoint|theme_park|zoo|gallery|aquarium)$"') +
+          sel('shop~"^(mall|department_store)$"') + sel('historic~"^(castle|fort|monument|archaeological_site|ruins|memorial)$"') +
+          sel('leisure~"^(park|water_park|beach_resort)$"'))
+
 def build(els, kf, kinds, out):
     seen = set(); d = []
     for e in els:
@@ -68,8 +84,19 @@ def build(els, kf, kinds, out):
     print(out, len(d), Counter(kinds[r[2]] for r in d), file=sys.stderr)
 
 if __name__ == '__main__':
-    core = q(sel('amenity~"^(fuel|hospital|clinic|doctors|dentist|pharmacy)$"') +
-             sel('healthcare~"^(hospital|centre|clinic|doctor|dentist|pharmacy)$"') + sel('shop=chemist'))
-    build(core, kind_core, ['fuel', 'hospital', 'hc', 'clinic', 'pharmacy'], 'vector/pois-core.json')
-    extra = q(sel('shop~"^(supermarket|hypermarket|wholesale|convenience|grocery|general|coffee)$"') + sel('amenity=cafe'))
-    build(extra, kind_extra, ['supermarket', 'grocery', 'cafe'], 'vector/pois-extra.json')
+    what = os.environ.get('SETS', 'core,extra,tour').split(',')
+    if os.environ.get('OUT'):                 # one country pack: every kind in one file
+        els = q(sel('amenity~"^(fuel|hospital|clinic|doctors|dentist|pharmacy|cafe)$"') + sel('healthcare~"^(hospital|centre|clinic|doctor|dentist|pharmacy)$"') +
+                sel('shop~"^(chemist|supermarket|hypermarket|wholesale|convenience|grocery|general|coffee)$"'))
+        els += q(TOUR_Q)
+        build(els, kind_all, ['fuel', 'hospital', 'hc', 'clinic', 'pharmacy', 'supermarket', 'grocery', 'cafe', 'hotel', 'mall', 'tour'], os.environ['OUT'])
+        sys.exit(0)
+    if 'core' in what:
+        core = q(sel('amenity~"^(fuel|hospital|clinic|doctors|dentist|pharmacy)$"') +
+                 sel('healthcare~"^(hospital|centre|clinic|doctor|dentist|pharmacy)$"') + sel('shop=chemist'))
+        build(core, kind_core, ['fuel', 'hospital', 'hc', 'clinic', 'pharmacy'], 'vector/pois-core.json')
+    if 'extra' in what:
+        extra = q(sel('shop~"^(supermarket|hypermarket|wholesale|convenience|grocery|general|coffee)$"') + sel('amenity=cafe'))
+        build(extra, kind_extra, ['supermarket', 'grocery', 'cafe'], 'vector/pois-extra.json')
+    if 'tour' in what:
+        build(q(TOUR_Q), kind_tour, ['hotel', 'mall', 'tour'], 'vector/pois-tour.json')
