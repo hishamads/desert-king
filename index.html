@@ -67,15 +67,8 @@
       <button class="search-pill" data-act="plan-open">
           <span class="sp-logo">🧭</span>
           <span class="sp-text">إلى أين؟</span>
-          <i id="gps-dot" class="dot dot-off" title="حالة GPS"></i>
+          <span id="gps-chip" class="gps-chip" title="حالة GPS"><i id="gps-dot" class="dot dot-off"></i><b id="gps-lbl">GPS</b></span>
         </button>
-        <button class="exit-btn" data-act="exit" aria-label="خروج" title="خروج">⏻</button>
-      </div>
-      <div class="chips">
-        <button class="chip" data-act="wp-open">📍 حفظ الموقع</button>
-        <button class="chip" id="chip-save" data-act="rec-save">💾 حفظ المسار</button>
-        <button class="chip" data-act="rec-backtrack-any">↩ العودة على الأثر</button>
-        <button class="chip" data-act="dl-open">⬇ حفظ المنطقة</button>
       </div>
       <div class="badges">
         <span id="net-badge" class="mini-badge red" hidden>بدون إنترنت</span>
@@ -151,6 +144,7 @@
        ===================================================================== -->
   <nav id="toolbar">
     <button class="tab-btn active" data-act="tab-explore"><span class="tb-ico">🧭</span><span>استكشاف</span></button>
+    <button class="tab-btn" data-act="open-tools"><span class="tb-ico">➕</span><span>حفظ وأدوات</span></button>
     <button class="tab-btn" data-act="open-lists"><span class="tb-ico">⭐</span><span>محفوظاتي</span></button>
     <button class="tab-btn" data-act="open-menu"><span class="tb-ico">⚙️</span><span>الإعدادات</span></button>
   </nav>
@@ -201,15 +195,15 @@
       <button class="btn btn-primary" data-act="pl-route">🚗 الاتجاه إلى هنا</button>
       <button class="btn" data-act="pl-direct">🧭 مباشر</button>
     </div>
-    <div class="btn-row" style="margin-top:8px">
-      <button class="btn" id="pl-save" data-act="pl-save">📍 حفظ النقطة</button>
-      <button class="btn" id="pl-photo" data-act="pl-photo" hidden>📷 إضافة صورة</button>
-      <button class="btn btn-danger" id="pl-photo-del" data-act="pl-photo-del" hidden>حذف الصورة</button>
+    <div class="act-row">
+      <button class="act" id="pl-save" data-act="pl-save"><i>📍</i><span>حفظ</span></button>
+      <button class="act net-only share-only" data-act="pl-send"><i>📤</i><span>لأجهزتي</span></button>
+      <button class="act net-only no-apk" data-act="pl-wa"><i>💬</i><span>واتساب</span></button>
+      <button class="act" data-act="pl-share"><i>↗</i><span>مشاركة</span></button>
+      <button class="act" data-act="pl-copy"><i>⧉</i><span>نسخ</span></button>
+      <button class="act" id="pl-photo" data-act="pl-photo" hidden><i>📷</i><span>صورة</span></button>
+      <button class="act act-danger" id="pl-photo-del" data-act="pl-photo-del" hidden><i>🗑</i><span>حذف الصورة</span></button>
       <input id="pl-photo-in" type="file" accept="image/*" capture="environment" hidden>
-      <button class="btn net-only share-only" data-act="pl-send">📤 إرسال لأجهزتي</button>
-      <button class="btn net-only no-apk" data-act="pl-wa">💬 واتساب</button>
-      <button class="btn" data-act="pl-share">↗ مشاركة</button>
-      <button class="btn" data-act="pl-copy">نسخ الإحداثيات</button>
     </div>
   </section>
 
@@ -286,6 +280,17 @@
 
   <!-- 4c. Lists: waypoints / tracks / offline regions -->
   <!-- Explore: nearby places, nearest first (works offline) -->
+  <section class="sheet" id="sheet-tools" aria-label="حفظ وأدوات">
+    <div class="sheet-head"><h2>حفظ وأدوات</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div class="tool-grid">
+      <button class="tool" data-act="wp-open"><span>📍</span><b>حفظ موقعي</b><small>نقطة باسم وتصنيف</small></button>
+      <button class="tool" id="tool-rec" data-act="tool-rec"><span>⏺</span><b id="tool-rec-t">تسجيل مسار</b><small id="tool-rec-s">يرسم خط سيرك</small></button>
+      <button class="tool" data-act="rec-backtrack-any"><span>↩</span><b>العودة على الأثر</b><small>ارجع من نفس الطريق</small></button>
+      <button class="tool" data-act="dl-open"><span>⬇</span><b>حفظ المنطقة</b><small>خريطة بدون إنترنت</small></button>
+    </div>
+    <button class="btn btn-block btn-quiet" style="margin-top:14px" data-act="exit">⏻ إنهاء الجلسة والعودة للبداية</button>
+  </section>
+
   <section class="sheet sheet-tall" id="sheet-explore" aria-label="قريب مني">
     <div class="sheet-head"><h2>🧭 قريب مني</h2><button class="x" data-act="close-sheet">✕</button></div>
     <div class="chips" id="ex-chips"></div>
@@ -315,6 +320,7 @@
     <div class="sheet-head"><h2>الإعدادات والأدوات</h2><button class="x" data-act="close-sheet">✕</button></div>
 
     <div class="menu-group">
+      <h3>⚙️ عام</h3>
       <label class="switch-row">
         <span>إبقاء الشاشة نشطة <small id="wl-state" class="muted"></small></span>
         <input type="checkbox" id="set-wakelock">
@@ -323,7 +329,10 @@
         <span>التحويل التلقائي للرادار عند غياب الخرائط</span>
         <input type="checkbox" id="set-autoradar">
       </label>
-      <h3 class="sub-h">حساب المسار</h3>
+    </div>
+
+    <div class="menu-group">
+      <h3>🛣️ حساب المسار</h3>
       <label class="fld">🛣️ تفضيل المسار
         <select id="set-routepref">
           <option value="fastest">الأسرع (افتراضي — مثل قوقل)</option>
@@ -344,7 +353,10 @@
       </label>
       <p class="hint" id="roads-hint">شبكة الطرق للحساب بدون إنترنت (حوالي 40 ميجا) — تشمل الطرق السريعة والرئيسية والفرعية والريفية؛ الشوارع السكنية داخل الأحياء غير مشمولة، والاتجاه الواحد غير معروف.</p>
       <button class="btn btn-block" type="button" id="btn-roads-dl">⬇ حفظ شبكة الطرق للحساب بدون إنترنت</button>
-      <h3 class="sub-h">العرض والقيادة</h3>
+    </div>
+
+    <div class="menu-group">
+      <h3>🚗 العرض والقيادة</h3>
       <label class="fld">🌙 العرض الليلي
         <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>
       </label>
@@ -358,6 +370,7 @@
       <label class="fld">ميلان العرض ثلاثي الأبعاد
         <select id="set-tilt"><option value="50">خفيف</option><option value="58">متوسط</option><option value="64">قوي</option></select>
       </label>
+      <label class="switch-row"><span>🚗 عرض القيادة عند بدء التوجيه <small class="muted">(الخريطة تتجه معك وتقترب)</small></span><input type="checkbox" id="set-driveview"></label>
       <label class="switch-row">
         <span>🔍 تصغير الخريطة على السرعات العالية</span>
         <input type="checkbox" id="set-autozoom">

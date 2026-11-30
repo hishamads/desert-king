@@ -117,7 +117,7 @@ body.view-radar #map { visibility: hidden; }
 
 /* ---------------- Floating action buttons ---------------- */
 .fab-col { position: absolute; z-index: 800; display: flex; flex-direction: column; gap: 12px; align-items: center; }
-.fab-right { top: calc(var(--sat) + 116px); left: calc(var(--sal) + 12px); }   /* RTL: physical left = screen end */
+.fab-right { top: calc(var(--sat) + 78px); left: calc(var(--sal) + 12px); }   /* RTL: physical left = screen end */
 .fab-br { bottom: 24px; left: calc(var(--sal) + 12px); }
 .fab {
   width: 48px; height: 48px; border-radius: 50%;
@@ -134,7 +134,7 @@ body.view-radar #map { visibility: hidden; }
 
 /* Recording pill (small, under the chips) */
 .rec-pill {
-  position: absolute; z-index: 850; top: calc(var(--sat) + 150px); right: calc(var(--sar) + 12px);
+  position: absolute; z-index: 850; top: calc(var(--sat) + 80px); right: calc(var(--sar) + 12px);
   display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 17px;
   background: var(--card); box-shadow: var(--shadow); font-weight: 700; font-size: 14px;
 }
@@ -196,7 +196,7 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 
 /* ---------------- Bottom bar (3 tabs) ---------------- */
 #toolbar {
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   background: var(--card); border-top: 1px solid var(--line);
   padding: 6px calc(var(--sar) + 8px) calc(var(--sab) + 6px) calc(var(--sal) + 8px);
   z-index: 1000;
@@ -303,7 +303,7 @@ body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 .lg.imp { border-color: #a78bfa; }
 
 /* Recording sheet */
-.rec-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; text-align: center; }
+.rec-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; text-align: center; }
 .rec-stats div { background: #f8f9fa; border-radius: 12px; padding: 10px 4px; }
 .rec-stats small { display: block; color: var(--muted); font-size: 12px; }
 .rec-stats b { font-size: 18px; }
@@ -642,3 +642,39 @@ html.night .srch-chips .chip { background: #1f2630; color: #e6e6e6; }
 
 /* ===== sharing: buttons that need internet / a channel ===== */
 body:not(.net-on) .net-only, body:not(.share-on) .share-only, body.apk .no-apk { display: none !important; }
+
+/* ===================== v3.7 UX pass ===================== */
+/* GPS status: word + dot (colour alone was unclear) */
+.gps-chip { display: inline-flex; align-items: center; flex: none; padding: 4px 10px; border-radius: 14px; background: #f1f3f4; font-size: 12px; color: var(--muted); }
+.gps-chip .dot { margin-left: 6px; }
+.gps-chip b { font-weight: 700; }
+.gps-chip.gps-good { background: #e6f4ea; color: #137333; }
+.gps-chip.gps-poor, .gps-chip.gps-denied { background: #fce8e6; color: #c5221f; }
+.gps-chip.gps-search, .gps-chip.gps-fair { background: #fef7e0; color: #b06000; }
+
+/* Tools sheet: four big tiles */
+.tool-grid { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 10px; margin-top: 6px; }
+.tool { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 14px 8px; border-radius: 16px; background: #f8f9fa; border: 1px solid var(--line); color: var(--ink); }
+.tool span { font-size: 28px; line-height: 36px; }
+.tool b { font-size: 15px; margin-top: 4px; }
+.tool small { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.tool:active { transform: scale(.97); }
+.tool.on { background: #fce8e6; border-color: #f4b4ae; }
+.tool.on span { color: var(--red); }
+.btn-quiet { background: transparent; color: var(--muted); border: 1px dashed var(--line); box-shadow: none; }
+
+/* Place card: Google-style icon row for secondary actions */
+.act-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(64px, 1fr); grid-gap: 4px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
+.act-row::-webkit-scrollbar { display: none; }
+.act { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; background: none; color: var(--blue); font-size: 12px; font-weight: 700; }
+.act i { font-style: normal; width: 44px; height: 44px; line-height: 42px; border-radius: 22px; border: 1px solid var(--line); background: #fff; font-size: 19px; margin-bottom: 4px; }
+.act:active i { background: #e8f0fe; }
+.act-danger { color: var(--red); }
+.act[hidden] { display: none; }
+
+/* Settings: foldable sections */
+#sheet-menu .menu-group > h3:not(.sub-h) { cursor: pointer; position: relative; padding-left: 26px; user-select: none; -webkit-user-select: none; }
+#sheet-menu .menu-group > h3:not(.sub-h)::after { content: '⌃'; position: absolute; left: 4px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 16px; transition: transform .2s; }
+#sheet-menu .menu-group.folded > h3:not(.sub-h)::after { transform: translateY(-50%) rotate(180deg); }
+#sheet-menu .menu-group.folded > :not(:first-child) { display: none !important; }
+#sheet-menu .menu-group.folded { padding-bottom: 4px; }

@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.6.4';
+const APP_VERSION = '3.7.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -950,6 +950,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
+  driveView: true,  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
   natKey: '',        // Saudi National Address (SPL) API subscription key
@@ -1352,6 +1353,10 @@ const GPS = {
   setStatus(st) {
     const dot = $('#gps-dot');
     dot.className = 'dot dot-' + st;
+    // a readable word next to the dot, so the colour isn't the only signal
+    const lbl = { off: 'GPS متوقف', search: 'يبحث…', good: 'GPS', fair: 'GPS متوسط', poor: 'GPS ضعيف', denied: 'GPS مرفوض' }[st] || 'GPS';
+    const l = $('#gps-lbl'); if (l) l.textContent = lbl;
+    const c = $('#gps-chip'); if (c) c.className = 'gps-chip gps-' + st;
   }
 };
 
@@ -1599,7 +1604,7 @@ const Recorder = {
     fab.querySelector('.tb-ico').textContent = r.status === 'recording' ? '❚❚' : paused ? '▶' : '●';
     $('#btn-rec-lbl').textContent = r.status === 'recording' ? 'إيقاف مؤقت' : paused ? 'استئناف' : 'تسجيل';
     $('#btn-stop').disabled = idle;
-    const cs = $('#chip-save'); if (cs) cs.classList.toggle('on', !idle);
+    const tt = $('#tool-rec-t'); if (tt) { tt.textContent = idle ? 'تسجيل مسار' : 'إنهاء وحفظ المسار'; $('#tool-rec-s').textContent = idle ? 'يرسم خط سيرك' : (paused ? 'التسجيل متوقف مؤقتاً' : 'التسجيل جارٍ…'); $('#tool-rec').classList.toggle('on', !idle); }
     $('#rs-toggle').textContent = r.status === 'recording' ? '⏸ إيقاف مؤقت' : '▶ استئناف';
     $('#rec-panel').hidden = idle;
     if (!idle) {
@@ -1749,6 +1754,7 @@ const Guide = {
     MapView.renderPlan();
     MapView.renderGuide();
     UI.frame();
+    try { DriveView.enter(); } catch (e) {}
     if (!silent) { UI.toast('🧭 بدأ التوجيه إلى: ' + S.target.name); Voice.onStart(S.target); }
   },
 
@@ -1758,6 +1764,7 @@ const Guide = {
     $('#guide').hidden = true;
     $('#guide-bottom').hidden = true;
     document.body.classList.remove('guiding');
+    try { DriveView.leave(); } catch (e) {}
     MapView.renderPlan();
     MapView.renderGuide();
     UI.frame();
@@ -3083,7 +3090,7 @@ const MapView = {
     }
     // map rotation follows its (faster) eased heading
     if (m.setBearing) {
-      const want = S.settings.headingUp && n.hdMap != null ? n.hdMap : 0;
+      const want = hup() && n.hdMap != null ? n.hdMap : 0;
       if (Math.abs(angleDiff(want, this.screenRot())) > 0.15) m.setBearing((360 - want) % 360);
     }
     this.paintHeading();
@@ -3249,7 +3256,7 @@ const MapView = {
   applyBearing() {
     if (!this.map || !this.map.setBearing) return;
     if (this.nav && this.nav.fix) { this.navKick(); return; }        // eased by the smooth loop
-    const want = (S.settings.headingUp && S.heading != null) ? S.heading : 0;   // direction to show at the top
+    const want = (hup() && S.heading != null) ? S.heading : 0;   // direction to show at the top
     if (Math.abs(angleDiff(want, this.screenRot())) >= 2) this.map.setBearing((360 - want) % 360);
   },
 
@@ -3466,7 +3473,7 @@ const Radar = {
     return { ...DEFAULT_CENTER };
   },
 
-  rotation() { return S.settings.headingUp && S.heading != null ? S.heading : 0; },
+  rotation() { return hup() && S.heading != null ? S.heading : 0; },
 
   /** World (lat/lon) → pixel offset from centre (before rotation). */
   project(lat, lon, c) {
@@ -3929,7 +3936,7 @@ const Place = {
     $('#pl-meta').innerHTML = meta;
     $('#pl-save').hidden = !!w;
     $('#pl-photo').hidden = !w;
-    $('#pl-photo').textContent = w && w.photo ? '📷 تغيير الصورة' : '📷 إضافة صورة';
+    $('#pl-photo span').textContent = w && w.photo ? 'تغيير الصورة' : 'صورة';
     $('#pl-photo-del').hidden = !(w && w.photo);
     UI._keepPin = true;                  // re-opening the card must not drop the new pin
     UI.openSheet('sheet-place');
@@ -5682,6 +5689,33 @@ const Explore = {
   }
 };
 
+/** Heading-up: your setting, or the driving view while guidance runs. */
+function hup() { return !!(S.settings.headingUp || S.navHup); }
+
+/**
+ * Driving view (like Google Maps when you press «ابدأ»): the map turns with you, follows
+ * you and comes in close enough to read the roads. Everything goes back when guidance ends.
+ */
+const DriveView = {
+  enter() {
+    if (S.settings.driveView === false) return;
+    if (!S.settings.headingUp) S.navHup = true;
+    if (S.pos) setFollow(true);
+    const m = MapView.map;
+    if (m && S.view === 'map' && S.pos && m.getZoom() < 15.5) {
+      const z = Math.min(16.5, m.getMaxZoom());
+      m.setView([S.pos.lat, S.pos.lon], z, { animate: true });
+      if (MapView.zAuto) MapView.zAuto.base = z;
+    }
+    MapView.applyBearing(); updateCompass(); syncSettingsForm();
+  },
+  leave() {
+    if (!S.navHup) return;
+    S.navHup = false;
+    MapView.applyBearing(); updateCompass(); syncSettingsForm();
+  }
+};
+
 function setTabActive(act) {
   $$('#toolbar .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.act === act));
 }
@@ -5745,11 +5779,12 @@ function syncSettingsForm() {
   $('#set-autoradar').checked = !!S.settings.autoRadar;
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
+  $('#set-driveview').checked = S.settings.driveView !== false;
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
   $('#set-maxacc').value = S.settings.maxAcc;
   $('#set-headingup').checked = !!S.settings.headingUp;
-  $('#btn-hup').classList.toggle('on', S.settings.headingUp);
+  $('#btn-hup').classList.toggle('on', hup());
   WakeLock.refreshUI();
 }
 
@@ -5946,7 +5981,8 @@ const Actions = {
   },
   'view3d-toggle'() { View3D.toggle(); },
   'headingup-toggle'() {
-    S.settings.headingUp = !S.settings.headingUp;
+    if (S.navHup) { S.navHup = false; S.settings.headingUp = false; }   // leave the driving view's heading-up
+    else S.settings.headingUp = !S.settings.headingUp;
     if (S.settings.headingUp && S.pos) setFollow(true);          // like Google Maps: heading-up follows you
     saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
     if (S.settings.headingUp && S.heading == null) UI.toast('اتجاه الحركة للأعلى — يبدأ الدوران عند توفر الاتجاه (تحرّك أو فعّل البوصلة)', 4000);
@@ -5965,6 +6001,11 @@ const Actions = {
   },
 
   /* ----- sheets ----- */
+  'open-tools'() { Recorder.refreshUI(); UI.openSheet('sheet-tools'); setTabActive('open-tools'); },
+  'tool-rec'() {
+    if (S.rec.status === 'idle') { UI.closeSheet(); Actions['rec-main'](); }
+    else Actions['rec-save']();
+  },
   'open-lists'() { Lists.render(); UI.openSheet('sheet-lists'); setTabActive('open-lists'); },
   'open-menu'() { syncSettingsForm(); updateStorageInfo(); UI.openSheet('sheet-menu'); setTabActive('open-menu'); Packs.renderUI(); },
   'tab-explore'() {
@@ -6116,6 +6157,13 @@ function bindUI() {
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
+  $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
+  // settings sections fold open/closed (one long list was hard to scan)
+  $$('#sheet-menu .menu-group > h3:not(.sub-h)').forEach((h, i) => {
+    const g = h.parentElement; if (i > 0) g.classList.add('folded');
+    h.setAttribute('role', 'button'); h.tabIndex = 0;
+    h.addEventListener('click', () => g.classList.toggle('folded'));
+  });
   const num = (id, key, min, max) => $(id).addEventListener('change', e => {
     const v = Math.min(max, Math.max(min, parseInt(e.target.value, 10) || DEFAULT_SETTINGS[key]));
     S.settings[key] = v; e.target.value = v; saveSettings();
