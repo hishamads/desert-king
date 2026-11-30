@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.4';
+const APP_VERSION = '3.7.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -2168,6 +2168,8 @@ const Voice = {
     if (this.unlocked || !this.supported()) return;
     this.unlocked = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
+    // iPhone: let the Google-voice player play later without a tap (unlocked by this tap)
+    try { const a = this.netA || (this.netA = new Audio()); a.src = 'data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'; a.volume = 0; const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
   },
 
   /** Best installed voice for 'ar' / 'en' (prefers ar-SA / en-US). */
@@ -2181,10 +2183,47 @@ const Voice = {
   },
 
   /** Speak `text`. urgent = interrupt what is being said (turn "now", off-route, arrival). */
+  /** Which speech to use now: 'net' = Google's own voice over the internet (sounds exactly
+   *  like Google Maps), 'device' = the phone/car speech engine. */
+  engine() {
+    const e = S.settings.voiceEngine || 'auto', online = navigator.onLine !== false;
+    if (e === 'net') return online ? 'net' : 'device';
+    if (e === 'device') return 'device';
+    if (window.AndroidApp) return online ? 'net' : 'device';          // car: the device engine is often missing/silent
+    return this.supported() ? 'device' : (online ? 'net' : 'device');
+  },
+  /** Google's voice: short MP3 pieces from Google's speech service, played in order. */
+  netSay(text, lang, urgent) {
+    const parts = [];
+    String(text).replace(/([،,.!؟?:])\s+/g, '$1\n').split('\n').forEach(seg => {
+      while (seg.length > 180) { const k = seg.lastIndexOf(' ', 180); parts.push(seg.slice(0, k > 40 ? k : 180)); seg = seg.slice(k > 40 ? k + 1 : 180); }
+      if (seg.trim()) parts.push(seg);
+    });
+    if (urgent) { this.netQ = []; if (this.netA) { try { this.netA.pause(); } catch (e) {} } this.netBusy = false; }
+    else if ((this.netQ || []).length > 2) return false;                  // don't pile up stale messages
+    this.netQ = (this.netQ || []).concat(parts.map(t => ({ t, lang })));
+    if (!this.netBusy) this.netNext();
+    return true;
+  },
+  netNext() {
+    const it = (this.netQ || []).shift();
+    if (!it) { this.netBusy = false; return; }
+    this.netBusy = true;
+    const a = this.netA || (this.netA = new Audio());
+    a.volume = Math.max(0.1, Math.min(1, +S.settings.voiceVol || 1));
+    a.onended = () => this.netNext();
+    a.onerror = () => { this.netBusy = false; this.netQ = []; this.netFail = (this.netFail || 0) + 1; this.say(it.t, { lang: it.lang, urgent: true, device: true }); };
+    a.src = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + (it.lang === 'en' ? 'en' : 'ar') + '&ttsspeed=' + (it.lang === 'en' ? '1' : '0.95') + '&q=' + encodeURIComponent(it.t);
+    const pr = a.play(); if (pr && pr.catch) pr.catch(() => { if (a.onerror) a.onerror(); });
+    clearTimeout(this.netT); this.netT = setTimeout(() => { if (this.netBusy && a.paused) this.netNext(); }, 12000);
+  },
+
   say(text, opt = {}) {
-    if (!text || !this.supported() || (!S.settings.voiceOn && !opt.force)) return false;
+    if (!text || (!S.settings.voiceOn && !opt.force)) return false;
     const lang = opt.lang || S.settings.voiceLang || 'ar';
     this.lastText = text; this.lastLang = lang;
+    if (!opt.device && this.engine() === 'net' && (this.netFail || 0) < 3) return this.netSay(this.clean(text, lang), lang, opt.urgent);
+    if (!this.supported()) return false;
     if (!opt.urgent && speechSynthesis.pending) return false;           // do not pile up stale messages
     const u = new SpeechSynthesisUtterance(this.clean(text, lang));
     const v = this.pick(lang);
@@ -2203,6 +2242,7 @@ const Voice = {
 
   /** Why speech can't be heard on this device, in plain words ('' = should work). */
   problem() {
+    if (this.engine() === 'net') return '';
     if (window.AndroidApp && AndroidApp.ttsInfo) { try { return AndroidApp.ttsInfo() || ''; } catch (e) { return ''; } }
     if (!this.supported()) return 'هذا المتصفح لا يدعم النطق';
     if (this.voices.length && !this.pick(S.settings.voiceLang)) return 'لا يوجد صوت عربي على الجهاز — الإعدادات ← إمكانية الوصول ← المحتوى المنطوق ← الأصوات ← العربية';
@@ -2254,14 +2294,34 @@ const Voice = {
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang);
     const d = t.remaining != null ? t.remaining : (S.pos ? haversine(S.pos.lat, S.pos.lon, t.lat, t.lon) : null);
     const ds = d != null ? this.dist(d, lang) : '';
-    this.say(lang === 'en'
-      ? `Navigation started${nm ? ' to ' + nm : ''}.${ds ? ' Distance ' + ds + '.' : ''}`
-      : `بدأ التوجيه إلى ${nm}.${ds ? ' المسافة ' + ds + '.' : ''}`, { urgent: true });
+    // like Google: «توجّه شمالاً على طريق الملك فهد» then the first manoeuvre
+    const first = t.steps && t.steps.find(s => !(s.m && s.m.type === 'depart') && s.along > 30);
+    const dep = t.steps && t.steps.find(s => s.m && s.m.type === 'depart');
+    const road = dep && this.nm(dep.nm, lang);
+    const dir = t.brg != null ? cardinal(t.mode === 'track' && t.pts && t.pts.length > 1 ? bearing(t.pts[0][0], t.pts[0][1], t.pts[1][0], t.pts[1][1]) : t.brg, lang === 'en' ? 'en' : 'ar') : '';
+    let txt;
+    if (lang === 'en') {
+      txt = `Head ${dir}${road ? ' on ' + road : ''}.` + (first && first.along < 2000 ? ` Then ${stepLabel(first, lang, true).replace(/^./, c => c.toLowerCase())}.` : (ds ? ` ${ds} to ${nm || 'your destination'}.` : ''));
+    } else {
+      const AD = { 'شمال': 'الشمال', 'شمال شرق': 'الشمال الشرقي', 'شرق': 'الشرق', 'جنوب شرق': 'الجنوب الشرقي', 'جنوب': 'الجنوب', 'جنوب غرب': 'الجنوب الغربي', 'غرب': 'الغرب', 'شمال غرب': 'الشمال الغربي' };
+      txt = `توجّه ${dir ? 'نحو ' + (AD[dir] || dir) : ''}${road ? ' على ' + road : ''}` + (first && first.along < 2000 ? `، ثم ${stepLabel(first, lang, true)}.` : `.${ds ? ' المسافة إلى ' + (nm || 'وجهتك') + ' ' + ds + '.' : ''}`);
+    }
+    this.say(txt, { urgent: true });
   },
 
+  /** «وجهتك على اليمين» — which side the destination is, from your direction of travel. */
+  arriveSide(t, lang) {
+    const en = lang === 'en';
+    let side = '';
+    if (S.pos && S.heading != null) {
+      const rel = angleDiff(bearing(S.pos.lat, S.pos.lon, t.lat, t.lon), S.heading);
+      side = Math.abs(rel) < 25 ? (en ? 'ahead' : 'أمامك') : Math.abs(rel) > 150 ? '' : rel > 0 ? (en ? 'on the right' : 'على اليمين') : (en ? 'on the left' : 'على اليسار');
+    }
+    return en ? `your destination is ${side || 'nearby'}` : `ستجد وجهتك ${side || 'قريبة منك'}`;
+  },
   onArrive(t) {
-    const lang = S.settings.voiceLang, nm = this.nm(t.name, lang);
-    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}.` : `وصلت إلى ${nm}.`, { urgent: true });
+    const lang = S.settings.voiceLang, nm = this.nm(t.name, lang), side = this.arriveSide(t, lang);
+    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `لقد وصلت إلى ${nm}، ${side}.`, { urgent: true });
   },
 
   onUnpaved() {
@@ -2271,7 +2331,7 @@ const Voice = {
 
   /** Called on every GPS fix while guiding. */
   tick(t) {
-    if (!S.settings.voiceOn || !this.supported() || !S.pos) return;
+    if (!S.settings.voiceOn || !S.pos) return;
     const lang = S.settings.voiceLang, en = lang === 'en', now = Date.now();
     const v = t.v || (t.v = { done: {}, first: true, offN: 0, offAt: 0, offOn: false, remDone: {}, dirN: 0, dirAt: 0 });
     const speed = Math.max(0, S.pos.speed || 0);
@@ -2297,23 +2357,42 @@ const Voice = {
         const st = t.steps[k], d = st.along - t.along;
         const prev = k > 0 ? t.steps[k - 1].along : 0;
         const special = !!st.sp && st.sp !== 'arrive';
-        const stages = special
+        const stages = st.sp === 'arrive'
+          ? [['n', Math.min(400, Math.max(150, speed * 15))]]          // «ستجد وجهتك على اليمين»; arrival itself is said by onArrive
+          : special
           ? [['n', 200], ['w', 40]]
-          : [['f', (st.along - prev) > 1300 ? 1000 : -1], ['n', Math.min(450, Math.max(200, speed * 20))], ['w', Math.max(40, speed * 3)]];
+          : [['f', (st.along - prev) > (speed > 22 ? 2600 : 1300) ? (speed > 22 ? 2000 : 1000) : -1], ['n', Math.min(500, Math.max(200, speed * 20))], ['w', Math.max(40, speed * 3)]];
         const crossed = stages.filter(([id, thr]) => thr > 0 && d <= thr && !v.done[k + id]);
         crossed.forEach(([id]) => { v.done[k + id] = 1; });
         if (crossed.length && !v.first) {
           const last = crossed[crossed.length - 1][0];
-          const instr = stepLabel(st, lang, true);
-          const msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}: ${instr}` : `بعد ${this.dist(d, lang)}: ${instr}`);
+          let instr = stepLabel(st, lang, true);
+          // like Google: two manoeuvres close together are said together («…، ثم انعطف يساراً»)
+          const nx = t.steps[k + 1];
+          if ((last === 'w' || last === 'n') && nx && nx.along - st.along < 150 && !(nx.sp === 'arrive')) {
+            instr += en ? `, then ${stepLabel(nx, lang, true).replace(/^./, c => c.toLowerCase())}` : `، ثم ${stepLabel(nx, lang, true)}`;
+            v.done[(k + 1) + 'n'] = 1; v.done[(k + 1) + 'f'] = 1;
+          }
+          if (st.sp === 'arrive') instr = this.arriveSide(t, lang);
+          const msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
           this.say(msg, { urgent: last === 'w' });
+          if (last === 'w') v.after = k;                                    // speak «استمر…» once it's done
+        }
+        // after a manoeuvre, a long stretch ahead: «استمر على طريق الملك فهد لمسافة 12 كيلو»
+        if (v.after != null && k > v.after && !v.done[k + 'c'] && !v.first) {
+          v.done[k + 'c'] = 1; v.after = null;
+          if (d > 3000) {
+            const road = (t.steps[k - 1] && t.steps[k - 1].nm) || '';
+            const rn = this.nm(road, lang);
+            this.say(en ? `Continue${rn ? ' on ' + rn : ''} for ${this.dist(d, lang)}.` : `استمر${rn ? ' على ' + rn : ''} لمسافة ${this.dist(d, lang)}.`);
+          }
         }
       }
     }
 
     // 3. Remaining-distance milestones (tracks and direct points; fewer for planned routes).
     if (t.remaining != null) {
-      const ms = t.isPlan ? [5000, 2000, 1000] : [10000, 5000, 2000, 1000, 500, 200];
+      const ms = t.isPlan ? [] : [10000, 5000, 2000, 1000, 500, 200];   // planned routes: turn-by-turn only, like Google
       let say = null;
       for (const m of ms) if (t.remaining <= m && !v.remDone[m]) { v.remDone[m] = 1; say = m; }
       if (say && !v.first && !Guide.arrived) {
@@ -2348,7 +2427,9 @@ const Voice = {
     const why = this.problem();
     if (why) UI.toast('🔇 ' + why, 9000);
     const lang = S.settings.voiceLang;
-    this.say(lang === 'en' ? 'Voice test. Voice guidance is working.' : 'اختبار الصوت. التوجيه الصوتي يعمل.', { urgent: true, force: true });
+    const eng = this.engine();
+    UI.toast(eng === 'net' ? '🔊 صوت قوقل (عبر الإنترنت)' : '🔊 محرك النطق في الجهاز', 3000);
+    this.say(lang === 'en' ? 'In 300 meters, turn right. Voice guidance is working.' : 'بعد ثلاثمية متر، انعطف يميناً. التوجيه الصوتي يعمل.', { urgent: true, force: true });
   },
 
   refreshUI() {
@@ -2356,7 +2437,8 @@ const Voice = {
     if (b) b.textContent = S.settings.voiceOn ? '🔊' : '🔇';
     const h = $('#voice-hint');
     if (h) {
-      if (window.AndroidApp && AndroidApp.ttsInfo) h.textContent = AndroidApp.ttsInfo();
+      if (this.engine() === 'net') h.textContent = X('يُستخدم صوت قوقل عبر الإنترنت (مثل خرائط قوقل). بدون إنترنت يُستخدم محرك النطق في الجهاز.', 'Using Google’s voice over the internet. Offline, the device speech engine is used.');
+      else if (window.AndroidApp && AndroidApp.ttsInfo) h.textContent = AndroidApp.ttsInfo();
       else if (!this.supported()) h.textContent = X('هذا المتصفح لا يدعم الصوت', 'This browser does not support speech');
       else if (this.voices.length && !this.pick(S.settings.voiceLang))
         h.textContent = X('لا يوجد صوت لهذه اللغة على الجهاز — الإعدادات ← إمكانية الوصول ← المحتوى المنطوق ← الأصوات', 'No voice installed for this language — Settings → Accessibility → Spoken Content → Voices');
@@ -6147,6 +6229,7 @@ function syncSettingsForm() {
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
+  $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
@@ -6536,6 +6619,7 @@ function bindUI() {
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
+  $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
   $$('#sheet-menu .menu-group > h3:not(.sub-h)').forEach((h, i) => {
