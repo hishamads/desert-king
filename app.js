@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.4.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -3006,7 +3006,8 @@ const MapView = {
     }
     this.paintHeading();
     // keep the position where it belongs on the screen
-    if (S.follow && S.view === 'map' && !m._animatingZoom && !(m.dragging && m.dragging.moving && m.dragging.moving())) {
+    const panning = m._panAnim && m._panAnim._inProgress;           // «موقعي» glide in progress
+    if (S.follow && S.view === 'map' && !m._animatingZoom && !panning && !(m.dragging && m.dragging.moving && m.dragging.moving())) {
       const d = this.followDelta(ll);
       if (d && (Math.abs(d.x) > 0.05 || Math.abs(d.y) > 0.05)) {
         if (Math.abs(d.x) > 400 || Math.abs(d.y) > 400) m.panBy(d, { animate: false });
@@ -3017,7 +3018,7 @@ const MapView = {
     Car3D.update();
     const moving = n.fix.v >= 0.8 && now - n.fix.t < 3000;
     const fading = Math.exp(-(now - n.off.t) / 450) * (Math.abs(n.off.la) + Math.abs(n.off.lo)) * 111320 > 0.2;
-    if (moving || fading || easing) this.navKick();
+    if (moving || fading || easing || panning) this.navKick();
     else if (n.moved) { n.moved = false; m.fire('moveend'); }
   },
   /** Container-pixel shift that puts `ll` on its target spot of the screen. */
@@ -3100,6 +3101,7 @@ const MapView = {
     z.t = now;
     z.sp = z.sp == null ? kmh : z.sp + (1 - Math.exp(-dt / 8)) * (kmh - z.sp);
     if (now < z.manual || z.busy) return;
+    if (z.sp < 6) return;                     // standing / walking pace: keep the zoom you chose
     const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
     if (now - z.last < pace[0]) return;
 
@@ -5138,7 +5140,12 @@ function setFollow(on) {
   S.follow = on;
   $('#btn-center').classList.toggle('on', on);
   if (on && S.pos) {
-    if (S.view === 'map' && MapView.map) { MapView.map.setView([S.pos.lat, S.pos.lon], Math.max(MapView.map.getZoom(), S.settings.autoZoom ? 16 : 14)); MapView.followTo(L.latLng(S.pos.lat, S.pos.lon), false); }
+    // «موقعي»: glide back to your position at the SAME zoom (no zoom out / zoom in)
+    if (S.view === 'map' && MapView.map) {
+      const np = MapView.navPos || S.pos;
+      MapView.followTo(L.latLng(np.lat, np.lon), true);
+      if (MapView.zAuto) MapView.zAuto.manual = Date.now() + 20000;      // speed-zoom waits a little
+    }
     Radar.center = null;
   }
   Radar.draw();
