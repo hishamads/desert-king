@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.2.8';
+const APP_VERSION = '3.3.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -327,36 +327,69 @@ const Car3D = {
       f('sidew', `left:${-w / 2}px;top:${yfb}px;width:${h}px;height:${L}px;transform-origin:0 50%;transform:translateZ(${z0}px) rotateY(-90deg);clip-path:${sideL};-webkit-clip-path:${sideL}`) +
       f('sidew', `left:${w / 2 - h}px;top:${yfb}px;width:${h}px;height:${L}px;transform-origin:100% 50%;transform:translateZ(${z0}px) rotateY(90deg);clip-path:${sideR};-webkit-clip-path:${sideR}`);
   },
+  /** Extruded flat shape (arrow): stacked clipped slabs + a lighter top with a white rim. */
+  slabShape(w, l, h, clip, cls) {
+    let out = '';
+    const sl = (z, c, extra) => `<i class="c3f ${cls} ${c}" style="left:${-w / 2}px;top:${-l / 2}px;width:${w}px;height:${l}px;clip-path:${clip};-webkit-clip-path:${clip};transform:translateZ(${z}px)${extra || ''}"></i>`;
+    for (let z = 1; z < h; z++) out += sl(z, 'wall');
+    out += sl(h - 0.2, 'rim', ' scale(1.16)') + sl(h, 'top');
+    return out;
+  },
   build() {
     this.el = document.getElementById('car3d'); if (!this.el) return;
-    const model = S.settings.meStyle === 'pickup' ? 'pickup' : S.settings.meStyle === 'suv' ? 'suv' : 'sedan';
+    const st = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car';
+    this.style = st;
     const col = CAR_COLORS[S.settings.carColor] || CAR_COLORS.blue;
     this.el.style.setProperty('--c1', col[0]); this.el.style.setProperty('--c2', col[1]); this.el.style.setProperty('--c3', col[2]);
-    const W = model === 'sedan' ? 34 : 36, L = model === 'sedan' ? 72 : 76, Hb = model === 'suv' ? 15 : 12, zb = 4;
-    const wheel = (x, y) => this.box(x, y, 0, 7, 15, 10, 'c3-wh');
-    const body = this.box(0, 0, zb, W, L, Hb, 'c3-bd', {
-      rear: '<b class="tl l"></b><b class="tl r"></b><b class="plate"></b>',
-      front: '<b class="hl l"></b><b class="hl r"></b><b class="grill"></b>' });
-    let top = '';
-    const zc = zb + Hb, yF = -L / 2;
-    if (model === 'sedan') top = this.cabin(W - 5, yF + 22, yF + 34, yF + 52, yF + 62, zc, 10, true);
-    else if (model === 'suv') top = this.cabin(W - 4, yF + 20, yF + 30, yF + 70, yF + 73, zc, 12, true);
-    else {   // pickup: cab in front, open bed behind
-      top = this.cabin(W - 4, yF + 20, yF + 29, yF + 40, yF + 44, zc, 11, true) +
+    let parts = '', bb = '', ground = '<i class="c3-shadow"></i>', beam = '', cone = '';
+    if (st === 'car' || st === 'suv' || st === 'pickup') {
+      const model = st === 'pickup' ? 'pickup' : st === 'suv' ? 'suv' : 'sedan';
+      const W = model === 'sedan' ? 34 : 36, L = model === 'sedan' ? 72 : 76, Hb = model === 'suv' ? 15 : 12, zb = 4;
+      const wheel = (x, y) => this.box(x, y, 0, 7, 15, 10, 'c3-wh');
+      parts = wheel(-W / 2 + 3, -L / 2 + 14) + wheel(W / 2 - 3, -L / 2 + 14) + wheel(-W / 2 + 3, L / 2 - 14) + wheel(W / 2 - 3, L / 2 - 14) +
+        this.box(0, 0, zb, W, L, Hb, 'c3-bd', {
+          rear: '<b class="tl l"></b><b class="tl r"></b><b class="plate"></b>',
+          front: '<b class="hl l"></b><b class="hl r"></b><b class="grill"></b>' });
+      const zc = zb + Hb, yF = -L / 2;
+      if (model === 'sedan') parts += this.cabin(W - 5, yF + 22, yF + 34, yF + 52, yF + 62, zc, 10, true);
+      else if (model === 'suv') parts += this.cabin(W - 4, yF + 20, yF + 30, yF + 70, yF + 73, zc, 12, true);
+      else parts += this.cabin(W - 4, yF + 20, yF + 29, yF + 40, yF + 44, zc, 11, true) +
         `<i class="c3f c3-bed" style="left:${-W / 2 + 3}px;top:${yF + 46}px;width:${W - 6}px;height:${L - 49}px;transform:translateZ(${zc + 0.3}px)"></i>` +
         this.box(-W / 2 + 1.5, yF + 46 + (L - 49) / 2, zc, 3, L - 49, 5, 'c3-bd') + this.box(W / 2 - 1.5, yF + 46 + (L - 49) / 2, zc, 3, L - 49, 5, 'c3-bd') +
         this.box(0, L / 2 - 2, zc, W - 3, 3, 5, 'c3-bd');
+      beam = '<i class="c3-beam"></i>';
+    } else if (st === 'bike') {
+      parts = this.box(0, -17, 0, 4, 14, 13, 'c3-wh') + this.box(0, 17, 0, 4, 14, 13, 'c3-wh') +
+        this.box(0, 0, 6, 9, 30, 7, 'c3-bd', { rear: '<b class="tl c"></b>', front: '<b class="hl c"></b>' }) +
+        this.box(0, 7, 13, 8, 11, 2, 'c3-seat') + this.box(0, -11, 13, 22, 3, 3, 'c3-bar') +
+        this.box(0, 5, 15, 11, 8, 13, 'c3-rider') + this.box(0, 4, 28, 8, 8, 8, 'c3-helmet');
+      beam = '<i class="c3-beam narrow"></i>';
+      ground = '<i class="c3-shadow bike"></i>';
+    } else if (st === 'arrow') {
+      parts = this.slabShape(36, 42, 7, 'polygon(50% 0, 100% 100%, 50% 76%, 0 100%)', 'c3-arrow');
+      ground = '<i class="c3-shadow arrow"></i>';
+    } else if (st === 'dot') {
+      cone = '<i class="c3-cone"></i>';
+      bb = '<div class="c3-ball"></div>';
+      ground = '<i class="c3-shadow dot"></i>';
+    } else {                       // walking person
+      cone = '<i class="c3-cone"></i>';
+      bb = `<svg class="c3-walker" viewBox="0 0 30 56" width="30" height="56">
+        <circle cx="15" cy="7" r="6" fill="#ffd8a8" stroke="#fff" stroke-width="1.5"/>
+        <path d="M9 16 Q15 13 21 16 L22 33 L8 33 Z" fill="${col[1]}" stroke="#fff" stroke-width="1.5"/>
+        <path d="M10 33 L8 53 M20 33 L22 53" stroke="${col[2]}" stroke-width="5" stroke-linecap="round"/>
+        <path d="M9 18 L4 30 M21 18 L26 30" stroke="${col[1]}" stroke-width="4" stroke-linecap="round"/></svg>`;
+      ground = '<i class="c3-shadow dot"></i>';
     }
-    this.el.innerHTML = `<div class="c3"><div class="c3-rot">
-      <i class="c3-beam"></i><i class="c3-shadow"></i>
-      ${wheel(-W / 2 + 3, -L / 2 + 14)}${wheel(W / 2 - 3, -L / 2 + 14)}${wheel(-W / 2 + 3, L / 2 - 14)}${wheel(W / 2 - 3, L / 2 - 14)}
-      ${body}${top}
-    </div></div>`;
+    this.el.innerHTML = `<div class="c3"><i class="c3-pulse"></i><div class="c3-rot">${beam}${ground}${cone}<div class="c3-lean">${parts}</div></div>` +
+      (bb ? `<div class="c3-bb">${bb}</div>` : '') + '</div>';
     this.car = this.el.firstElementChild;
+    this.rot = this.car.querySelector('.c3-rot'); this.lean = this.car.querySelector('.c3-lean'); this.bbEl = this.car.querySelector('.c3-bb');
+    this.el.className = 'st-' + st;
   },
   rebuild() { this.el = null; this.build(); this.update(); },
   active() {
-    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map && ['car', 'pickup', 'suv'].includes(S.settings.meStyle || 'car'));
+    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map);
   },
   /** Size follows the zoom (bigger close up, smaller zoomed out), within sensible limits. */
   scale() {
@@ -371,17 +404,42 @@ const Car3D = {
   },
   update() {
     const sc = this.scale();
-    const mi = document.querySelector('.me'); if (mi) mi.style.setProperty('--mes', sc.toFixed(3));   // flat marker too
-    if (!this.el) this.build(); if (!this.el) return;
+    const mi = document.querySelector('.me');
+    if (mi) {
+      mi.style.setProperty('--mes', sc.toFixed(3));                                         // flat marker too
+      mi.classList.toggle('stopped', !!S.pos && !(S.pos.speed > 0.4));
+    }
+    if (!this.el || this.style !== (ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car')) this.build();
+    if (!this.el) return;
     const on = this.active();
     this.el.style.display = on ? 'block' : 'none';
     document.body.classList.toggle('car3d-on', on);
     if (!on) return;
     const m = MapView.map, p = m.latLngToContainerPoint([S.pos.lat, S.pos.lon]);
     this.car.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
-    const hd = (MapView._lastHd || S.heading || 0) - MapView.screenRot();
+    const heading = MapView._lastHd != null ? MapView._lastHd : (S.heading || 0);
+    const hd = heading - MapView.screenRot();
     const s3 = this.scale3d().toFixed(3);
-    this.car.firstElementChild.style.transform = `rotateZ(${hd.toFixed(1)}deg) scale3d(${s3}, ${s3}, ${s3})`;
+    this.rot.style.transform = `rotateZ(${hd.toFixed(1)}deg) scale3d(${s3}, ${s3}, ${s3})`;
+    // standing pieces (ball, walker) face the camera: undo the map's tilt
+    if (this.bbEl) {
+      const tilt = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tilt')) || 58;
+      this.bbEl.style.transform = `translateZ(1px) rotateX(${-tilt}deg) scale(${(this.scale3d() * 1.5).toFixed(3)})`;
+    }
+    // pulse ring when standing still
+    const stopped = !(S.pos.speed > 0.4);
+    this.car.classList.toggle('stopped', stopped);
+    this.car.style.setProperty('--ps', s3);
+    // lean into turns (vehicles): roll by how fast the heading is changing
+    const now = Date.now();
+    if (this._ph != null && now > this._pt) {
+      let d = ((heading - this._ph + 540) % 360) - 180;
+      const rate = d / ((now - this._pt) / 1000);                       // deg/s
+      const want = stopped ? 0 : Math.max(-9, Math.min(9, rate * 0.35));
+      this._lean = (this._lean || 0) * 0.6 + want * 0.4;
+    }
+    if (now - (this._pt || 0) > 250) { this._ph = heading; this._pt = now; }
+    if (this.lean) this.lean.style.transform = `rotateY(${(this._lean || 0).toFixed(1)}deg)`;
   }
 };
 

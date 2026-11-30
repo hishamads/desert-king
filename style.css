@@ -580,3 +580,37 @@ html.night .me-pick button.on { background: #18335c; color: #8ab4f8; }
 
 /* marker size follows the zoom (set by Car3D.update → --mes) */
 .me { transform: scale(var(--mes, 1)); transform-origin: 35px 35px; transition: transform .25s; }
+
+/* ===== 3D markers: arrow, ball, walker, motorbike; pulse; lean ===== */
+#car3d .c3-lean { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; transition: transform .4s ease-out; }
+#car3d .c3-arrow.wall { background: var(--c3); }
+#car3d .c3-arrow.rim  { background: #fff; }
+#car3d .c3-arrow.top  { background: linear-gradient(160deg, var(--c1), var(--c2) 70%); }
+#car3d .c3-bb { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; transform-style: preserve-3d; }
+#car3d .c3-ball { position: absolute; left: -12px; top: -24px; width: 24px; height: 24px; border-radius: 50%; box-sizing: border-box;
+  border: 3px solid #fff; background: radial-gradient(circle at 35% 30%, #ffffff 0 10%, var(--c1) 35%, var(--c3) 100%); box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+#car3d .c3-walker { position: absolute; left: -15px; top: -56px; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
+#car3d .c3-cone { left: -26px; top: -60px; width: 52px; height: 60px; transform: translateZ(.4px);
+  background: radial-gradient(ellipse at 50% 100%, rgba(66,133,244,.55), rgba(66,133,244,0) 70%);
+  clip-path: polygon(50% 100%, 100% 0, 0 0); -webkit-clip-path: polygon(50% 100%, 100% 0, 0 0); }
+#car3d .c3-shadow.dot   { left: -12px; top: -12px; width: 24px; height: 24px; border-radius: 50%; }
+#car3d .c3-shadow.arrow { left: -18px; top: -20px; width: 36px; height: 42px; border-radius: 40%; }
+#car3d .c3-shadow.bike  { left: -9px; top: -26px; width: 18px; height: 52px; border-radius: 9px; }
+#car3d .c3-beam.narrow  { left: -22px; top: -150px; width: 44px; height: 120px; }
+#car3d .c3-bd .tl.c { left: 50%; margin-left: -3px; width: 6px; } #car3d .c3-bd .hl.c { left: 50%; margin-left: -3px; width: 6px; }
+#car3d .c3-seat.top, #car3d .c3-seat { background: #222; }
+#car3d .c3-bar { background: #333; }
+#car3d .c3-rider { background: linear-gradient(var(--c2), var(--c3)); }
+#car3d .c3-rider.top { background: var(--c2); }
+#car3d .c3-helmet { background: #e9ecef; }
+#car3d .c3-helmet.top { background: radial-gradient(circle at 40% 35%, #fff, #ced4da); border-radius: 3px; }
+#car3d .c3-helmet.front { background: #1d2a3f; }
+/* pulse ring on the ground when standing still (all marker shapes) */
+#car3d .c3-pulse { position: absolute; display: none; left: -26px; top: -26px; width: 52px; height: 52px; border-radius: 50%;
+  border: 3px solid rgba(66,133,244,.8); background: rgba(66,133,244,.18); transform: scale(var(--ps, .6)); }
+#car3d .c3.stopped .c3-pulse { display: block; animation: c3pulse 2s ease-out infinite; }
+@keyframes c3pulse { 0% { transform: scale(calc(var(--ps, .6) * .6)); opacity: .9; } 100% { transform: scale(calc(var(--ps, .6) * 2.2)); opacity: 0; } }
+/* flat view: same pulse around the marker when standing still */
+.me.stopped::before { content: ''; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+  border: 2px solid rgba(66,133,244,.8); background: rgba(66,133,244,.15); animation: mepulse 2s ease-out infinite; pointer-events: none; }
+@keyframes mepulse { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.3); opacity: 0; } }
