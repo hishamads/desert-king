@@ -206,6 +206,8 @@
       <button class="btn" id="pl-photo" data-act="pl-photo" hidden>📷 إضافة صورة</button>
       <button class="btn btn-danger" id="pl-photo-del" data-act="pl-photo-del" hidden>حذف الصورة</button>
       <input id="pl-photo-in" type="file" accept="image/*" capture="environment" hidden>
+      <button class="btn net-only share-only" data-act="pl-send">📤 إرسال لأجهزتي</button>
+      <button class="btn net-only no-apk" data-act="pl-wa">💬 واتساب</button>
       <button class="btn" data-act="pl-share">↗ مشاركة</button>
       <button class="btn" data-act="pl-copy">نسخ الإحداثيات</button>
     </div>
@@ -406,6 +408,17 @@
       <button class="btn btn-block" type="button" id="btn-poi-tour">⬇ تنزيل الفنادق والمجمعات التجارية والأماكن السياحية (اختياري)</button>
       <button class="btn btn-block" type="button" id="btn-poi-update">🔄 تحديث الأماكن الآن</button>
       <p class="hint">لا يحدث أي تحديث تلقائي — فقط عند الضغط على الزر، ويعمل في الخلفية.</p>
+    </div>
+
+    <div class="menu-group">
+      <h3>📥 مشاركة المواقع بين أجهزتك</h3>
+      <p class="hint">من الجوال إلى السيارة والعكس: اكتب نفس «اسم القناة» في كل أجهزتك، ثم من بطاقة أي مكان اضغط «📤 إرسال لأجهزتي». المواقع المستلمة تظهر في «استكشاف» ← «📥 مشتركة». يلزم إنترنت للإرسال والاستقبال؛ الرسالة تبقى على الخادم 12 ساعة، والتطبيق يحفظ ما يصله 30 يوماً.</p>
+      <label class="fld">اسم القناة (سرّي — مثل كلمة مرور)
+        <input id="set-chan" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="dk-…">
+      </label>
+      <button class="btn btn-block" type="button" data-act="share-new">🔑 إنشاء قناة جديدة</button>
+      <button class="btn btn-block share-only" type="button" data-act="share-copy">📋 نسخ اسم القناة</button>
+      <button class="btn btn-block share-only net-only" type="button" data-act="share-poll">📥 استقبال المواقع المشتركة الآن</button>
     </div>
 
     <div class="menu-group">

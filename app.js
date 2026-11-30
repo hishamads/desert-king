@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.5.3';
+const APP_VERSION = '3.6.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1056,7 +1056,9 @@ function parsePair(str) {
   let s = String(str).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').trim();
   try { s = decodeURIComponent(s); } catch (e) {}
   const ok = (lat, lon) => (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) ? { lat, lon } : null;
-  let m = s.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) ||
+  let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ||                 // Google: the place's own pin
+          s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||
+          s.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) ||
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (m) return ok(parseFloat(m[1]), parseFloat(m[2]));
   const dms = [...s.matchAll(/(\d+)\s*°\s*(\d+)\s*['′]\s*([\d.]+)\s*(?:"|″|'')?\s*([NSEWnsew])/g)];
@@ -3959,8 +3961,14 @@ const Place = {
     for (const [k, re] of rules) if (CATS[k] && re.test(t)) return k;
     return null;
   },
+  whatsapp() {
+    const i = this.info();
+    const text = `${i.name || 'موقع'}\n${Share.gmaps(i.lat, i.lon)}`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  },
+  sendMine() { const i = this.info(); Share.send({ name: i.name || 'موقع', lat: i.lat, lon: i.lon }); },
   share() {
-    const i = this.info(), url = `https://maps.google.com/?q=${i.lat.toFixed(6)},${i.lon.toFixed(6)}`;
+    const i = this.info(), url = Share.gmaps(i.lat, i.lon);
     const text = `${i.name || 'موقع'}\n${url}`;
     if (navigator.share) navigator.share({ title: i.name || 'موقع', text, url }).catch(() => {});
     else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => UI.toast('تم نسخ رابط الموقع'), () => UI.toast(url));
@@ -4843,7 +4851,11 @@ const Search = {
 
     // 1. Coordinates or a Google-Maps link.
     const pair = parsePair(q);
-    if (pair) out.push({ name: `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, lat: pair.lat, lon: pair.lon, icon: '🎯', label: 'إحداثيات', type: 'coord' });
+    if (pair) {
+      let pn = ''; try { const m = q.match(/\/maps\/place\/([^/@?]+)/); if (m) pn = decodeURIComponent(m[1]).replace(/\+/g, ' '); } catch (e) {}
+      const isLink = /google\.[a-z.]+\/maps|maps\.google\./i.test(q);
+      out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isLink ? 'رابط جوجل ماب' : 'إحداثيات', type: 'coord' });
+    }
 
     const toks = qn.split(' ');
     const match = n => toks.every(t => n.includes(t));
@@ -5028,6 +5040,15 @@ const Search = {
   async fetchOnline(q) {
     q = (q || '').trim();
     if (/^[A-Za-z]{4}\s?\d{4}$/.test(q) && (S.settings.natKey || DEFAULT_NAT_KEY)) return this.fetchShort(q.replace(/\s/g, '').toUpperCase());
+    if (/(maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/i.test(q) && navigator.onLine !== false) {     // short Google Maps link
+      const url = (q.match(/https?:\/\/\S+/) || ['https://' + q])[0];
+      this.onlineBusy = true; this.render();
+      const p = await Share.resolveShort(url);
+      if ($('#srch-q').value.trim() !== q) return;
+      this.online = p ? [{ name: p.name || 'موقع من رابط جوجل ماب', sub: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, icon: '🎯', label: 'رابط جوجل ماب', type: 'coord' }]
+                      : [{ name: 'تعذّر قراءة الرابط', sub: 'افتحه في جوجل ماب ثم انسخ الرابط الكامل', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }];
+      this.onlineQ = q; this.onlineBusy = false; this.render(); return;
+    }
     if (q.length < 2 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
     if (q === this.onlineQ && this.online.length) return;
     const seq = (this._seq = (this._seq || 0) + 1);
@@ -5092,7 +5113,7 @@ const Search = {
    *  with cities/towns lifted and the online service's own order respected. ---- */
   score(r, qn) {
     if (r.type === 'coord') return -1e9;
-    if (r.type === 'nokey') return -1e8;
+    if (r.type === 'nokey' || r.type === 'msg') return -1e8;
     const n = normAr(r.name || '');
     let rel = n === qn ? 0 : n.startsWith(qn) ? 1 : (' ' + n).includes(' ' + qn) ? 2 : qn.split(' ').every(t => n.includes(t)) ? 3 : 5;
     if (r.type === 'wp' || r.type === 'trk') rel -= 1.5;                        // your own places first
@@ -5166,6 +5187,7 @@ const Search = {
   pick(k) {
     const r = this.results && this.results[k];
     if (!r) return;
+    if (r.type === 'msg') return;
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
     this.remember(r);
     setFollow(false);
@@ -5426,6 +5448,126 @@ function meMarkerHtml() {
   return `<div class="me me-${st} no-heading"><div class="me-cone"></div><div class="me-ic"${turn}>${svg}</div></div>`;
 }
 
+/* =========================================================================
+ * Sharing places between your devices (phone ⇄ car) through a free message
+ * channel (ntfy.sh): a long secret channel name typed once on each device. The
+ * server keeps a message 12 hours; each app keeps what it received for 30 days.
+ * Links are in Google Maps format. Internet needed only to send / receive.
+ * ========================================================================= */
+const Share = {
+  HOST: 'https://ntfy.sh/',
+  chan() { return (S.settings.shareChan || '').trim(); },
+  dev() { let d = ''; try { d = localStorage.getItem('devId'); if (!d) { d = Math.random().toString(36).slice(2, 10); localStorage.setItem('devId', d); } } catch (e) {} return d; },
+  devName() { return window.AndroidApp ? 'السيارة / الأندرويد' : /iPhone|iPad/.test(navigator.userAgent) ? 'الآيفون' : /Android/.test(navigator.userAgent) ? 'جوال أندرويد' : 'المتصفح'; },
+  gmaps(lat, lon) { return `https://www.google.com/maps/search/?api=1&query=${(+lat).toFixed(6)},${(+lon).toFixed(6)}`; },
+  list() { try { return JSON.parse(localStorage.getItem('inbox') || '[]'); } catch (e) { return []; } },
+  saveList(l) {
+    const cut = Date.now() - 30 * 864e5;
+    try { localStorage.setItem('inbox', JSON.stringify(l.filter(x => x.t > cut).slice(0, 100))); } catch (e) {}
+  },
+  ago(t) {
+    const m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'الآن' : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : `قبل ${Math.round(m / 1440)} يوم`;
+  },
+  newChannel() {
+    const a = new Uint8Array(12); crypto.getRandomValues(a);
+    const c = 'dk-' + Array.from(a, b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+    if (this.chan() && !confirm('إنشاء قناة جديدة؟ يجب كتابتها في أجهزتك الأخرى أيضاً.')) return;
+    S.settings.shareChan = c; saveSettings(); this.syncUI();
+    UI.toast('قناة جديدة: ' + c + ' — اكتبها في الجهاز الآخر', 7000);
+  },
+  copyChannel() {
+    const c = this.chan(); if (!c) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(c).then(() => UI.toast('تم نسخ اسم القناة'), () => UI.toast(c, 6000)); else UI.toast(c, 6000);
+  },
+  async send(p) {
+    const c = this.chan();
+    if (!c) { UI.toast('أنشئ قناة المشاركة أولاً من ⚙️ الإعدادات «مشاركة المواقع بين أجهزتك»', 6000); return; }
+    if (navigator.onLine === false) { UI.toast('الإرسال يحتاج إنترنت'); return; }
+    const msg = { k: 'dk1', name: p.name, lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6), url: this.gmaps(p.lat, p.lon), from: this.devName(), dev: this.dev() };
+    try {
+      const r = await fetch(this.HOST + encodeURIComponent(c), { method: 'POST', body: JSON.stringify(msg) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json().catch(() => ({}));
+      const l = this.list(); l.unshift(Object.assign({ id: j.id || ('m' + Date.now()), t: Date.now(), mine: true }, msg)); this.saveList(l);
+      UI.toast('📤 أُرسل «' + p.name + '» إلى أجهزتك', 3500);
+    } catch (e) { UI.toast('تعذّر الإرسال — حاول لاحقاً'); }
+  },
+  async poll(manual) {
+    const c = this.chan(); if (!c || navigator.onLine === false || this._busy) { if (manual && !c) UI.toast('اكتب اسم القناة أولاً'); return; }
+    this._busy = true;
+    try {
+      let since = '12h'; try { since = localStorage.getItem('inboxSince') || '12h'; } catch (e) {}
+      const r = await fetch(this.HOST + encodeURIComponent(c) + '/json?poll=1&since=' + encodeURIComponent(since));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const lines = (await r.text()).split('\n').filter(Boolean);
+      const l = this.list(); let added = 0, last = null;
+      for (const ln of lines) {
+        let ev; try { ev = JSON.parse(ln); } catch (e) { continue; }
+        if (ev.event !== 'message') continue;
+        last = ev.id;
+        let m; try { m = JSON.parse(ev.message); } catch (e) { continue; }
+        if (!m || m.k !== 'dk1' || !isFinite(m.lat) || !isFinite(m.lon)) continue;
+        if (l.some(x => x.id === ev.id)) continue;
+        if (m.dev === this.dev()) continue;                          // my own message coming back
+        l.unshift({ id: ev.id, t: (ev.time || 0) * 1000 || Date.now(), name: m.name || 'موقع', lat: m.lat, lon: m.lon, url: m.url, from: m.from || '' });
+        added++;
+      }
+      if (last) try { localStorage.setItem('inboxSince', last); } catch (e) {}
+      l.sort((a, b) => b.t - a.t); this.saveList(l);
+      if (added) {
+        const n = l[0];
+        UI.toast(added === 1 ? `📥 وصل موقع من ${n.from || 'جهاز آخر'}: ${n.name} — في «استكشاف» ← مشتركة` : `📥 وصل ${added} مواقع — في «استكشاف» ← مشتركة`, 7000);
+        if (typeof Explore !== 'undefined' && UI._openSheet && UI._openSheet.id === 'sheet-explore') Explore.render();
+      } else if (manual) UI.toast('لا توجد مواقع جديدة');
+    } catch (e) { if (manual) UI.toast('تعذّر الاستقبال — حاول لاحقاً'); }
+    this._busy = false;
+  },
+  start() {
+    this.syncUI();
+    const tick = () => { if (this.chan() && navigator.onLine !== false && document.visibilityState !== 'hidden') this.poll(false); };
+    setTimeout(tick, 4000); setInterval(tick, 60000);
+    addEventListener('online', tick);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+    const inp = $('#set-chan');
+    if (inp) inp.addEventListener('change', () => { S.settings.shareChan = inp.value.trim(); saveSettings(); try { localStorage.removeItem('inboxSince'); } catch (e) {} this.syncUI(); tick(); });
+    addEventListener('online', () => this.syncUI()); addEventListener('offline', () => this.syncUI());
+  },
+  /** Buttons that need internet show only when online. */
+  syncUI() {
+    const on = navigator.onLine !== false, c = this.chan();
+    const inp = $('#set-chan'); if (inp && document.activeElement !== inp) inp.value = c;
+    document.body.classList.toggle('net-on', on);
+    document.body.classList.toggle('share-on', !!c);
+  },
+  /** maps.app.goo.gl / goo.gl/maps short links → coordinates (needs internet). */
+  async resolveShort(url) {
+    const find = t => {
+      if (!t) return null;
+      const p = parsePair(t); if (p) return p;
+      const m = String(t).match(/center=(-?\d+\.\d+)%2C(-?\d+\.\d+)/) || String(t).match(/\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]/);
+      return m ? { lat: +m[1], lon: +m[2] } : null;
+    };
+    const nameOf = t => { const m = String(t || '').match(/\/maps\/place\/([^/@?]+)/); try { return m ? decodeURIComponent(m[1]).replace(/\+/g, ' ') : ''; } catch (e) { return ''; } };
+    try {
+      if (window.AndroidApp && AndroidApp.httpGet) {                    // the app: fetch natively
+        const r = await new Promise(res => {
+          const id = 'r' + Date.now(); const map = window.__httpWait || (window.__httpWait = {});
+          window.__nativeHttp = window.__nativeHttp || ((i, st, body) => { const f = map[i]; delete map[i]; if (f) f(st, body); });
+          map[id] = (st, body) => res(body); setTimeout(() => res(null), 12000); AndroidApp.httpGet(id, url, '');
+        });
+        const p = find(r); if (p) return Object.assign(p, { name: nameOf(r) });
+      }
+      const r = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(url));
+      const j = await r.json();
+      const fin = j && j.status && j.status.url;
+      const p = find(fin) || find(j && j.contents);
+      if (p) return Object.assign(p, { name: nameOf(fin) || nameOf(j.contents) });
+    } catch (e) {}
+    return null;
+  }
+};
+
 /* «استكشاف» — nearby places around you (or the map centre without GPS), nearest first:
  * fuel, hospitals, health centres, clinics, pharmacies, shops, cafes and your saved places. */
 const Explore = {
@@ -5442,11 +5584,21 @@ const Explore = {
   render() {
     const kinds = Object.keys(POI_KINDS).filter(k => Poi.has(k));
     const chip = (k, t) => `<button type="button" class="chip${this.kind === k ? ' on' : ''}" data-act="ex-kind" data-k="${k}">${t}</button>`;
-    $('#ex-chips').innerHTML = chip('all', 'الكل') + chip('saved', '⭐ محفوظاتي') + kinds.map(k => chip(k, POI_KINDS[k].icon + ' ' + POI_KINDS[k].plural)).join('');
+    $('#ex-chips').innerHTML = chip('all', 'الكل') + chip('saved', '⭐ محفوظاتي') + (Share.list().length ? chip('shared', '📥 مشتركة') : '') + kinds.map(k => chip(k, POI_KINDS[k].icon + ' ' + POI_KINDS[k].plural)).join('');
     const f = this.from(); const list = $('#ex-list');
     if (!f) { list.innerHTML = '<p class="muted">بانتظار الخريطة…</p>'; return; }
     $('#ex-from').textContent = f.txt;
     let items = [];
+    if (this.kind === 'shared') {
+      const L0 = Share.list();
+      items = L0.map(x => ({ name: x.name, icon: x.mine ? '📤' : '📥', label: (x.mine ? 'أرسلته · ' : 'من ' + (x.from || 'جهاز آخر') + ' · ') + Share.ago(x.t), lat: x.lat, lon: x.lon, d: haversine(f.lat, f.lon, x.lat, x.lon), shared: x }));
+      this.items = items;
+      list.innerHTML = items.length ? items.map((it, i) => `<button type="button" class="list-item ex-item" data-act="ex-go" data-i="${i}"><span class="ex-ic">${it.icon}</span>
+        <span class="ex-tx"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(it.label)}</small></span><span class="ex-d"><b class="ltr">${fmtDist(it.d)}</b><small>${cardinal(bearing(f.lat, f.lon, it.lat, it.lon))}</small></span></button>`).join('')
+        : '<p class="muted" style="padding:12px">لا توجد مواقع مشتركة بعد.</p>';
+      $('#ex-from').textContent = 'الأحدث أولاً — المسافة ' + f.txt.replace(/^من /, 'من ');
+      return;
+    }
     if (this.kind === 'all' || this.kind === 'saved')
       for (const w of S.waypoints) { const c = CATS[w.cat] || CATS.other; items.push({ name: w.name, icon: c.icon, label: c.label, lat: w.lat, lon: w.lon, w, d: haversine(f.lat, f.lon, w.lat, w.lon) }); }
     if (this.kind !== 'saved') {
@@ -5470,7 +5622,9 @@ const Explore = {
     const it = this.items[i]; if (!it) return;
     UI.closeSheet();
     if (S.view === 'map' && MapView.map) { setFollow(false); MapView.map.setView([it.lat, it.lon], Math.max(MapView.map.getZoom(), 15)); }
-    if (it.w) Place.openWp(it.w); else Poi.open(it.k, it.p);
+    if (it.w) Place.openWp(it.w);
+    else if (it.shared) Place.openNamed({ lat: it.lat, lon: it.lon, name: it.name, icon: it.icon, label: it.label });
+    else Poi.open(it.k, it.p);
   }
 };
 
@@ -5616,6 +5770,11 @@ const Actions = {
   'pl-save'() { Place.save(); },
   'pl-copy'() { Place.copy(); },
   'pl-share'() { Place.share(); },
+  'pl-wa'() { Place.whatsapp(); },
+  'pl-send'() { Place.sendMine(); },
+  'share-new'() { Share.newChannel(); },
+  'share-poll'() { Share.poll(true); },
+  'share-copy'() { Share.copyChannel(); },
   'wp-cat'(el) { Waypoints.selectCat(el.dataset.cat); },
   'wp-guide'(el) {
     const w = findWp(el.dataset.id);
@@ -6137,6 +6296,8 @@ async function boot() {
       sv.textContent = 'الإصدار ' + APP_VERSION + (av && av !== APP_VERSION ? ' (التطبيق ' + av + ')' : '') + (window.AndroidApp ? ' · أندرويد' : ''); } }
   registerSW();
   ApkUpdate.auto();
+  if (window.AndroidApp) document.body.classList.add('apk');
+  Share.start();
   Vector.refreshUI();
 
   // First run (or storage was wiped): add the bundled camping sites automatically.

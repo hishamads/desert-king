@@ -639,3 +639,6 @@ html.night .srch-chips .chip { background: #1f2630; color: #e6e6e6; }
 .srch-d { flex: none; text-align: center; padding: 0 6px; font-size: 12px; }
 .srch-d b, .srch-d small { display: block; }
 .srch-d small { color: var(--muted, #6c757d); }
+
+/* ===== sharing: buttons that need internet / a channel ===== */
+body:not(.net-on) .net-only, body:not(.share-on) .share-only, body.apk .no-apk { display: none !important; }
