@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.6.2';
+const APP_VERSION = '3.6.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -5522,8 +5522,8 @@ const Share = {
         if (!m || m.k !== 'dk1') continue;
         if (l.some(x => x.id === ev.id)) continue;
         if (m.dev === this.dev()) continue;                          // my own message coming back
-        if ((!isFinite(m.lat) || !isFinite(m.lon)) && m.url) {       // a raw link: read it here
-          const p = await this.resolveShort(m.url);
+        if ((!isFinite(m.lat) || !isFinite(m.lon)) && m.url) {       // a raw link: read it here (a full Google link needs no internet)
+          const p = parsePair(m.url) || await this.resolveShort(m.url);
           if (p) { m.lat = p.lat; m.lon = p.lon; if (p.name) m.name = p.name; }
           else { m.lat = null; m.lon = null; m.name = 'رابط لم يُقرأ — اضغط لفتحه'; }
         }
