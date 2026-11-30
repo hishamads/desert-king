@@ -32,7 +32,8 @@
      "p": "roads.bin",
      "s": 6945535
     }
-   ]
+   ],
+   "mapDefault": false
   },
   {
    "cc": "kw",
@@ -66,7 +67,8 @@
      "p": "roads.bin",
      "s": 1550589
     }
-   ]
+   ],
+   "mapDefault": false
   },
   {
    "cc": "qa",
@@ -100,7 +102,8 @@
      "p": "roads.bin",
      "s": 1809308
     }
-   ]
+   ],
+   "mapDefault": false
   },
   {
    "cc": "om",
@@ -134,7 +137,36 @@
      "p": "roads.bin",
      "s": 9165096
     }
-   ]
+   ],
+   "mapDefault": false
+  },
+  {
+   "cc": "bh",
+   "name": "البحرين",
+   "en": "Bahrain",
+   "bbox": [
+    50.3,
+    25.5,
+    50.9,
+    26.4
+   ],
+   "v": "bdfe519c11ff",
+   "size": 794095,
+   "files": [
+    {
+     "p": "search.json",
+     "s": 68419
+    },
+    {
+     "p": "pois.json",
+     "s": 85550
+    },
+    {
+     "p": "roads.bin",
+     "s": 640126
+    }
+   ],
+   "mapDefault": true
   }
  ]
 }
