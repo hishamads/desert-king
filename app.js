@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.6.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -5046,7 +5046,7 @@ const Search = {
       const p = await Share.resolveShort(url);
       if ($('#srch-q').value.trim() !== q) return;
       this.online = p ? [{ name: p.name || 'موقع من رابط جوجل ماب', sub: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, icon: '🎯', label: 'رابط جوجل ماب', type: 'coord' }]
-                      : [{ name: 'تعذّر قراءة الرابط', sub: 'افتحه في جوجل ماب ثم انسخ الرابط الكامل', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }];
+                      : [{ name: 'تعذّر قراءة الرابط المختصر', sub: 'افتحه في جوجل ماب، ثم اضغط على الدبوس وانسخ الإحداثيات (مثل 24.7136, 46.6753) والصقها هنا', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }];
       this.onlineQ = q; this.onlineBusy = false; this.render(); return;
     }
     if (q.length < 2 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
@@ -5540,31 +5540,56 @@ const Share = {
     document.body.classList.toggle('net-on', on);
     document.body.classList.toggle('share-on', !!c);
   },
-  /** maps.app.goo.gl / goo.gl/maps short links → coordinates (needs internet). */
+  /** maps.app.goo.gl / goo.gl/maps short links → coordinates (needs internet). The page
+   *  can't be read straight from the browser, so several free relays are asked at once and
+   *  the first that yields coordinates wins (10 s limit). The Android app reads it natively. */
   async resolveShort(url) {
     const find = t => {
       if (!t) return null;
-      const p = parsePair(t); if (p) return p;
-      const m = String(t).match(/center=(-?\d+\.\d+)%2C(-?\d+\.\d+)/) || String(t).match(/\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]/);
-      return m ? { lat: +m[1], lon: +m[2] } : null;
+      t = String(t);
+      let p = null;
+      try { p = parsePair(t.length > 3000 ? t.slice(0, 3000) : t); } catch (e) {}
+      if (p) return p;
+      let m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/@(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})/)
+           || t.match(/center=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)/) || t.match(/[?&;]ll=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)/)
+           || t.match(/\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]/);
+      if (m) return { lat: +m[1], lon: +m[2] };
+      m = t.match(/APP_INITIALIZATION_STATE=\[\[\[(-?[\d.e]+),(-?\d+\.\d+),(-?\d+\.\d+)\]/);      // [scale, lon, lat]
+      if (m) return { lat: +m[3], lon: +m[2] };
+      return null;
     };
-    const nameOf = t => { const m = String(t || '').match(/\/maps\/place\/([^/@?]+)/); try { return m ? decodeURIComponent(m[1]).replace(/\+/g, ' ') : ''; } catch (e) { return ''; } };
-    try {
-      if (window.AndroidApp && AndroidApp.httpGet) {                    // the app: fetch natively
-        const r = await new Promise(res => {
+    const nameOf = t => { const m = String(t || '').match(/\/maps\/place\/([^/@?"]+)/); try { return m ? decodeURIComponent(m[1]).replace(/\+/g, ' ') : ''; } catch (e) { return ''; } };
+    const withName = (p, ...src) => p ? Object.assign(p, { name: src.map(nameOf).find(Boolean) || '' }) : null;
+    if (window.AndroidApp && AndroidApp.httpGet) {                    // the Android app: fetch natively
+      try {
+        const body = await new Promise(res => {
           const id = 'r' + Date.now(); const map = window.__httpWait || (window.__httpWait = {});
-          window.__nativeHttp = window.__nativeHttp || ((i, st, body) => { const f = map[i]; delete map[i]; if (f) f(st, body); });
-          map[id] = (st, body) => res(body); setTimeout(() => res(null), 12000); AndroidApp.httpGet(id, url, '');
+          window.__nativeHttp = window.__nativeHttp || ((i, st, b) => { const f = map[i]; delete map[i]; if (f) f(st, b); });
+          map[id] = (st, b) => res(b); setTimeout(() => res(null), 12000); AndroidApp.httpGet(id, url, '');
         });
-        const p = find(r); if (p) return Object.assign(p, { name: nameOf(r) });
-      }
-      const r = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(url));
-      const j = await r.json();
-      const fin = j && j.status && j.status.url;
-      const p = find(fin) || find(j && j.contents);
-      if (p) return Object.assign(p, { name: nameOf(fin) || nameOf(j.contents) });
-    } catch (e) {}
-    return null;
+        const p = withName(find(body), body); if (p) return p;
+      } catch (e) {}
+    }
+    const enc = encodeURIComponent(url);
+    const get = async (u, json) => {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 10000);
+      try {
+        const r = await fetch(u, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (json) { const j = await r.json(); const fin = j && j.status && j.status.url; const p = withName(find(fin) || find(j && j.contents), fin, j && j.contents); if (!p) throw new Error('none'); return p; }
+        const t = await r.text(); const p = withName(find(r.url !== u ? r.url : '') || find(t), t); if (!p) throw new Error('none'); return p;
+      } finally { clearTimeout(to); }
+    };
+    const tries = [
+      get('https://api.allorigins.win/get?url=' + enc, true),
+      get('https://api.codetabs.com/v1/proxy/?quest=' + enc, false),
+      get('https://corsproxy.io/?url=' + enc, false),
+      get('https://api.allorigins.win/raw?url=' + enc, false)
+    ];
+    return new Promise(res => {                                       // first success wins; null if all fail
+      let left = tries.length;
+      tries.forEach(pr => pr.then(p => res(p), () => { if (--left === 0) res(null); }));
+      setTimeout(() => res(null), 11000);
+    });
   }
 };
 
