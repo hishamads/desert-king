@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.4.2';
+const APP_VERSION = '3.4.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -3111,6 +3111,9 @@ const MapView = {
     const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
     if (now - z.last < pace[0]) return;
     let tz = z.fast ? Math.max(14.5, z.base - 1) : z.base;
+    // Sharp turn ahead (corner of 120° or tighter) or two turns close together, at under
+    // 40 km/h: one level closer until you are through it, then back to your zoom.
+    if (Math.min(z.sp, kmh) < 40 && this.tightTurnAhead()) tz = Math.min(18.5, z.base + 1);
     tz = Math.min(tz, this.map.getMaxZoom());
     const cur = this.map.getZoom(), diff = tz - cur;
     if (Math.abs(diff) < 0.2) return;
@@ -3119,6 +3122,34 @@ const MapView = {
     // zoom around your position so it stays where it is on the screen (low in 3D)
     this.map.setZoomAround(L.latLng(S.pos.lat, S.pos.lon), nz, { animate: true });
     setTimeout(() => { z.busy = false; }, 1200);
+  },
+
+  /** Point on the planned path at distance `a` (m) from its start. */
+  pathAt(a) {
+    const t = S.target, cum = t.cum, pts = t.pts;
+    a = Math.max(0, Math.min(a, cum[cum.length - 1]));
+    let lo = 0, hi = cum.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= a) lo = mid; else hi = mid; }
+    const f = cum[hi] > cum[lo] ? (a - cum[lo]) / (cum[hi] - cum[lo]) : 0;
+    return [pts[lo][0] + f * (pts[hi][0] - pts[lo][0]), pts[lo][1] + f * (pts[hi][1] - pts[lo][1])];
+  },
+  /** How much the path turns at distance `a`: 0 = straight on, 180 = U-turn. */
+  turnAngleAt(a) {
+    const p0 = this.pathAt(a - 30), p1 = this.pathAt(a), p2 = this.pathAt(a + 30);
+    return Math.abs(angleDiff(bearing(p1[0], p1[1], p2[0], p2[1]), bearing(p0[0], p0[1], p1[0], p1[1])));
+  },
+  /** Within the next 200 m: a corner of 120° or tighter (it turns ≥ 60°), or two
+   *  manoeuvres less than 120 m apart (e.g. two entrances next to each other). */
+  tightTurnAhead() {
+    const t = S.target;
+    if (!t || !t.steps || !t.cum || t.along == null) return false;
+    const ahead = t.steps.filter(st => st.along > t.along - 15 && st.along < t.along + 320 && !(st.m && /^(depart|arrive)$/.test(st.m.type)) && st.sp !== 'arrive');
+    for (let i = 0; i < ahead.length; i++) {
+      const st = ahead[i]; if (st.along > t.along + 200) break;
+      if (this.turnAngleAt(st.along) >= 60) return true;
+      if (ahead[i + 1] && ahead[i + 1].along - st.along < 120) return true;
+    }
+    return false;
   },
 
   /** Metres to the next manoeuvre of a planned road route, or null. */
@@ -5459,7 +5490,7 @@ const Actions = {
   'voice-toggle'() { Voice.unlock(); Voice.toggle(); },
   'voice-repeat'() { Voice.repeat(); },
   'voice-test'() { Voice.test(); },
-  'app-update'() { forceUpdate(); },
+  'app-update'() { if (window.AndroidApp && AndroidApp.updateApk) ApkUpdate.check(true); else forceUpdate(); },
   'app-install'() { Install.prompt(); },
   'vec-rm'() { Vector.remove(); },
   'dl-cancel'() { Offline.abort = true; },
@@ -5603,6 +5634,69 @@ function bindUI() {
 /* =====================================================================
  * §19 BOOT
  * ===================================================================== */
+/** Android app: «تحديث التطبيق الآن» looks for a newer APK on GitHub (Releases of
+ *  hishamads/desert-king), downloads it inside the app and opens Android's installer. */
+const ApkUpdate = {
+  API: 'https://api.github.com/repos/hishamads/desert-king/releases/latest',
+  newer(a, b) {                       // is version a newer than b?
+    const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number);
+    for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+    return false;
+  },
+  current() { try { return AndroidApp.appVersion() || APP_VERSION; } catch (e) { return APP_VERSION; } },
+  async latest() {
+    const r = await Search.natGet(this.API, '');
+    const j = r && r.json; if (!j || !j.tag_name) return null;
+    const a = (j.assets || []).find(x => /\.apk$/i.test(x.name || ''));
+    return a ? { v: j.tag_name.replace(/^v/, ''), url: a.browser_download_url, mb: Math.round((a.size || 0) / 1048576), notes: j.body || '' } : null;
+  },
+  async check(manual) {
+    if (navigator.onLine === false) { if (manual) UI.toast('يلزم اتصال بالإنترنت للتحديث'); return; }
+    if (this.busy) { UI.toast('⏳ التحديث قيد التنزيل…'); return; }
+    if (manual) UI.toast('⏳ جارٍ البحث عن تحديث…', 3000);
+    let L0 = null; try { L0 = await this.latest(); } catch (e) {}
+    const cur = this.current();
+    if (!L0) { if (manual) UI.toast('تعذّر الوصول إلى GitHub — حاول لاحقاً'); return; }
+    if (!this.newer(L0.v, cur)) { if (manual) UI.toast(`✓ أنت على آخر إصدار (${cur})`); return; }
+    if (!manual) { UI.toast(`⬆️ يوجد إصدار جديد للتطبيق ${L0.v} — من ⚙️ الإعدادات «تحديث التطبيق الآن»`, 6000); return; }
+    // already downloaded (e.g. waiting for "allow installs")?
+    try { if (localStorage.getItem('apkDownloaded') === L0.v && AndroidApp.installDownloaded && AndroidApp.installDownloaded()) return; } catch (e) {}
+    if (!confirm(`يوجد إصدار جديد ${L0.v} (الحالي ${cur}).\nالحجم ${L0.mb} ميجا — يُفضَّل عبر واي فاي.\n\nتنزيله الآن ثم تثبيته؟ مواقعك المحفوظة باقية.`)) return;
+    this.busy = true; this.ver = L0.v;
+    window.__updProgress = (pct, d, t) => {
+      const bar = this.bar(); bar.style.display = 'block';
+      bar.firstElementChild.style.width = Math.max(0, pct) + '%';
+      bar.lastElementChild.textContent = `⬇ تنزيل التحديث ${L0.v}: ${pct >= 0 ? pct + '%' : ''} (${d}/${t || '?'} ميجا) — يمكنك متابعة القيادة`;
+    };
+    window.__updDone = (ok, msg) => {
+      this.busy = false; this.bar().style.display = 'none';
+      if (!ok) { UI.toast('تعذّر تنزيل التحديث — حاول لاحقاً', 5000); return; }
+      try { localStorage.setItem('apkDownloaded', this.ver); } catch (e) {}
+      if (msg === 'allow') UI.toast('اسمح بتثبيت التطبيقات من «ملاحة ملك الصحراء» ثم ارجع واضغط «تحديث التطبيق الآن» مرة أخرى — لن يُعاد التنزيل', 9000);
+      else UI.toast('✓ اكتمل التنزيل — اضغط «تثبيت» في النافذة', 6000);
+    };
+    window.__updProgress(0, 0, L0.mb);
+    AndroidApp.updateApk(L0.url);
+  },
+  bar() {
+    let b = document.getElementById('upd-bar');
+    if (!b) {
+      b = document.createElement('div'); b.id = 'upd-bar';
+      b.innerHTML = '<i></i><span></span>';
+      document.body.appendChild(b);
+    }
+    return b;
+  },
+  /** Once a day, quietly: tell about a new version (no download without asking). */
+  auto() {
+    if (!(window.AndroidApp && AndroidApp.updateApk)) return;
+    let last = 0; try { last = +localStorage.getItem('apkCheckAt') || 0; } catch (e) {}
+    if (Date.now() - last < 864e5) return;
+    try { localStorage.setItem('apkCheckAt', String(Date.now())); } catch (e) {}
+    setTimeout(() => this.check(false), 15000);
+  }
+};
+
 /** «تحديث التطبيق الآن»: drop the cached copy of the app (NOT the saved
  * places, tracks, downloaded maps or imagery) and reload the newest version. */
 async function forceUpdate() {
@@ -5711,7 +5805,11 @@ async function boot() {
   $('#app-version').textContent = `الإصدار ${APP_VERSION} · ${Store.useLS ? 'localStorage' : 'IndexedDB'} · الشاشة ${innerWidth}×${innerHeight} (${screen.width}×${screen.height} ×${(devicePixelRatio||1).toFixed(2)})${window.AndroidApp && AndroidApp.diag ? ' · ' + AndroidApp.diag() : ''}`;
   if (!window.isSecureContext) $('#start-hint').textContent = '⚠️ الصفحة ليست عبر HTTPS — لن يعمل GPS ولا العمل دون اتصال.';
 
+  { const sv = $('#start-ver');               // version on the opening screen
+    if (sv) { let av = ''; try { av = window.AndroidApp && AndroidApp.appVersion ? AndroidApp.appVersion() : ''; } catch (e) {}
+      sv.textContent = 'الإصدار ' + APP_VERSION + (av && av !== APP_VERSION ? ' (التطبيق ' + av + ')' : '') + (window.AndroidApp ? ' · أندرويد' : ''); } }
   registerSW();
+  ApkUpdate.auto();
   Vector.refreshUI();
 
   // First run (or storage was wiped): add the bundled camping sites automatically.
