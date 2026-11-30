@@ -1,0 +1,140 @@
+{
+ "packs": [
+  {
+   "cc": "ae",
+   "name": "الإمارات",
+   "en": "United Arab Emirates",
+   "bbox": [
+    51.5,
+    22.6,
+    56.4,
+    26.1
+   ],
+   "v": "ce6d298a0b4e",
+   "size": 32181446,
+   "files": [
+    {
+     "p": "map.pmtiles",
+     "parts": [
+      "map.pmtiles.part00"
+     ],
+     "s": 23806556
+    },
+    {
+     "p": "search.json",
+     "s": 796636
+    },
+    {
+     "p": "pois.json",
+     "s": 632719
+    },
+    {
+     "p": "roads.bin",
+     "s": 6945535
+    }
+   ]
+  },
+  {
+   "cc": "kw",
+   "name": "الكويت",
+   "en": "Kuwait",
+   "bbox": [
+    46.5,
+    28.5,
+    48.5,
+    30.1
+   ],
+   "v": "1b3394b6eb64",
+   "size": 7308016,
+   "files": [
+    {
+     "p": "map.pmtiles",
+     "parts": [
+      "map.pmtiles.part00"
+     ],
+     "s": 5418387
+    },
+    {
+     "p": "search.json",
+     "s": 239705
+    },
+    {
+     "p": "pois.json",
+     "s": 99335
+    },
+    {
+     "p": "roads.bin",
+     "s": 1550589
+    }
+   ]
+  },
+  {
+   "cc": "qa",
+   "name": "قطر",
+   "en": "Qatar",
+   "bbox": [
+    50.7,
+    24.4,
+    51.7,
+    26.2
+   ],
+   "v": "99ca9f2cdf46",
+   "size": 8953036,
+   "files": [
+    {
+     "p": "map.pmtiles",
+     "parts": [
+      "map.pmtiles.part00"
+     ],
+     "s": 6865053
+    },
+    {
+     "p": "search.json",
+     "s": 158175
+    },
+    {
+     "p": "pois.json",
+     "s": 120500
+    },
+    {
+     "p": "roads.bin",
+     "s": 1809308
+    }
+   ]
+  },
+  {
+   "cc": "om",
+   "name": "عُمان",
+   "en": "Oman",
+   "bbox": [
+    51.8,
+    16.6,
+    59.9,
+    26.4
+   ],
+   "v": "f60942c9b28b",
+   "size": 49815247,
+   "files": [
+    {
+     "p": "map.pmtiles",
+     "parts": [
+      "map.pmtiles.part00"
+     ],
+     "s": 39140058
+    },
+    {
+     "p": "search.json",
+     "s": 1257291
+    },
+    {
+     "p": "pois.json",
+     "s": 252802
+    },
+    {
+     "p": "roads.bin",
+     "s": 9165096
+    }
+   ]
+  }
+ ]
+}
