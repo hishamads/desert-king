@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.5.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4462,7 +4462,7 @@ const Packs = {
     if (navigator.onLine === false) { UI.toast('التنزيل يحتاج إنترنت'); return; }
     const cat = await this.catalog(); const P = cat && cat.find(p => p.cc === cc);
     if (!P) { UI.toast('تعذّر الوصول إلى قائمة الدول — حاول لاحقاً'); return; }
-    if (!confirm(`تنزيل ${P.name}: الخريطة الرسومية، أسماء الأماكن للبحث، الأماكن (وقود، صحية، فنادق، مجمعات، أماكن سياحية…) وطرق حساب المسار.\nالحجم نحو ${Math.round(P.size / 1048576)} ميجا — يُفضَّل واي فاي.`)) return;
+    if (!confirm(`تنزيل ${P.name}: ${P.mapDefault ? '' : 'الخريطة الرسومية، '}أسماء الأماكن للبحث، الأماكن (وقود، صحية، فنادق، مجمعات، أماكن سياحية…) وطرق حساب المسار.${P.mapDefault ? '\n(خريطتها الرسومية مضمّنة في التطبيق دائماً.)' : ''}\nالحجم نحو ${Math.max(1, Math.round(P.size / 1048576))} ميجا.`)) return;
     this.busy[cc] = true; this.prog[cc] = { i: 0, n: P.files.length, mb: 0, tot: Math.round(P.size / 1048576) }; this.renderUI();
     try {
       if (this.apk()) {
@@ -4528,6 +4528,7 @@ const Packs = {
     if (typeof protomapsL === 'undefined' || typeof pmtiles === 'undefined') return out;
     for (const cc of Object.keys(this.installed)) {
       const P = this.installed[cc]; let source;
+      if (!(P.files || []).some(f => f.p === 'map.pmtiles')) continue;      // map already in the bundled KSA map
       if (this.apk()) {
         source = { getKey: () => 'pk-' + cc + '-' + (P.v || ''), async getBytes(o, n) { const r = await fetch(`./vector/range?f=${cc}&o=${o}&n=${n}`); if (!r.ok) throw new Error('HTTP ' + r.status); return { data: await r.arrayBuffer() }; } };
       } else {
@@ -4557,8 +4558,9 @@ const Packs = {
     box.innerHTML = list.map(P => {
       const have = this.installed[P.cc], pr = this.prog[P.cc];
       const newer = have && cat && cat.find(x => x.cc === P.cc && x.v !== have.v);
-      const st = pr ? `⏳ ${pr.i}/${pr.n} ملف · ${pr.mb || 0}/${pr.tot || '?'} ميجا`
-        : have ? `✓ محفوظة (${Math.round(have.size / 1048576)} ميجا)${newer ? ' — يوجد تحديث' : ''}` : `${Math.round(P.size / 1048576)} ميجا`;
+      const note = P.mapDefault ? ' · الخريطة الرسومية مضمّنة دائماً' : '';
+      const st = (pr ? `⏳ ${pr.i}/${pr.n} ملف · ${pr.mb || 0}/${pr.tot || '?'} ميجا`
+        : have ? `✓ محفوظة (${Math.max(1, Math.round(have.size / 1048576))} ميجا)${newer ? ' — يوجد تحديث' : ''}` : `${Math.max(1, Math.round(P.size / 1048576))} ميجا${P.mapDefault ? ' (الأماكن والبحث والطرق)' : ''}`) + note;
       const btn = pr ? '' : have
         ? (newer ? `<button class="btn" type="button" data-act="pack-dl" data-cc="${P.cc}">🔄 تحديث</button>` : '') + `<button class="btn" type="button" data-act="pack-rm" data-cc="${P.cc}">🗑️</button>`
         : `<button class="btn" type="button" data-act="pack-dl" data-cc="${P.cc}">⬇ تنزيل</button>`;
