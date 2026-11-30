@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.4.3';
+const APP_VERSION = '3.5.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -74,8 +74,13 @@ const POI_KINDS = {
   pharmacy:    { label: 'صيدلية',           plural: 'الصيدليات',             icon: '💊', color: '#2f9e44', core: true,  minZ: 11 },
   supermarket: { label: 'سوبرماركت',        plural: 'السوبرماركت',           icon: '🛒', color: '#7048e8', core: false, minZ: 11 },
   grocery:     { label: 'بقالة',            plural: 'البقالات',              icon: '🏪', color: '#f08c00', core: false, minZ: 12 },
-  cafe:        { label: 'مقهى',             plural: 'المقاهي',               icon: '☕', color: '#8d5524', core: false, minZ: 12 }
+  cafe:        { label: 'مقهى',             plural: 'المقاهي',               icon: '☕', color: '#8d5524', core: false, minZ: 12 },
+  hotel:       { label: 'فندق / سكن',       plural: 'الفنادق والشقق',         icon: '🏨', color: '#5f3dc4', core: false, set: 'tour', minZ: 11 },
+  mall:        { label: 'مجمع تجاري',       plural: 'المجمعات التجارية',      icon: '🛍️', color: '#c2255c', core: false, set: 'tour', minZ: 10 },
+  tour:        { label: 'مكان سياحي',       plural: 'الأماكن السياحية',       icon: '🏛️', color: '#0b7285', core: false, set: 'tour', minZ: 10 }
 };
+/** Which download set a kind belongs to: core (bundled), extra (shops/cafes), tour (hotels, malls, tourism). */
+const poiSet = k => POI_KINDS[k].core ? 'core' : (POI_KINDS[k].set || 'extra');
 const POI_OVERPASS = {
   fuel: 'nwr["amenity"="fuel"](area.a);',
   hospital: 'nwr["amenity"="hospital"](area.a);',
@@ -84,12 +89,16 @@ const POI_OVERPASS = {
   pharmacy: 'nwr["amenity"="pharmacy"](area.a);',
   supermarket: 'nwr["shop"~"^(supermarket|hypermarket|wholesale)$"](area.a);',
   grocery: 'nwr["shop"~"^(convenience|grocery|general)$"](area.a);',
-  cafe: 'nwr["amenity"="cafe"](area.a);nwr["shop"="coffee"](area.a);'
+  cafe: 'nwr["amenity"="cafe"](area.a);nwr["shop"="coffee"](area.a);',
+  hotel: 'nwr["tourism"~"^(hotel|motel|guest_house|apartment|hostel|chalet|resort)$"](area.a);',
+  mall: 'nwr["shop"~"^(mall|department_store)$"](area.a);',
+  tour: 'nwr["tourism"~"^(attraction|museum|viewpoint|theme_park|zoo|gallery|aquarium)$"](area.a);nwr["historic"~"^(castle|fort|monument|archaeological_site|ruins|memorial)$"](area.a);'
 };
 
 const Poi = {
-  data: {},            // kind → [[lat, lon, name, brand], …]
-  t: { core: 0, extra: 0 },
+  data: {},            // kind → [[lat, lon, name, brand], …]  (all sets merged)
+  sets: {},            // set name (core, extra, tour, pk:<country>) → { kind → rows }
+  t: { core: 0, extra: 0, tour: 0 },
   group: null, loading: {},
 
   on(k) {
@@ -120,11 +129,13 @@ const Poi = {
 
   async init() {
     try {
-      for (const key of ['__poi_core', '__poi_extra']) {
-        const rec = await Vector.get(key);
-        if (rec && rec.data) { Object.assign(this.data, rec.data); this.t[key === '__poi_core' ? 'core' : 'extra'] = rec.t || 0; }
+      const names = ['core', 'extra', 'tour'].concat(Object.keys((typeof Packs !== 'undefined' && Packs.installed) || {}).map(c => 'pk:' + c));
+      for (const set of names) {
+        const rec = await Vector.get('__poi_' + set);
+        if (rec && rec.data) { this.sets[set] = rec.data; this.t[set] = rec.t || 0; }
       }
-      if (!this.has('fuel')) { const old = await Vector.get('__fuel'); if (old && old.pts) this.data.fuel = old.pts; }
+      if (!this.sets.core) { const old = await Vector.get('__fuel'); if (old && old.pts) this.sets.legacy = { fuel: old.pts }; }
+      this.merge();
     } catch (e) {}
     if (MapView.map) {
       if (!MapView.map.getPane('fuel')) { const pn = MapView.map.createPane('fuel'); pn.style.zIndex = 450; }
@@ -151,10 +162,23 @@ const Poi = {
     } catch (e) { return false; }
   },
 
+  merge() {
+    const d = {};
+    for (const set of Object.keys(this.sets)) {
+      if (set === 'legacy' && this.sets.core) continue;
+      for (const k of Object.keys(this.sets[set])) { if (!POI_KINDS[k]) continue; (d[k] || (d[k] = [])).push(...this.sets[set][k]); }
+    }
+    this.data = d;
+  },
   async store(set, data, t) {
-    Object.assign(this.data, data); this.t[set] = t;
-    try { await Vector.put({ name: set === 'core' ? '__poi_core' : '__poi_extra', data, t }); } catch (e) {}
-    this.draw(); this.refreshUI();
+    this.sets[set] = data; this.t[set] = t; this.merge();
+    try { await Vector.put({ name: '__poi_' + set, data, t }); } catch (e) {}
+    this._drawn = null; this.draw(); this.refreshUI();
+  },
+  async dropSet(set) {
+    delete this.sets[set]; delete this.t[set]; this.merge();
+    try { await Vector._req('readwrite', st => st.delete('__poi_' + set)); } catch (e) {}
+    this._drawn = null; this.draw(); this.refreshUI();
   },
   doneToast(set, data) {
     const n = Object.values(data).reduce((a, b) => a + b.length, 0);
@@ -168,7 +192,11 @@ const Poi = {
     this.loading[set] = true; this.refreshUI();
     UI.toast('⏳ جارٍ تنزيل الأماكن…', 4000);
     const ok = (await this.loadFile(set, false)) || (await this.fromOverpass(set, true));
-    this.loading[set] = false; this.refreshUI();
+    if (ok) {                                   // show what was just downloaded (unless switched off before)
+      const sp = S.settings.poi || {};
+      Object.keys(POI_KINDS).filter(k => poiSet(k) === set && !(k in sp)).forEach(k => this.set(k, true));
+    }
+    this.loading[set] = false; this.refreshUI(); this.draw();
     if (!ok) UI.toast('تعذّر التنزيل — حاول لاحقاً');
   },
 
@@ -180,7 +208,8 @@ const Poi = {
     this.loading.update = true; this.refreshUI();
     UI.toast('🔄 جارٍ تحديث الأماكن في الخلفية — يمكنك متابعة استخدام الخريطة', 4500);
     const sets = ['core'];
-    if (['supermarket', 'grocery', 'cafe'].some(k => this.has(k))) sets.push('extra');
+    if (this.sets.extra) sets.push('extra');
+    if (this.sets.tour) sets.push('tour');
     let ok = 0;
     for (const set of sets) if ((await this.fromOverpass(set, false)) || (await this.loadFile(set, true))) ok++;
     this.loading.update = false; this.refreshUI();
@@ -191,13 +220,16 @@ const Poi = {
   /** Fallback: build a set straight from OpenStreetMap. */
   async fromOverpass(set, loud) {
     if (navigator.onLine === false) return false;
-    const kinds = Object.keys(POI_KINDS).filter(k => !!POI_KINDS[k].core === (set === 'core'));
+    const kinds = Object.keys(POI_KINDS).filter(k => poiSet(k) === set);
     const q = '[out:json][timeout:300];area["ISO3166-1"="SA"][admin_level=2]->.a;(' + kinds.map(k => POI_OVERPASS[k]).join('') + ');out center tags;';
     const kindOf = t => {
       const a = t.amenity, s = t.shop, h = t.healthcare;
       if (a === 'fuel') return 'fuel'; if (a === 'pharmacy') return 'pharmacy'; if (a === 'hospital') return 'hospital';
       if (h === 'centre' || /مركز\s*(الرعاية|صحي|الصحي)|رعاية\s*صحية/.test(t.name || '')) return 'hc';
       if (/^(clinic|doctors|dentist)$/.test(a || '')) return 'clinic';
+      if (/^(mall|department_store)$/.test(s || '')) return 'mall';
+      if (/^(hotel|motel|guest_house|apartment|hostel|chalet|resort)$/.test(t.tourism || '')) return 'hotel';
+      if (t.tourism || t.historic) return 'tour';
       if (/^(supermarket|hypermarket|wholesale)$/.test(s || '')) return 'supermarket';
       if (/^(convenience|grocery|general)$/.test(s || '')) return 'grocery';
       if (a === 'cafe' || s === 'coffee') return 'cafe';
@@ -254,12 +286,12 @@ const Poi = {
     const box = document.getElementById('poi-switches'); if (!box) return;
     box.innerHTML = Object.keys(POI_KINDS).map(k => {
       const K = POI_KINDS[k], n = this.count(k);
-      const note = n ? `${n.toLocaleString('ar')} مكان محفوظ` : (K.core ? 'مدمجة مع البرنامج' : 'تحتاج تنزيلاً مرة واحدة');
+      const note = n ? `${n.toLocaleString('ar')} مكان محفوظ` : (K.core ? 'مدمجة مع البرنامج' : 'تحتاج تنزيلاً مرة واحدة (اختياري)');
       return `<label class="switch-row"><span>${K.icon} ${K.plural}<small class="muted" style="display:block;font-size:11px">${note}</small></span><input type="checkbox" data-poi="${k}"${this.on(k) ? ' checked' : ''}></label>`;
     }).join('');
     box.querySelectorAll('input[data-poi]').forEach(i => i.addEventListener('change', () => {
       const k = i.dataset.poi; this.set(k, i.checked);
-      if (i.checked && !this.has(k)) this.download(POI_KINDS[k].core ? 'core' : 'extra');
+      if (i.checked && !this.sets[poiSet(k)]) this.download(poiSet(k));
       this.draw();
     }));
   },
@@ -275,6 +307,12 @@ const Poi = {
       bu.disabled = !!this.loading.update;
       const t = Math.max(this.t.core || 0, this.t.extra || 0);
       bu.textContent = this.loading.update ? '⏳ جارٍ التحديث في الخلفية…' : '🔄 تحديث الأماكن الآن' + (t ? ` (آخر تحديث ${new Date(t).toLocaleDateString('ar-SA-u-ca-gregory')})` : '');
+    }
+    const bt = document.getElementById('btn-poi-tour');
+    if (bt) {
+      const nt = ['hotel', 'mall', 'tour'].reduce((a, k) => a + ((this.sets.tour && this.sets.tour[k]) ? this.sets.tour[k].length : 0), 0);
+      bt.disabled = !!this.loading.tour;
+      bt.textContent = this.loading.tour ? '⏳ جارٍ التنزيل…' : nt ? `🔄 تحديث الفنادق والمجمعات والأماكن السياحية (${nt.toLocaleString('ar')})` : '⬇ تنزيل الفنادق والمجمعات التجارية والأماكن السياحية (اختياري)';
     }
     const bx = document.getElementById('btn-poi-extra');
     if (bx) {
@@ -2342,11 +2380,39 @@ const OfflineRouter = {
   },
   async saved() { if (window.AndroidApp) return true; try { const rec = await Vector.get(this.KEY); return !!(rec && rec.buf); } catch (e) { return false; } },
 
+  graphs: {}, gLoading: {},
+  KSA_BOX: [34.4, 16.0, 55.8, 32.6],
+  inBox(b, p) { return p.lon >= b[0] && p.lon <= b[2] && p.lat >= b[1] && p.lat <= b[3]; },
+  /** Which road graph to use: a country pack when both ends are inside it and one is outside KSA's. */
+  pickGraph(a, b) {
+    const P = (typeof Packs !== 'undefined' && Packs.installed) || {};
+    for (const cc of Object.keys(P)) {
+      const bb = P[cc].bbox; if (!bb || !(P[cc].files || []).some(f => f.p === 'roads.bin')) continue;
+      if (this.inBox(bb, a) && this.inBox(bb, b) && (!this.inBox(this.KSA_BOX, a) || !this.inBox(this.KSA_BOX, b))) return cc;
+    }
+    return 'ksa';
+  },
+  async use(key) {
+    if (key === 'ksa') { await this.load(); this.g = this.graphs.ksa; return this.g; }
+    if (!this.graphs[key]) {
+      if (!this.gLoading[key]) this.gLoading[key] = Packs.arrayBuffer(key, 'roads.bin').then(buf => { this.graphs[key] = this.parse(buf); return this.graphs[key]; });
+      try { await this.gLoading[key]; } catch (e) { delete this.gLoading[key]; throw e; }
+    }
+    this.g = this.graphs[key]; return this.g;
+  },
   load() {
-    if (this.g) return Promise.resolve(this.g);
+    if (this.graphs.ksa) { this.g = this.graphs.ksa; return Promise.resolve(this.g); }
     if (this.loading) return this.loading;
     this.loading = (async () => {
       const buf = await this.fetchBuf();
+      this.graphs.ksa = this.g = this.parse(buf);
+      return this.g;
+    })();
+    this.loading.catch(() => { this.loading = null; });
+    return this.loading;
+  },
+  parse(buf) {
+    {
       const h = new DataView(buf, 0, 32);
       if (h.getUint32(0, true) !== 0x47524b44) throw new Error('bad roads file');
       const nN = h.getUint32(8, true), nE = h.getUint32(12, true), nG = h.getUint32(16, true), nNm = h.getUint32(20, true), nmB = h.getUint32(24, true);
@@ -2383,12 +2449,9 @@ const OfflineRouter = {
         push(xy[2 * eb[e]], xy[2 * eb[e] + 1]);
       }
       const idx = Float64Array.from(out); idx.sort();
-      this.g = { nN, nE, xy, ea, eb, el, en, go, gc, ec, ef, geom, names, adjOff, adj, idx,
-                 dist: new Float64Array(nN + 2), seen: new Int32Array(nN + 2), prevE: new Int32Array(nN + 2), prevN: new Int32Array(nN + 2), stamp: 0 };
-      return this.g;
-    })();
-    this.loading.catch(() => { this.loading = null; });
-    return this.loading;
+      return { nN, nE, xy, ea, eb, el, en, go, gc, ec, ef, geom, names, adjOff, adj, idx,
+               dist: new Float64Array(nN + 2), seen: new Int32Array(nN + 2), prevE: new Int32Array(nN + 2), prevN: new Int32Array(nN + 2), stamp: 0 };
+    }
   },
 
   // --- coordinates (global Web-Mercator units at z13 × 4096) ---
@@ -2459,7 +2522,7 @@ const OfflineRouter = {
 
   /** Road route a → b. Returns the same shape as Router.osrm(). */
   async route(a, b, pref = 'fastest') {
-    const g = await this.load();
+    const g = await this.use(this.pickGraph(a, b));
     const sa = this.snap(a.lat, a.lon), sb = this.snap(b.lat, b.lon);
     if (!sa || !sb) throw new Error('no road nearby');
     const P = this.profile(pref);
@@ -4356,6 +4419,154 @@ const GPX = {
  * Blobs in their own IndexedDB database; reading a tile slices the Blob, so
  * the ~250 MB file is never loaded into memory. Rendering: protomaps-leaflet.
  * ===================================================================== */
+/* =========================================================================
+ * Optional country packs («خرائط الدول»): for each country a vector map (stored on
+ * GitHub in ≤90 MB parts, joined again here), place names for search, places (fuel,
+ * health, shops, cafes, hotels, malls, tourism) and a road graph for offline routes.
+ * Nothing is downloaded unless you ask. Android: files on the device (native
+ * download, map parts joined into one file). Browser / iPhone: IndexedDB.
+ * ========================================================================= */
+const Packs = {
+  CAT: './vector/countries/index.json',
+  installed: {},          // cc → catalog entry it was downloaded from (+ t)
+  cat: null, busy: {}, prog: {},
+  apk() { return !!(window.AndroidApp && AndroidApp.packDownload); },
+  async init() {
+    try { const r = await Vector.get('__packs'); if (r && r.list) this.installed = r.list; } catch (e) {}
+    if (this.apk() && AndroidApp.packList) {
+      const on = String(AndroidApp.packList() || '').split(',').filter(Boolean);
+      for (const cc of Object.keys(this.installed)) if (!on.includes(cc)) delete this.installed[cc];
+    }
+  },
+  save() { return Vector.put({ name: '__packs', list: this.installed }).catch(() => {}); },
+  async catalog() {
+    if (this.cat) return this.cat;
+    try {
+      const r = await (this.apk() && Search.natGet ? Search.natGet('https://hishamads.github.io/desert-king/vector/countries/index.json?u=' + Date.now(), '').then(x => ({ ok: !!x.json, json: async () => x.json }))
+                                                    : fetch(this.CAT + '?u=' + Date.now(), { cache: 'no-store' }));
+      if (!r.ok) return null;
+      const j = await r.json(); this.cat = (j && j.packs) || [];
+      return this.cat;
+    } catch (e) { return null; }
+  },
+  key(cc, name) { return 'pk:' + cc + ':' + name; },
+  async blob(cc, name) {
+    if (this.apk()) { const r = await fetch(`./packs/${cc}/${name}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }
+    const rec = await Vector.get(this.key(cc, name)); if (!rec || !rec.blob) throw new Error('missing'); return rec.blob;
+  },
+  async arrayBuffer(cc, name) { return (await this.blob(cc, name)).arrayBuffer(); },
+  async text(cc, name) { return (await this.blob(cc, name)).text(); },
+
+  async download(cc) {
+    if (this.busy[cc]) return;
+    if (navigator.onLine === false) { UI.toast('التنزيل يحتاج إنترنت'); return; }
+    const cat = await this.catalog(); const P = cat && cat.find(p => p.cc === cc);
+    if (!P) { UI.toast('تعذّر الوصول إلى قائمة الدول — حاول لاحقاً'); return; }
+    if (!confirm(`تنزيل ${P.name}: الخريطة الرسومية، أسماء الأماكن للبحث، الأماكن (وقود، صحية، فنادق، مجمعات، أماكن سياحية…) وطرق حساب المسار.\nالحجم نحو ${Math.round(P.size / 1048576)} ميجا — يُفضَّل واي فاي.`)) return;
+    this.busy[cc] = true; this.prog[cc] = { i: 0, n: P.files.length, mb: 0, tot: Math.round(P.size / 1048576) }; this.renderUI();
+    try {
+      if (this.apk()) {
+        await new Promise((res, rej) => {
+          window.__packProgress = (c, i, n, mb) => { this.prog[c] = Object.assign(this.prog[c] || {}, { i, n, mb }); this.renderUI(); };
+          window.__packDone = (c, ok, msg) => ok ? res() : rej(new Error(msg || 'failed'));
+          AndroidApp.packDownload(cc, P.files.map(f => f.p + (f.parts ? '\t' + f.parts.join('|') : '')).join('\n'));
+        });
+      } else {
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        let mb = 0, i = 0;
+        for (const f of P.files) {
+          const srcs = f.parts || [f.p];
+          for (let k = 0; k < srcs.length; k++) {
+            const name = f.parts ? `map.part${k}` : f.p;
+            const r = await fetch(`./vector/countries/${cc}/${srcs[k]}`, { cache: 'no-store' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const blob = await r.blob(); mb += blob.size / 1048576;
+            await Vector.put({ name: this.key(cc, name), blob });
+            this.prog[cc] = Object.assign(this.prog[cc], { mb: Math.round(mb) }); this.renderUI();
+          }
+          this.prog[cc].i = ++i; this.renderUI();
+        }
+      }
+      this.installed[cc] = Object.assign({}, P, { t: Date.now() }); await this.save();
+      await this.afterChange(cc, true);
+      UI.toast(`✓ ${P.name} جاهزة — تعمل بدون إنترنت`, 4500);
+    } catch (e) {
+      UI.toast(`تعذّر تنزيل ${P.name} — ${e && e.name === 'QuotaExceededError' ? 'امتلأت مساحة التخزين' : 'حاول لاحقاً'}`, 5000);
+    } finally { this.busy[cc] = false; delete this.prog[cc]; this.renderUI(); }
+  },
+  async remove(cc) {
+    const P = this.installed[cc]; if (!P) return;
+    if (!confirm(`حذف ${P.name} من الجهاز؟`)) return;
+    if (this.apk()) { try { AndroidApp.packDelete(cc); } catch (e) {} }
+    else {
+      const names = [];
+      (P.files || []).forEach(f => { if (f.parts) f.parts.forEach((x, k) => names.push(`map.part${k}`)); else names.push(f.p); });
+      for (const n of names) { try { await Vector._req('readwrite', st => st.delete(this.key(cc, n))); } catch (e) {} }
+    }
+    delete this.installed[cc]; await this.save();
+    await this.afterChange(cc, false);
+    UI.toast(`تم حذف ${P.name}`);
+  },
+  /** Plug a pack in / out: places, search, map layer, road graph. */
+  async afterChange(cc, added) {
+    try {
+      if (added) {
+        const j = JSON.parse(await this.text(cc, 'pois.json')); const data = {};
+        j.kinds.forEach(k => { data[k] = []; });
+        for (const r of j.d) data[j.kinds[r[2]]].push([r[0], r[1], r[3] || '', r[4] || '']);
+        await Poi.store('pk:' + cc, data, Date.now());
+      } else await Poi.dropSet('pk:' + cc);
+    } catch (e) {}
+    Search.idx = null; Search.loading = null;
+    delete OfflineRouter.graphs[cc]; delete OfflineRouter.gLoading[cc];
+    if (S.settings.layer === 'vec' && MapView.map) MapView.setVectorLayer(true);
+    this.renderUI();
+  },
+  /** Map layers of the installed packs. */
+  async layers() {
+    const out = [];
+    if (typeof protomapsL === 'undefined' || typeof pmtiles === 'undefined') return out;
+    for (const cc of Object.keys(this.installed)) {
+      const P = this.installed[cc]; let source;
+      if (this.apk()) {
+        source = { getKey: () => 'pk-' + cc + '-' + (P.v || ''), async getBytes(o, n) { const r = await fetch(`./vector/range?f=${cc}&o=${o}&n=${n}`); if (!r.ok) throw new Error('HTTP ' + r.status); return { data: await r.arrayBuffer() }; } };
+      } else {
+        const mf = (P.files || []).find(f => f.p === 'map.pmtiles'); if (!mf) continue;
+        const blobs = [];
+        try { for (let k = 0; k < mf.parts.length; k++) blobs.push(await this.blob(cc, `map.part${k}`)); } catch (e) { continue; }
+        const starts = []; let acc = 0; for (const b of blobs) { starts.push(acc); acc += b.size; }
+        source = { getKey: () => 'pk-' + cc + '-' + (P.v || ''), async getBytes(offset, length) {
+          const end = Math.min(offset + length, acc), pieces = [];
+          for (let i = 0; i < blobs.length; i++) { const a = starts[i], b = a + blobs[i].size; if (b <= offset || a >= end) continue; pieces.push(blobs[i].slice(Math.max(offset, a) - a, Math.min(end, b) - a)); }
+          return { data: await new Blob(pieces).arrayBuffer() };
+        } };
+      }
+      const lay = protomapsL.leafletLayer({ url: new pmtiles.PMTiles(source), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
+        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3 });
+      if (lay.setZIndex) lay.setZIndex(5);
+      out.push(lay);
+    }
+    return out;
+  },
+  async renderUI() {
+    const box = document.getElementById('packs-list'); if (!box) return;
+    const cat = this.cat || (navigator.onLine === false ? null : await this.catalog());
+    const list = (cat || []).slice();
+    for (const cc of Object.keys(this.installed)) if (!list.find(p => p.cc === cc)) list.push(this.installed[cc]);
+    if (!list.length) { box.innerHTML = `<p class="hint">${navigator.onLine === false ? 'قائمة الدول تحتاج إنترنت.' : 'جارٍ تجهيز قائمة الدول…'}</p>`; return; }
+    box.innerHTML = list.map(P => {
+      const have = this.installed[P.cc], pr = this.prog[P.cc];
+      const newer = have && cat && cat.find(x => x.cc === P.cc && x.v !== have.v);
+      const st = pr ? `⏳ ${pr.i}/${pr.n} ملف · ${pr.mb || 0}/${pr.tot || '?'} ميجا`
+        : have ? `✓ محفوظة (${Math.round(have.size / 1048576)} ميجا)${newer ? ' — يوجد تحديث' : ''}` : `${Math.round(P.size / 1048576)} ميجا`;
+      const btn = pr ? '' : have
+        ? (newer ? `<button class="btn" type="button" data-act="pack-dl" data-cc="${P.cc}">🔄 تحديث</button>` : '') + `<button class="btn" type="button" data-act="pack-rm" data-cc="${P.cc}">🗑️</button>`
+        : `<button class="btn" type="button" data-act="pack-dl" data-cc="${P.cc}">⬇ تنزيل</button>`;
+      return `<div class="pack-row"><span><b>${escapeHtml(P.name)}</b><small>${st}</small></span><span class="pack-btns">${btn}</span></div>`;
+    }).join('');
+  }
+};
+
 const Vector = {
   DB: 'desertnav-vector',
   db: null,
@@ -4461,8 +4672,16 @@ const Vector = {
     UI.toast('تم حذف الخريطة الرسومية');
   },
 
-  /** Build the Leaflet layer from the stored parts, or null if not downloaded. */
+  /** The vector map: the Kingdom plus any country packs you downloaded. */
   async makeLayer() {
+    const ksa = await this.makeKsaLayer();
+    let packs = [];
+    try { packs = await Packs.layers(); } catch (e) {}
+    if (!packs.length) return ksa;
+    return L.featureGroup([ksa].concat(packs).filter(Boolean));
+  },
+  /** Build the Leaflet layer from the stored parts, or null if not downloaded. */
+  async makeKsaLayer() {
     if (typeof protomapsL === 'undefined' || typeof pmtiles === 'undefined') return null;
     const meta = await this.meta();
     if (!meta) return null;
@@ -4581,8 +4800,16 @@ const Search = {
           if (resp.ok) { const blob = await resp.blob(); text = await blob.text(); Vector.put({ name: '__search', blob }).catch(() => {}); }
         } catch (e) {}
       }
-      if (!text) { this.loading = null; return null; }
-      const j = JSON.parse(text);
+      const packs = Object.keys((typeof Packs !== 'undefined' && Packs.installed) || {});
+      if (!text && !packs.length) { this.loading = null; return null; }
+      const j = text ? JSON.parse(text) : { kinds: [], d: [] };
+      for (const cc of packs) {                       // country packs: append their names
+        try {
+          const pj = JSON.parse(await Packs.text(cc, 'search.json'));
+          const map = pj.kinds.map(k => { let i = j.kinds.indexOf(k); if (i < 0) { i = j.kinds.length; j.kinds.push(k); } return i; });
+          for (const r of pj.d) j.d.push([r[0], r[1], r[2], r[3], map[r[4]]]);
+        } catch (e) {}
+      }
       j.norm = j.d.map(r => normAr(r[0]) + (r[1] ? ' ' + normAr(r[1]) : ''));
       j.kindKey = j.kinds.map(k => k.split(':')[1] || k.split(':')[0]);
       j.kindLayer = j.kinds.map(k => k.split(':')[0]);
@@ -4655,7 +4882,8 @@ const Search = {
     {
       const GEN = { fuel: /وقود|بنزين|ديزل|محط|fuel|petrol|gas/i, hospital: /مستشف|hospital/i, hc: /مركز صحي|صحي|رعاي|health/i,
         clinic: /عياد|مستوصف|طبيب|اسنان|أسنان|clinic|doctor|dent/i, pharmacy: /صيدل|pharm/i,
-        supermarket: /سوبر|ماركت|هايبر|تموين|supermarket|market/i, grocery: /بقال|تموين|grocery|mini/i, cafe: /قهو|مقهى|كوفي|كافي|cafe|coffee/i };
+        supermarket: /سوبر|ماركت|هايبر|تموين|supermarket|market/i, grocery: /بقال|تموين|grocery|mini/i, cafe: /قهو|مقهى|كوفي|كافي|cafe|coffee/i,
+        hotel: /فندق|فنادق|شقق|نزل|سكن|hotel|resort/i, mall: /مول|مجمع تجاري|مركز تسوق|mall/i, tour: /سياح|معلم|متحف|قلعه|قلعة|اثري|أثري|مطل|tourist|museum/i };
       for (const k of Object.keys(POI_KINDS)) {
         const arr = Poi.data[k]; if (!arr || !arr.length) continue;
         const generic = GEN[k].test(q), fh = [];
@@ -5442,13 +5670,15 @@ const Actions = {
 
   /* ----- sheets ----- */
   'open-lists'() { Lists.render(); UI.openSheet('sheet-lists'); setTabActive('open-lists'); },
-  'open-menu'() { syncSettingsForm(); updateStorageInfo(); UI.openSheet('sheet-menu'); setTabActive('open-menu'); },
+  'open-menu'() { syncSettingsForm(); updateStorageInfo(); UI.openSheet('sheet-menu'); setTabActive('open-menu'); Packs.renderUI(); },
   'tab-explore'() {
     // Second press (list already open) → back to the map.
     if (UI._openSheet && UI._openSheet.id === 'sheet-explore') { UI.closeSheet(); return; }
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
+  'pack-dl'(el) { Packs.download(el.dataset.cc); },
+  'pack-rm'(el) { Packs.remove(el.dataset.cc); },
   'car-color'(el) { setCarColor(el.dataset.c); },
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
@@ -5561,6 +5791,7 @@ function bindUI() {
   const ccol = $('#set-carcolor'); if (ccol) ccol.addEventListener('change', () => setCarColor(ccol.value));
   syncMePick();
   const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
+  const pt = $('#btn-poi-tour'); if (pt) pt.addEventListener('click', () => Poi.download('tour'));
   const pu = $('#btn-poi-update'); if (pu) pu.addEventListener('click', () => Poi.updateNow());
   const rp = $('#set-routepref');
   if (rp) { rp.value = S.settings.routePref || 'fastest'; rp.addEventListener('change', () => { S.settings.routePref = rp.value; saveSettings(); }); }
@@ -5792,7 +6023,11 @@ async function boot() {
   const mapOk = MapView.init();
   setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
   setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
-  setTimeout(() => { try { Fuel.init().then(() => Fuel.refreshUI()); } catch (e) {} }, 500);
+  setTimeout(async () => {
+    try { await Packs.init(); } catch (e) {}
+    try { await Fuel.init(); Fuel.refreshUI(); } catch (e) {}
+    try { if (Object.keys(Packs.installed).length && S.settings.layer === 'vec' && MapView.map) MapView.setVectorLayer(true); } catch (e) {}
+  }, 500);
   bindUI();
   syncSettingsForm();
   setView(mapOk ? 'map' : 'radar', !mapOk);

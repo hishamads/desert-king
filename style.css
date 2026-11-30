@@ -622,3 +622,8 @@ html.night .me-pick button.on { background: #18335c; color: #8ab4f8; }
 #upd-bar span { display: block; text-align: center; }
 
 .start-ver { margin: 8px 0 0; font-size: 12px; color: var(--muted, #6c757d); direction: rtl; letter-spacing: .3px; }
+
+/* ===== Country packs ===== */
+.pack-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pack-row small { display: block; color: var(--muted, #6c757d); font-size: 12px; margin-top: 2px; }
+.pack-btns .btn { margin-inline-start: 6px; padding: 6px 12px; }
