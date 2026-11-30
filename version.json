@@ -1,20 +1,95 @@
 {
  "v": "3.4.3",
- "kb": 1078,
  "files": [
-  "index.html",
-  "app.js",
-  "style.css",
-  "sw.js",
-  "lang.js",
-  "manifest.json",
-  "vector/index.json",
-  "vector/pois-core.json",
-  "كشتات-حسب-المنطقة.gpx",
-  "lib/leaflet-rotate.js",
-  "lib/leaflet.css",
-  "lib/leaflet.js",
-  "lib/pmtiles.js",
-  "lib/protomaps-leaflet.js"
+  {
+   "p": "index.html",
+   "h": "3224f3572e60327f",
+   "s": 39466
+  },
+  {
+   "p": "app.js",
+   "h": "263e2caed9a18bb3",
+   "s": 304100
+  },
+  {
+   "p": "style.css",
+   "h": "d8f5e7f0aff0807d",
+   "s": 39857
+  },
+  {
+   "p": "sw.js",
+   "h": "4fc1659b43d2fb39",
+   "s": 7998
+  },
+  {
+   "p": "lang.js",
+   "h": "862984cbd051464f",
+   "s": 30216
+  },
+  {
+   "p": "manifest.json",
+   "h": "da9e97efef7f7a26",
+   "s": 995
+  },
+  {
+   "p": "vector/index.json",
+   "h": "cfb389d7fe3595a1",
+   "s": 111
+  },
+  {
+   "p": "vector/pois-core.json",
+   "h": "5212f5d213fe72a8",
+   "s": 315346
+  },
+  {
+   "p": "vector/search.json",
+   "h": "52a48dc3687797a8",
+   "s": 11054537
+  },
+  {
+   "p": "vector/roads.bin",
+   "h": "f2ca08024fa6f2a6",
+   "s": 39502927
+  },
+  {
+   "p": "كشتات-حسب-المنطقة.gpx",
+   "h": "cb7c92663f8dc0dc",
+   "s": 10398
+  },
+  {
+   "p": "lib/leaflet-rotate.js",
+   "h": "af89e171e1ca2918",
+   "s": 44828
+  },
+  {
+   "p": "lib/leaflet.css",
+   "h": "ec929f1100c6642c",
+   "s": 14806
+  },
+  {
+   "p": "lib/leaflet.js",
+   "h": "5a640ff863e7902a",
+   "s": 147552
+  },
+  {
+   "p": "lib/pmtiles.js",
+   "h": "a3c9ccf92d36cd1a",
+   "s": 20229
+  },
+  {
+   "p": "lib/protomaps-leaflet.js",
+   "h": "9d8eec24f45fb61d",
+   "s": 128171
+  },
+  {
+   "p": "vector/ksa.pmtiles",
+   "h": "48f006c1fb9d2843",
+   "s": 254952893,
+   "parts": [
+    "vector/ksa.pmtiles.part00",
+    "vector/ksa.pmtiles.part01",
+    "vector/ksa.pmtiles.part02"
+   ]
+  }
  ]
 }

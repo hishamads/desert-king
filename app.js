@@ -5648,6 +5648,10 @@ const ApkUpdate = {
     const r = await Search.natGet(this.URL + '?u=' + Date.now(), '');      // native request: not served from the app's own copy
     const j = r && r.json; return j && j.v && Array.isArray(j.files) ? j : null;
   },
+  /** Fingerprints of the files this app has now (its own version.json). */
+  async local() {
+    try { const r = await fetch('./version.json?u=' + Date.now(), { cache: 'no-store' }); const j = await r.json(); const m = {}; (j.files || []).forEach(f => { if (f && f.p) m[f.p] = f.h; }); return m; } catch (e) { return {}; }
+  },
   async check(manual) {
     if (navigator.onLine === false) { if (manual) UI.toast('يلزم اتصال بالإنترنت للتحديث'); return; }
     if (this.busy) { UI.toast('⏳ التحديث جارٍ…'); return; }
@@ -5655,14 +5659,21 @@ const ApkUpdate = {
     let R = null; try { R = await this.remote(); } catch (e) {}
     if (!R) { if (manual) UI.toast('تعذّر الوصول إلى GitHub — حاول لاحقاً'); return; }
     if (!this.newer(R.v, APP_VERSION)) { if (manual) UI.toast(`✓ أنت على آخر إصدار (${APP_VERSION})`); return; }
+    // only the files that changed (whole files) — the rest stay as they are
+    const mine = await this.local();
+    const todo = R.files.filter(f => typeof f === 'object' && f.p && mine[f.p] !== f.h);
+    if (!todo.some(f => f.p === 'version.json')) todo.push({ p: 'version.json', s: 2000 });
+    const mb = todo.reduce((a, f) => a + (f.s || 0), 0) / 1048576;
     if (!manual) { UI.toast(`⬆️ يوجد إصدار جديد ${R.v} — من ⚙️ الإعدادات «تحديث التطبيق الآن»`, 6000); return; }
     if (S.rec.status !== 'idle' && !confirm('يوجد تسجيل جارٍ (محفوظ تلقائياً). متابعة التحديث؟')) return;
-    if (!confirm(`يوجد إصدار جديد ${R.v} (الحالي ${APP_VERSION}).\nحجم التحديث نحو ${Math.max(1, Math.round(R.kb / 1024 * 10) / 10)} ميجا — الخرائط لا يُعاد تنزيلها.\n\nتحديث الآن؟ مواقعك المحفوظة باقية.`)) return;
+    const big = todo.some(f => f.s > 20 * 1048576);
+    if (!confirm(`يوجد إصدار جديد ${R.v} (الحالي ${APP_VERSION}).\nسيُنزَّل ${todo.length} ملف تغيّر فقط — نحو ${mb < 1 ? 'أقل من 1' : Math.round(mb)} ميجا${big ? ' (يشمل بيانات كبيرة — يُفضَّل واي فاي)' : ''}.\n\nتحديث الآن؟ مواقعك المحفوظة باقية.`)) return;
     this.busy = true;
-    window.__webUpdProgress = (i, n) => {
+    window.__webUpdProgress = (i, n, doneMB) => {
       const bar = this.bar(); bar.style.display = 'block';
-      bar.firstElementChild.style.width = Math.round(i / n * 100) + '%';
-      bar.lastElementChild.textContent = `⬇ تحديث التطبيق إلى ${R.v}: ${i}/${n}`;
+      const pct = mb > 1 && doneMB != null ? Math.min(100, doneMB / mb * 100) : i / n * 100;
+      bar.firstElementChild.style.width = Math.round(pct) + '%';
+      bar.lastElementChild.textContent = `⬇ تحديث التطبيق إلى ${R.v}: ${i}/${n} ملف${doneMB ? ` · ${doneMB}/${Math.round(mb)} ميجا` : ''}`;
     };
     window.__webUpdDone = async (ok, msg) => {
       this.busy = false; this.bar().style.display = 'none';
@@ -5674,8 +5685,10 @@ const ApkUpdate = {
       } catch (e) {}
       setTimeout(() => location.replace(location.pathname + '?u=' + Date.now()), 900);
     };
-    window.__webUpdProgress(0, R.files.length);
-    AndroidApp.webUpdate(R.files.join('\n'), R.v);
+    window.__webUpdProgress(0, todo.length, 0);
+    // one line per file: path [TAB parts joined with |] — version.json last, so a broken download leaves the old one
+    const lines = todo.filter(f => f.p !== 'version.json').map(f => f.p + (f.parts ? '\t' + f.parts.join('|') : '')).concat(['version.json']);
+    AndroidApp.webUpdate(lines.join('\n'), R.v);
   },
   bar() {
     let b = document.getElementById('upd-bar');
