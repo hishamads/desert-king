@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.3.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -394,7 +394,8 @@ const Car3D = {
   /** Size follows the zoom (bigger close up, smaller zoomed out), within sensible limits. */
   scale() {
     const z = MapView.map ? MapView.map.getZoom() : 16;
-    return Math.max(0.9, Math.min(1.15, Math.pow(2, (z - 16) * 0.1)));
+    const st = S.settings.meStyle || 'car', base = (st === 'dot' || st === 'walk') ? 0.95 : 0.72;
+    return base * Math.max(0.9, Math.min(1.15, Math.pow(2, (z - 16) * 0.1)));
   },
   /** Like Google: the car stays about as wide as a main road (a little wider), growing only
    *  slightly when you zoom in and shrinking slightly when you zoom out. */
@@ -450,6 +451,7 @@ const View3D = {
     if (st) st.classList.toggle('v3d', this.on() && S.view === 'map');
     document.documentElement.style.setProperty('--tilt', ([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58) + 'deg');
     if (st) st.style.setProperty('--persp', Math.round((st.clientHeight || 500) * 1.4) + 'px');   // eye distance ∝ screen height
+    this.fit();
     const b = document.getElementById('btn-3d'); if (b) b.classList.toggle('on', this.on());
     setTimeout(() => Car3D.update(), 120);
     const c = document.getElementById('set-3d'); if (c) c.checked = this.on();
@@ -460,6 +462,24 @@ const View3D = {
         if (S.follow && S.pos) { MapView.map.setView([S.pos.lat, S.pos.lon], MapView.map.getZoom(), { animate: false }); MapView.followTo(L.latLng(S.pos.lat, S.pos.lon), false); }
       } catch (e) {}
     }, 60);
+  },
+  /** The tilted map must reach every corner of the screen below the sky band; its size
+   *  is worked out from the perspective (inverse projection of the screen corners), so
+   *  wide car screens get no empty triangles at the sides. */
+  fit() {
+    const st = document.getElementById('stage'), mapEl = document.getElementById('map'), car = document.getElementById('car3d');
+    const els = [mapEl, car].filter(Boolean);
+    if (!st || !this.on() || S.view !== 'map') { els.forEach(e => { e.style.top = e.style.left = e.style.width = e.style.height = ''; }); return; }
+    const W0 = st.clientWidth || 800, H0 = st.clientHeight || 500;
+    const d = H0 * 1.4, oy = H0 * 0.35, a = ([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58) * Math.PI / 180;
+    const yTop = H0 * 0.1;                                   // above this the sky covers the map
+    const v = H0 * 0 + d * (yTop - H0) / (d * Math.cos(a) + (yTop - oy) * Math.sin(a));
+    const k = d / (d - v * Math.sin(a));
+    const U = Math.min(W0 * 3, (W0 / 2) / k * 1.08 + 24), V = Math.min(H0 * 5, -v * 1.06 + 24);
+    els.forEach(e => {
+      e.style.left = Math.round(W0 / 2 - U) + 'px'; e.style.width = Math.round(2 * U) + 'px';
+      e.style.top = Math.round(H0 - V) + 'px'; e.style.height = Math.round(V) + 'px';
+    });
   },
   toggle() {
     S.settings.view3d = !this.on(); saveSettings();
@@ -2750,6 +2770,7 @@ const MapView = {
       }
     };
     if (window.ResizeObserver) new ResizeObserver(fixSize).observe(mapEl);
+    addEventListener('resize', () => { if (S.settings.view3d) View3D.apply(); });
     addEventListener('resize', fixSize);
     setInterval(fixSize, 2000);
 
@@ -2953,13 +2974,36 @@ const MapView = {
     return m.containerPointToLatLng(L.point(u + W / 2, v + H));
   },
 
+  /** Where your position sits on the VISIBLE screen while following (like Google):
+   *  centred left–right; lower third when moving (more road ahead), a bit below the
+   *  middle when standing; low in 3D. Measured on the real screen, so a car screen's
+   *  scaling or a rotated map can't push it into a corner. */
+  targetScreen() {
+    const st = document.getElementById('stage'); if (!st) return null;
+    const r = st.getBoundingClientRect(), vv = window.visualViewport;
+    const vw = vv ? vv.width : innerWidth, vh = vv ? vv.height : innerHeight, vx = vv ? vv.offsetLeft : 0, vy = vv ? vv.offsetTop : 0;
+    const left = Math.max(r.left, vx), right = Math.min(r.right, vx + vw), top = Math.max(r.top, vy), bottom = Math.min(r.bottom, vy + vh);
+    if (right - left < 50 || bottom - top < 50) return null;
+    const moving = S.pos && S.pos.speed > 1.5;
+    const frac = S.settings.view3d ? 0.8 : moving ? 0.68 : 0.56;
+    return { x: (left + right) / 2, y: top + (bottom - top) * frac };
+  },
   followTo(ll, animate) {
     const m = this.map; if (!m) return;
-    if (!S.settings.view3d) { if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false }); return; }
-    const sz = m.getSize();
-    const want = L.point(sz.x / 2, sz.y * 0.885);
-    const cur = m.latLngToContainerPoint(ll);
-    const d = cur.subtract(want);
+    const el = m.getContainer(), sz = m.getSize();
+    if (!S.settings.view3d && (Math.abs(sz.x - el.clientWidth) > 1 || Math.abs(sz.y - el.clientHeight) > 1)) m.invalidateSize({ animate: false });
+    const T = this.targetScreen();
+    let d = null;
+    try {
+      if (T) {
+        const tc = m.latLngToContainerPoint(this.screenToLatLng(T.x, T.y));
+        d = m.latLngToContainerPoint(ll).subtract(tc);
+      }
+    } catch (e) { d = null; }
+    if (!d || !isFinite(d.x) || !isFinite(d.y)) {      // fallback: plain centring
+      if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false });
+      return;
+    }
     if (Math.abs(d.x) < 1 && Math.abs(d.y) < 1) return;
     m.panBy(d, { animate: !!animate, duration: .4 });
   },
@@ -2981,12 +3025,12 @@ const MapView = {
     const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
     if (now - z.last < pace[0]) return;
 
-    // 8 km/h or less → 18 · 30 → 16.3 · 60 → 15.4 · 100 → 14.7 · ≥140 → 14.5
-    let tz = 18 - 0.9 * Math.log2(Math.max(z.sp, 8) / 8);
-    tz = Math.max(14.5, Math.min(18, tz));
+    // ≤10 km/h → 18.3 · 30 → 17.1 · 60 → 16.4 · 100 → 15.8 · ≥140 → 15.5
+    let tz = 18.3 - 0.75 * Math.log2(Math.max(z.sp, 10) / 10);
+    tz = Math.max(15.5, Math.min(18.3, tz));
     const td = this.turnDist();                                         // a turn is coming: zoom in
     if (td != null && td < 400) tz = Math.max(tz, 17 - td / 400);
-    if (S.settings.view3d) tz = Math.min(18, tz + 0.3);
+    if (S.settings.view3d) tz = Math.min(18.5, tz + 0.3);
     tz = Math.min(tz, this.map.getMaxZoom());
     const cur = this.map.getZoom(), diff = tz - cur;
     if (Math.abs(diff) < 0.2) return;
