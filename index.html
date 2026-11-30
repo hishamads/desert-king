@@ -136,6 +136,7 @@
         <div class="nb-note" id="guide-note"></div>
       </div>
     </div>
+    <div id="sl-sign" class="sl-sign" hidden aria-label="السرعة المسموحة"><b class="ltr">--</b></div>
     <div id="nav-spd" class="nav-spd" aria-label="السرعة"><b id="guide-spd" class="ltr">--</b><small>كم/س</small></div>
   </main>
 
@@ -386,6 +387,11 @@
         <select id="set-tilt"><option value="50">خفيف</option><option value="58">متوسط</option><option value="64">قوي</option></select>
       </label>
       <label class="switch-row"><span>🚗 عرض القيادة عند بدء التوجيه <small class="muted">(الخريطة تتجه معك وتقترب)</small></span><input type="checkbox" id="set-driveview"></label>
+      <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
+      <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
+      <label class="fld">هامش التنبيه فوق السرعة المسموحة
+        <select id="set-speedmargin"><option value="0">بدون هامش</option><option value="5">+5 كم/س</option><option value="10">+10 كم/س</option></select>
+      </label>
       <label class="switch-row">
         <span>🔍 تصغير الخريطة على السرعات العالية</span>
         <input type="checkbox" id="set-autozoom">

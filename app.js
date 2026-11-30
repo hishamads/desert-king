@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.3';
+const APP_VERSION = '3.7.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -548,6 +548,142 @@ const View3D = {
  * position). Dark interface, dark vector map, dimmed satellite and inverted
  * street maps so the screen does not dazzle at night.
  * ========================================================================= */
+/* =========================================================================
+ * Speed limits (OpenStreetMap «maxspeed»), like Google's limit sign.
+ * • With internet, small map squares (≈2 km) around you — and along a planned
+ *   route — are fetched once from Overpass and kept on the device, so they also
+ *   work later without internet.
+ * • The limit of the road you're on = nearest tagged road piece (≤ 20 m) running
+ *   your way. Unknown → no sign (no guessing).
+ * • Over the limit (+ margin, for 3 s): the speed bubble turns red and one soft
+ *   beep + short vibration — once per episode, at most once a minute.
+ * ========================================================================= */
+const SpeedLimit = {
+  G: 0.02,                       // square size (degrees ≈ 2.2 km)
+  tiles: new Map(),              // key → [[lat1,lon1,lat2,lon2,kmh], …] | 'busy' | 'none'
+  cur: null, cand: null, candN: 0, lastSeen: 0,
+  over: false, overSince: 0, lastAlert: 0, under: 0,
+
+  key(lat, lon) { return Math.floor(lat / this.G) + ':' + Math.floor(lon / this.G); },
+  parse(v) {
+    if (!v) return null;
+    const m = String(v).match(/(\d+(?:\.\d+)?)\s*(mph)?/i);
+    if (!m) return null;
+    const k = +m[1] * (m[2] ? 1.609 : 1);
+    return k >= 5 && k <= 160 ? Math.round(k) : null;
+  },
+  async load(k) {
+    if (this.tiles.has(k)) return;
+    this.tiles.set(k, 'busy');
+    let got = null;
+    try { got = await Store.kvGet('sl:' + k, null); } catch (e) {}
+    if (got && Date.now() - (got.t || 0) < 90 * 864e5) { this.tiles.set(k, got.w || []); return; }
+    if (navigator.onLine === false) { this.tiles.delete(k); return; }
+    const [a, b] = k.split(':').map(Number), s = a * this.G, w = b * this.G, n = s + this.G, e = w + this.G;
+    const q = `[out:json][timeout:20];way["highway"]["maxspeed"](${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)});out tags geom;`;
+    for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+      try {
+        const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), 25000);
+        const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
+        clearTimeout(tm);
+        if (!r.ok) continue;
+        const j = await r.json(), segs = [];
+        for (const el of j.elements || []) {
+          const kmh = this.parse(el.tags && (el.tags['maxspeed'] || el.tags['maxspeed:forward']));
+          const g = el.geometry; if (!kmh || !g) continue;
+          for (let i = 1; i < g.length; i++) segs.push([+g[i - 1].lat.toFixed(5), +g[i - 1].lon.toFixed(5), +g[i].lat.toFixed(5), +g[i].lon.toFixed(5), kmh]);
+        }
+        this.tiles.set(k, segs);
+        Store.kvSet('sl:' + k, { t: Date.now(), w: segs }).catch(() => {});
+        return;
+      } catch (e) {}
+    }
+    this.tiles.delete(k);                                   // try again later
+  },
+  /** Fetch the squares a planned route passes through (in the background, one by one). */
+  async prefetchRoute(pts) {
+    if (!pts || navigator.onLine === false) return;
+    const ks = [];
+    for (let i = 0; i < pts.length; i += 3) { const k = this.key(pts[i][0], pts[i][1]); if (ks[ks.length - 1] !== k && !ks.includes(k)) ks.push(k); }
+    for (const k of ks.slice(0, 250)) { if (!this.tiles.has(k)) await this.load(k); }
+  },
+  /** Limit of the road under you (km/h) or null. */
+  lookup(lat, lon, hdg) {
+    const a = Math.floor(lat / this.G), b = Math.floor(lon / this.G);
+    const cos = Math.cos(lat * Math.PI / 180);
+    let best = null, bd = 20;
+    for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) {
+      const segs = this.tiles.get((a + da) + ':' + (b + db));
+      if (!Array.isArray(segs)) { if (da === 0 && db === 0 && !this.tiles.has(a + ':' + b)) this.load(a + ':' + b); continue; }
+      for (const g of segs) {
+        if (Math.abs(g[0] - lat) > 0.003 && Math.abs(g[2] - lat) > 0.003) continue;
+        if (Math.abs(g[1] - lon) > 0.003 && Math.abs(g[3] - lon) > 0.003) continue;
+        const ax = (g[1] - lon) * cos * 111320, ay = (g[0] - lat) * 110540, bx = (g[3] - lon) * cos * 111320, by = (g[2] - lat) * 110540;
+        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+        const u = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+        const d = Math.hypot(ax + u * dx, ay + u * dy);
+        if (d >= bd) continue;
+        if (hdg != null && L2 > 4) {                          // same direction as you (either way along it)
+          const sb = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360, df = Math.abs(angleDiff(sb, hdg));
+          if (df > 35 && df < 145) continue;
+        }
+        bd = d; best = g[4];
+      }
+    }
+    return best;
+  },
+  /** Every GPS fix. */
+  onPos(p) {
+    if (!S.settings.speedLimit || !p) { this.show(null); return; }
+    const kmh = p.speed != null ? p.speed * 3.6 : null;
+    if (kmh == null || kmh < 5) { this.paint(kmh); return; }               // standing: keep the last sign
+    const lim = this.lookup(p.lat, p.lon, MapView._lastHd != null ? MapView._lastHd : S.heading);
+    const now = Date.now();
+    if (lim != null) {
+      this.lastSeen = now;
+      if (lim === this.cur) this.candN = 0;
+      else if (lim === this.cand) { if (++this.candN >= 2) { this.cur = lim; this.candN = 0; } }
+      else { this.cand = lim; this.candN = 1; if (this.cur == null) this.cur = lim; }
+    } else if (now - this.lastSeen > 15000) this.cur = null;                 // left the tagged road
+    this.paint(kmh);
+  },
+  paint(kmh) {
+    this.show(this.cur);
+    const lim = this.cur, now = Date.now(), margin = +S.settings.speedMargin || 5;
+    const overNow = lim != null && kmh != null && kmh > lim + margin;
+    if (overNow) {
+      if (!this.overSince) this.overSince = now;
+      if (!this.over && now - this.overSince > 3000) {
+        this.over = true;
+        if (S.settings.speedWarn !== false && now - this.lastAlert > 60000) { this.lastAlert = now; this.beep(); }
+      }
+    } else {
+      this.overSince = 0;
+      if (this.over && (lim == null || kmh == null || kmh < lim + margin - 3)) this.over = false;
+    }
+    document.body.classList.toggle('overspeed', this.over);
+  },
+  show(lim) {
+    const el = $('#sl-sign'); if (!el) return;
+    el.hidden = lim == null;
+    if (lim != null) setTxt(el.firstElementChild, lim);
+    if (lim == null) document.body.classList.remove('overspeed');
+  },
+  /** One soft two-tone chime + a short buzz — noticeable, not alarming. */
+  beep() {
+    try { navigator.vibrate && navigator.vibrate([90, 60, 90]); } catch (e) {}
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') ac.resume();
+      [[880, 0], [660, 0.18]].forEach(([f, at]) => {
+        const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.value = f;
+        const t0 = ac.currentTime + at; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+        o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + 0.18);
+      });
+    } catch (e) {}
+  }
+};
+
 const Night = {
   mode() { return S.settings.night || 'auto'; },   // default: automatic, sunset → sunrise
   /** Sun elevation (degrees) — NOAA approximation, good to ~1°. */
@@ -953,7 +1089,8 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  driveView: true,  // guidance start: heading-up, follow, close zoom
+  driveView: true,
+  speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
   natKey: '',        // Saudi National Address (SPL) API subscription key
@@ -1324,6 +1461,10 @@ const GPS = {
     if (course != null) { S.lastCourse = course; S.lastCourseT = t; }
     else if (S.lastCourse != null && t - (S.lastCourseT || 0) < 10 * 60 * 1000) course = S.lastCourse;
 
+    if (speed != null && speed > 1 && prev) {                          // average moving speed (≈2 min)
+      const dts = Math.min((t - prev.t) / 1000, 10);
+      S.avgV = S.avgV == null ? speed : S.avgV + (1 - Math.exp(-dts / 120)) * (speed - S.avgV);
+    }
     S.pos = {
       lat: c.latitude, lon: c.longitude,
       alt: (typeof c.altitude === 'number' && !isNaN(c.altitude)) ? c.altitude : null,
@@ -1333,6 +1474,7 @@ const GPS = {
     this.setStatus(c.accuracy <= 15 ? 'good' : c.accuracy <= 50 ? 'fair' : 'poor');
     Heading.update();
     Recorder.onPos(S.pos);
+    try { SpeedLimit.onPos(S.pos); } catch (e) {}
     Guide.update();
     MapView.onPos();
     UI.frame();
@@ -1737,7 +1879,8 @@ const Guide = {
   /** Follow a planned route (see Router.plan). Persisted for offline restarts. */
   setPlan(plan, silent) {
     Store.kvSet('activePlan', plan).catch(() => {});
-    this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to }, silent);
+    if (S.settings.speedLimit) setTimeout(() => SpeedLimit.prefetchRoute(plan.pts), 1500);
+    this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to, segT: plan.segT }, silent);
   },
 
   /** Common set-up for any polyline target. */
@@ -1747,6 +1890,9 @@ const Guide = {
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
     S.target = { mode: 'track', name, pts, cum, near: 0, idx: 0, along: 0, lat: pts[0][0], lon: pts[0][1], needFull: true, lastKind: null, ...extra };
+    // time profile (s from the start) built from each road piece's typical speed → ETA like Google
+    const sT = S.target.segT;
+    if (sT && sT.length === pts.length - 1) { const tc = [0]; for (let i = 0; i < sT.length; i++) tc.push(tc[i] + sT[i]); S.target.tcum = tc; }
     this.arrived = false;
     this.afterSet(silent);
   },
@@ -1891,6 +2037,27 @@ const Guide = {
     MapView.renderGuide();
   },
 
+  /** Time to arrival (ms). Planned routes: the router's typical speed of each road piece
+   *  still ahead (not how fast you happen to be going this second). Otherwise: your average
+   *  moving speed over the last minutes. */
+  etaMs(t) {
+    if (t.tcum && t.cum && t.along != null) {
+      const cum = t.cum, tc = t.tcum, a = Math.max(0, Math.min(t.along, cum[cum.length - 1]));
+      let lo = 0, hi = cum.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= a) lo = mid; else hi = mid; }
+      const f = cum[hi] > cum[lo] ? (a - cum[lo]) / (cum[hi] - cum[lo]) : 0;
+      let sec = tc[tc.length - 1] - (tc[lo] + f * (tc[hi] - tc[lo]));
+      if (t.offTrack > 80) sec += t.offTrack / (OFFROAD_KMH / 3.6);
+      return Math.max(0, sec * 1000);
+    }
+    if (t.isPlan && t.remaining != null) {                                      // older saved plans
+      const plan = S.lastPlan; const tot = t.cum && t.cum[t.cum.length - 1];
+      if (plan && plan.durationS && tot) return plan.durationS * (t.remaining / tot) * 1000;
+    }
+    const v = S.avgV != null && S.avgV > 1 ? S.avgV : (S.pos && S.pos.speed > 1 ? S.pos.speed : null);
+    return v ? t.remaining / v * 1000 : null;
+  },
+
   /** Paint the navigation banner (top) and summary card (bottom). */
   render() {
     const t = S.target;
@@ -1924,9 +2091,9 @@ const Guide = {
 
     // Bottom card: remaining distance, time and arrival clock.
     setTxt($('#guide-dist'), fmtDist(t.remaining));
-    const v = S.pos.speed;
-    if (v && v > 1) {
-      const ms = t.remaining / v * 1000, at = new Date(Date.now() + ms);
+    const ms = this.etaMs(t);
+    if (ms != null) {
+      const at = new Date(Date.now() + ms);
       setTxt($('#guide-eta'), `${fmtDurShort(ms)} · ${X('وصول', 'arrive')} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
     } else setTxt($('#guide-eta'), '');
     setTxt($('#guide-brg'), `${Math.round(t.brg)}°`);
@@ -2269,7 +2436,7 @@ const Router = {
   /** Ask OSRM for a driving route a → b. Throws when offline / no route. */
   async osrm(a, b) {
     const url = `${ROUTER_URL}${a.lon.toFixed(6)},${a.lat.toFixed(6)};${b.lon.toFixed(6)},${b.lat.toFixed(6)}` +
-                '?overview=full&geometries=geojson&steps=true';
+                '?overview=full&geometries=geojson&steps=true&annotations=duration';
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
@@ -2289,6 +2456,7 @@ const Router = {
       return {
         pts: rt.geometry.coordinates.map(c => [c[1], c[0]]),
         distance: rt.distance, duration: rt.duration, steps,
+        segDur: rt.legs[0] && rt.legs[0].annotation && rt.legs[0].annotation.duration,   // s per geometry segment (road's typical speed)
         snapStart: j.waypoints[0].distance || 0, snapEnd: j.waypoints[1].distance || 0
       };
     } finally { clearTimeout(timer); }
@@ -2372,7 +2540,7 @@ const Router = {
       roadDuration = road.duration;
       this._lastPref = pref; this._lastOffline = !!road.offline;
       if (road.snapStart > 40) parts.push({ kind: 'direct', pts: [[from.lat, from.lon], road.pts[0]] });
-      parts.push({ kind: 'road', pts: road.pts, steps: road.steps });
+      parts.push({ kind: 'road', pts: road.pts, steps: road.steps, segDur: road.segDur });
       const end = road.pts[road.pts.length - 1];
       const gapTo = offPts ? offPts[0] : [to.lat, to.lon];
       if (haversine(end[0], end[1], gapTo[0], gapTo[1]) > 40) parts.push({ kind: 'direct', pts: [end, gapTo] });
@@ -2385,21 +2553,24 @@ const Router = {
 
   /** Concatenate parts into one path with per-segment kind and absolute-distance steps. */
   finish(from, to, parts, _unused, online, roadDuration, approach) {
-    const pts = [], segKind = [], steps = [];
+    const pts = [], segKind = [], steps = [], segT = [];
     let along = 0, roadM = 0, offM = 0;
     parts.forEach((part, pi) => {
       const startAlong = along;
-      for (const p of part.pts) {
+      const sd = part.kind === 'road' && part.segDur && part.segDur.length === part.pts.length - 1 ? part.segDur : null;
+      part.pts.forEach((p, k) => {
         if (pts.length) {
           const q = pts[pts.length - 1];
-          if (q[0] === p[0] && q[1] === p[1]) continue;
+          if (q[0] === p[0] && q[1] === p[1]) return;
           const d = haversine(q[0], q[1], p[0], p[1]);
           along += d;
           if (part.kind === 'road') roadM += d; else offM += d;
           segKind.push(part.kind);
+          // seconds for this piece: the road's typical speed from the router, else off-road pace
+          segT.push(Math.round((sd && k > 0 && sd[k - 1] > 0 ? sd[k - 1] : d / (OFFROAD_KMH / 3.6)) * 10) / 10);
         }
         pts.push([p[0], p[1]]);
-      }
+      });
       // Instructions for this part.
       if (part.kind === 'road' && part.steps) {
         for (const s of part.steps) {
@@ -2417,7 +2588,7 @@ const Router = {
     return {
       name: to.name, from: { lat: from.lat, lon: from.lon, name: from.name }, to: { lat: to.lat, lon: to.lon, name: to.name, trackId: to.trackId, noApproach: to.noApproach },
       pts, segKind, steps, parts: parts.map(p => ({ kind: p.kind, pts: p.pts })),
-      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), online, created: Date.now(),
+      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), segT, online, created: Date.now(),
       pref: this._lastPref || S.settings.routePref || 'fastest', offlineRoad: !!this._lastOffline
     };
   }
@@ -2659,9 +2830,11 @@ const OfflineRouter = {
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
     let duration = 0;
+    const segDur = new Array(Math.max(0, pts.length - 1)).fill(0);
     legs.forEach((L, i) => {
       const end = i + 1 < legs.length ? legs[i + 1].at : pts.length - 1, len = cum[end] - cum[L.at];
-      const c = g.ec[L.e]; duration += len / (this.SPEED[c] * (g.ef[L.e] ? 0.6 : 1) / 3.6);
+      const c = g.ec[L.e], v = this.SPEED[c] * (g.ef[L.e] ? 0.6 : 1) / 3.6; duration += len / v;
+      for (let k = L.at; k < end; k++) segDur[k] = (cum[k + 1] - cum[k]) / v;
     });
     const nm = e => g.names[g.en[e]] || '';
     const brg = (i, j) => bearing(pts[i][0], pts[i][1], pts[j][0], pts[j][1]);
@@ -2692,7 +2865,7 @@ const OfflineRouter = {
     steps.push({ rel: cum[cum.length - 1], text: '', type: 'arrive', m: { type: 'arrive' }, nm: '' });
     steps[0].text = Router.stepText({ maneuver: { type: 'depart' }, name: steps[0].nm });
     steps[steps.length - 1].text = Router.stepText({ maneuver: { type: 'arrive' } });
-    return { pts, distance: cum[cum.length - 1], duration, steps, snapStart: sa.d, snapEnd: sb.d, offline: true };
+    return { pts, distance: cum[cum.length - 1], duration, steps, segDur, snapStart: sa.d, snapEnd: sb.d, offline: true };
   }
 };
 
@@ -5974,6 +6147,7 @@ function syncSettingsForm() {
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
+  $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
   $('#set-maxacc').value = S.settings.maxAcc;
@@ -6359,6 +6533,9 @@ function bindUI() {
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
+  $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
+  $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
+  $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
   $$('#sheet-menu .menu-group > h3:not(.sub-h)').forEach((h, i) => {

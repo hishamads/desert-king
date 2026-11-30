@@ -720,3 +720,20 @@ html.night .fav-tile, html.night .tool { background: #2b3139; }
 .act.on i { background: #fef7e0; border-color: #f9d27a; }
 .fav-pick .tool.on { background: #fef7e0; border-color: #f9d27a; }
 #plan-favs[hidden] { display: none; }
+
+/* Speed-limit sign (white disc, red ring) — above the speed, bottom-right */
+.sl-sign { position: absolute; z-index: 940; right: calc(var(--sar) + 16px); bottom: calc(var(--sab) + 122px);
+  width: 58px; height: 58px; border-radius: 50%; background: #fff; border: 6px solid #d93025; box-shadow: var(--shadow);
+  display: flex; align-items: center; justify-content: center; -webkit-transform: translateZ(0); transform: translateZ(0); }
+.sl-sign[hidden] { display: none; }
+.sl-sign b { font-size: 21px; font-weight: 900; color: #202124; font-variant-numeric: tabular-nums; }
+body.guiding .sl-sign { bottom: calc(var(--sab) + 190px); right: calc(var(--sar) + 17px); }
+body.sheet-open .sl-sign { display: none; }
+body:not(.guiding) .sl-sign { bottom: calc(var(--sab) + 96px); }
+html.uiz #sl-sign { zoom: var(--uiz); }
+/* over the limit: the speed turns red (gentle pulse), like Google */
+body.overspeed .nav-spd { background: #d93025; border-color: #d93025; }
+body.overspeed .nav-spd b, body.overspeed .nav-spd small { color: #fff; }
+body.overspeed #t-spd { color: #d93025; }
+body.overspeed .sl-sign { animation: slPulse 1.2s ease-in-out infinite; }
+@keyframes slPulse { 50% { transform: translateZ(0) scale(1.08); } }
