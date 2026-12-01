@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.24';
+const APP_VERSION = '3.12.25';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -892,10 +892,14 @@ const Radio = {
       this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
       this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
       this.es.onerror = () => { this.online = false; this.syncUI(); };
-      this.es.onmessage = e => { try { this.onMsg(JSON.parse(e.data)); } catch (x) {} };
+      this.es.onmessage = e => { try { this.rx(JSON.parse(e.data)); } catch (x) {} };
     } catch (e) {}
-    clearInterval(this._hb);
-    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 60000);
+    // some screens (car head units, some networks) send fine but never receive the live stream:
+    // our own «hello» must come back within 8 s, otherwise we fetch the channel every few seconds
+    clearInterval(this._hb); clearInterval(this._pl); this.poll = false; this.seen = this.seen || {};
+    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 30000);
+    this._pl = setInterval(() => { if (this.poll || !this.online) this.pull(); }, 5000);
+    setTimeout(() => this.pull(), 1500);
     this.syncUI();
   },
   /** Ask for the microphone (needs a tap on iPhone) and hand it to every open connection. */
@@ -957,7 +961,7 @@ const Radio = {
 
   stop() {
     if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
-    clearInterval(this._hb);
+    clearInterval(this._hb); clearInterval(this._pl);
     Object.keys(this.pcs).forEach(k => this.drop(k));
     if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
   },
@@ -966,8 +970,28 @@ const Radio = {
     obj.k = 'dkr2'; obj.from = this.me();
     try { const r = await fetch(this.HOST + encodeURIComponent(tp) + '?title=dkrsig', { method: 'POST', body: JSON.stringify(obj) }); return r.ok; } catch (e) { return false; }
   },
+  // every message, from the live stream or a fetch, goes through here once
+  rx(m) {
+    if (!m || !m.id) return this.onMsg(m);
+    if (this.seen[m.id]) return; this.seen[m.id] = Date.now();
+    if (m.time) this.since = m.id;
+    const ks = Object.keys(this.seen); if (ks.length > 400) ks.slice(0, 200).forEach(k => delete this.seen[k]);
+    this.onMsg(m);
+  },
+  async pull() {
+    const tp = this.topic(); if (!tp || !S.settings.radioOn || this._pulling) return;
+    this._pulling = true;
+    try {
+      const r = await fetch(this.HOST + encodeURIComponent(tp) + '/json?poll=1&since=' + (this.since || '45s'), { cache: 'no-store' });
+      const t = await r.text();
+      t.split('\n').forEach(l => { if (l.trim()) { try { const m = JSON.parse(l); m._live = false; this.rx(m); } catch (e) {} } });
+      if (r.ok && !this.online) { this.online = true; this.syncUI(); }
+    } catch (e) {}
+    this._pulling = false;
+  },
   hello(kind) {
-    const p = S.pos;
+    const p = S.pos; const sent = Date.now();
+    if (kind === 'hello') setTimeout(() => { if (!(this.echo > sent)) { if (!this.poll) { this.poll = true; this.pull(); } } else this.poll = false; }, 8000);
     this.sig({ t: kind, n: this.name(), lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
   },
   prune() {
@@ -982,6 +1006,7 @@ const Radio = {
       try { d = JSON.parse(m.message); } catch (e) {
         if (m.attachment) { try { d = JSON.parse(await (await fetch(m.attachment.url)).text()); } catch (x) {} }
       }
+      if (d && d.from === this.me() && d.t === 'hello' && m._live !== false) this.echo = Date.now();
       if (!d || d.k !== 'dkr2' || d.from === this.me()) return;
       if (d.to && d.to !== this.me()) return;
       const who = this.members[d.from] || (this.members[d.from] = {});
