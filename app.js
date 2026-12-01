@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.10.0';
+const APP_VERSION = '3.10.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4010,17 +4010,52 @@ const MapView = {
     const v = S.pos.speed != null && isFinite(S.pos.speed) ? S.pos.speed : 0;
     const cur = n.fix ? this.navPredict(now) : null;
     let lat = S.pos.lat, lon = S.pos.lon;
-    if (cur && v < 0.8 && haversine(cur.lat, cur.lon, lat, lon) < Math.max(5, (S.pos.acc || 10) * 0.5)) { lat = cur.lat; lon = cur.lon; }   // standing: hold still
-    n.fix = { lat, lon, t: now, v, hd: S.heading };
+    let along = null;
+    if (cur && v < 0.8 && haversine(cur.lat, cur.lon, lat, lon) < Math.max(5, (S.pos.acc || 10) * 0.5)) { lat = cur.lat; lon = cur.lon; along = n.fix && n.fix.along; }   // standing: hold still
+    else {
+      // Google: the marker sits ON the road. On a planned route, put it on the route line
+      // (and later move it along the line, round the bends); while free-driving, on the
+      // nearest road of the offline road network when it runs your way.
+      const sn = this.snapFix(lat, lon, v);
+      if (sn) { lat = sn.lat; lon = sn.lon; along = sn.along; }
+    }
+    n.fix = { lat, lon, t: now, v, hd: S.heading, along };
     // carry the difference between where the marker is drawn and the new fix, then fade it out
     if (cur && haversine(cur.lat, cur.lon, lat, lon) < 80) n.off = { la: cur.lat - lat, lo: cur.lon - lon, t: now };
     else n.off = { la: 0, lo: 0, t: now };
     this.navKick();
   },
+  /** Where the fix belongs on the road: {lat, lon, along?} or null (show the raw fix). */
+  snapFix(lat, lon, v) {
+    const t = S.target, acc = S.pos.acc || 10;
+    try {
+      if (t && t.mode === 'track' && t.isPlan && t.along != null && t.offTrack != null && t.cum
+          && t.offTrack < Math.max(20, Math.min(35, acc * 1.5))) {
+        const q = this.pathAt(t.along);
+        return { lat: q[0], lon: q[1], along: t.along };
+      }
+      const R = OfflineRouter;
+      if (!t && v > 3 && R.g && S.settings.snapRoads !== false) {
+        const sn = R.snap(lat, lon);
+        if (sn && sn.d < Math.min(15, Math.max(8, acc))) {
+          const pp = R.edgePts(sn.e), a = R.toLL(pp[sn.seg][0], pp[sn.seg][1]), b = R.toLL(pp[sn.seg + 1][0], pp[sn.seg + 1][1]);
+          const rb = bearing(a[0], a[1], b[0], b[1]), df = S.heading == null ? 0 : Math.abs(angleDiff(rb, S.heading));
+          if (df < 30 || df > 150) { const q = R.toLL(sn.px, sn.py); return { lat: q[0], lon: q[1] }; }
+        }
+      }
+    } catch (e) {}
+    return null;
+  },
   navPredict(now) {
     const n = this.nav, f = n.fix; if (!f) return null;
     let lat = f.lat, lon = f.lon;
-    if (f.v >= 0.8 && f.hd != null) {
+    this.navAlong = null;
+    if (f.along != null && f.v >= 0.8 && S.target && S.target.cum) {
+      // along the route line at your speed — follows bends instead of cutting across them
+      const dt = Math.min((now - f.t) / 1000, 2), tot = S.target.cum[S.target.cum.length - 1];
+      const a = Math.min(tot, f.along + f.v * dt), q = this.pathAt(a);
+      lat = q[0]; lon = q[1]; this.navAlong = a;
+    } else if (f.v >= 0.8 && f.hd != null) {
       const dt = Math.min((now - f.t) / 1000, 1.5), dist = f.v * dt, h = f.hd * Math.PI / 180;
       lat += (dist * Math.cos(h)) / 111320; lon += (dist * Math.sin(h)) / (111320 * Math.cos(lat * Math.PI / 180));
     }
@@ -4094,7 +4129,10 @@ const MapView = {
     try {
       if (t && t.mode === 'track' && t.isPlan && t.along != null && t.offTrack != null && t.offTrack < 25
           && p && p.speed != null && p.speed > 1.5) {
-        const a = this.pathAt(t.along), b = this.pathAt(t.along + Math.max(15, p.speed * 1.5));
+        // direction of the road at the marker: a little behind to a little ahead (smooth over
+        // the line's corners), the look-ahead growing with speed — Google turns with the road
+        const a0 = this.navAlong != null ? this.navAlong : t.along;
+        const a = this.pathAt(a0 - 6), b = this.pathAt(a0 + Math.max(18, p.speed * 1.6));
         if (haversine(a[0], a[1], b[0], b[1]) > 5) {
           const rb = bearing(a[0], a[1], b[0], b[1]);
           // trust the road unless you're clearly heading another way (U-turn, wrong carriageway)
