@@ -677,8 +677,8 @@ body:not(.net-on) .net-only, body:not(.share-on) .share-only, body.apk .no-apk {
 
 /* Settings: foldable sections */
 #sheet-menu .menu-group > h3:not(.sub-h) { cursor: pointer; position: relative; padding-left: 26px; user-select: none; -webkit-user-select: none; }
-#sheet-menu .menu-group > h3:not(.sub-h)::after { content: '⌃'; position: absolute; left: 4px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 16px; transition: transform .2s; }
-#sheet-menu .menu-group.folded > h3:not(.sub-h)::after { transform: translateY(-50%) rotate(180deg); }
+#sheet-menu .menu-group > h3:not(.sub-h)::after { content: '▾'; position: absolute; left: 4px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 16px; transition: transform .2s; }
+#sheet-menu .menu-group.folded > h3:not(.sub-h)::after { transform: translateY(-50%) rotate(90deg); }
 #sheet-menu .menu-group.folded > :not(:first-child) { display: none !important; }
 #sheet-menu .menu-group.folded { padding-bottom: 4px; }
 
@@ -977,3 +977,27 @@ html.night .mictest { background: #2b3139; }
 .sheet .sheet-head { position: -webkit-sticky; position: sticky; top: -8px; z-index: 5; background: var(--card);
   margin: -8px -4px 10px; padding: 10px 4px 8px; }
 .sheet .sheet-head .x { flex: none; width: 40px; height: 40px; }
+
+/* ===== Guidance on ANY landscape screen ≥ 640 px (car head units of every size, Android
+   phones turned sideways, tablets): cards in one column on the driver's (left) side; speed,
+   limit sign and mic in a row beside the bottom card; map buttons on the right ===== */
+@media (min-width: 640px) and (orientation: landscape) {
+  body.guiding { --pw: min(max(34vw, 330px), 520px); }
+  body.guiding .nav-top { right: auto; left: calc(var(--sal) + 12px); top: calc(var(--sat) + 12px); width: var(--pw); min-width: 0; max-width: none; border-radius: 16px; padding-top: 12px; }
+  body.guiding .nav-bottom { right: auto; left: calc(var(--sal) + 12px); bottom: calc(var(--sab) + 12px); width: var(--pw); min-width: 0; max-width: none; border-radius: 16px; padding-bottom: 14px; }
+  body.guiding .nav-spd { right: auto; left: calc(var(--sal) + 24px + var(--pw)); bottom: calc(var(--sab) + 12px); }
+  body.guiding .sl-sign { right: auto; left: calc(var(--sal) + 29px + var(--pw)); bottom: calc(var(--sab) + 92px); }
+  body.guiding .ptt-fab { left: calc(var(--sal) + 100px + var(--pw)); top: auto; bottom: calc(var(--sab) + 15px); margin-top: 0; }
+  body.guiding .nav-resume { left: calc(var(--sal) + 176px + var(--pw)); transform: translateZ(0); bottom: calc(var(--sab) + 22px); }
+  body.guiding .fab-right { top: calc(var(--sat) + 12px); left: auto; right: calc(var(--sar) + 12px); }
+  body.guiding .fab-br { left: auto; right: calc(var(--sar) + 12px); bottom: calc(var(--sab) + 12px); }
+  body.guiding .rec-pill { top: calc(var(--sat) + 12px); }
+  body.guiding .toast { bottom: auto; top: calc(var(--sat) + 16px); left: calc(var(--sal) + 24px + var(--pw)); right: calc(var(--sar) + 76px); transform: none; max-width: none; }
+  body.guiding .nt-then { right: 14px; }
+}
+
+/* inline icons (old car Android has no font for ⏻ ⤢ ⧉ ⇅) */
+svg.ic { display: inline-block; vertical-align: middle; }
+.rf-power svg.ic, .nb-ov svg.ic { display: block; margin: auto; }
+.act i svg.ic { margin-top: 10px; }
+.tool span svg.ic { display: block; margin: 4px auto; }

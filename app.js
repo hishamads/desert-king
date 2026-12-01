@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.15';
+const APP_VERSION = '3.12.16';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4593,8 +4593,8 @@ const MapView = {
     // wide car screen while guiding: the cards sit on the left, so you go in the middle
     // of the free part on the right (Google's landscape layout)
     let x = (left + right) / 2;
-    if (document.body.classList.contains('guiding') && innerWidth >= 900 && innerWidth / innerHeight >= 4 / 3) {
-      const pw = Math.max(360, Math.min(520, innerWidth * 0.34)) + 24;
+    if (document.body.classList.contains('guiding') && innerWidth >= 640 && innerWidth > innerHeight) {
+      const pw = Math.max(330, Math.min(520, innerWidth * 0.34)) + 24;
       x = left + pw + (right - left - pw) / 2;
     }
     return { x, y: top + (bottom - top) * frac };
@@ -7618,7 +7618,7 @@ const Actions = {
     const pts = t.pts ? t.pts.slice(Math.max(0, (t.idx || 0) - 1)) : [[t.lat, t.lon]];
     if (S.pos) pts.push([S.pos.lat, S.pos.lon]);
     const b = L.latLngBounds(pts.map(p => L.latLng(p[0], p[1])));
-    const sm = innerWidth > 900 && innerWidth > innerHeight;
+    const sm = innerWidth >= 640 && innerWidth > innerHeight;
     MapView.map.fitBounds(b, { paddingTopLeft: [sm ? 460 : 40, sm ? 40 : 170], paddingBottomRight: [40, sm ? 40 : 140], maxZoom: 17, animate: true });
     updateCompass && updateCompass();
   },
