@@ -934,3 +934,15 @@ html.night .sosrx-coord { background: #2b3139; }
   text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; pointer-events: none; }
 html.night .lm-mk span { color: #ffe0b2; text-shadow: 0 0 2px #000, 0 0 3px #000; }
 .vmode button small { font-size: 10px; color: var(--muted); font-weight: 500; }
+
+/* wide car screen (landscape): the search bar sits on the right, so the left button column
+   starts at the top (no overlap with the lower column); chips never get cut — they wrap */
+@media (min-width: 900px) and (orientation: landscape) {
+  .fab-right { top: calc(var(--sat) + 12px); }
+  .map-chips { flex-wrap: wrap; overflow: visible; }
+  .map-chips .mchip { margin-bottom: 6px; padding: 6px 11px; font-size: 13px; }
+}
+@media (min-width: 1024px) and (orientation: landscape) {
+  .topbar { width: 820px; }
+  html.uiz .topbar { width: min(820px, 64vw / var(--uiz)); }
+}
