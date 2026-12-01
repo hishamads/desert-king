@@ -1006,3 +1006,6 @@ svg.ic { display: inline-block; vertical-align: middle; }
 .rf-link{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:14px}
 .rf-link+.rf-link{border-top:1px solid var(--line,#ddd)}
 .rf-link span{opacity:.85;font-size:13px}
+
+.rf-adv{margin-top:10px;border:1px solid var(--line,#ddd);border-radius:12px;padding:8px 12px}
+.rf-adv summary{cursor:pointer;font-weight:600;font-size:14px}

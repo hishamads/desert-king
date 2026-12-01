@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.20';
+const APP_VERSION = '3.12.21';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -861,6 +861,13 @@ const Radio = {
   // public «Open Relay» TURN servers pass the (encrypted) audio along — nothing is stored.
   // exactly the servers of the version that worked live (the public relay added later was dead and only slowed things)
   ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+  // a private relay (free Metered account) carries the sound when mobile networks block the direct path
+  ice() {
+    const u = (S.settings.radioTurnu || '').trim(), p = (S.settings.radioTurnp || '').trim();
+    if (!u || !p) return this.ICE;
+    return this.ICE.concat([{ urls: ['stun:stun.relay.metered.ca:80'] },
+      { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: u, credential: p }]);
+  },
   es: null, stream: null, pcs: {}, fail: {}, members: {}, peers: {}, q: [], playing: false,
   topic() {
     const f = String(S.settings.radioFreq || '').replace(/[^0-9a-z.]/gi, '').replace(/\./g, '_');
@@ -1002,7 +1009,7 @@ const Radio = {
   /* ---------- live connections (WebRTC) ---------- */
   newPc(id, offer) {
     this.drop(id);
-    const pc = new RTCPeerConnection({ iceServers: this.ICE });
+    const pc = new RTCPeerConnection({ iceServers: this.ice() });
     const x = { pc, id, au: null, dc: null };
     if (offer) {
       const t = pc.addTransceiver('audio', { direction: 'sendrecv' });
@@ -1221,6 +1228,7 @@ const Radio = {
     const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
     const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
+    ['turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el && document.activeElement !== el) el.value = S.settings['radio' + k[0].toUpperCase() + k.slice(1)] || ''; });
     const ft = $('#radio-fab-t'); if (ft) ft.checked = S.settings.radioFab !== false;
     $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
@@ -1231,8 +1239,8 @@ const Radio = {
         const cs = x ? (x.pc.connectionState || x.pc.iceConnectionState) : '';
         const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
         const s = ok ? (x.blocked ? '🔇 الصوت موقوف — المس الشاشة' : '🟢 مباشر' + (x.path === 'relay' ? ' عبر خادم وسيط' : x.path === 'direct' ? ' (اتصال مباشر)' : ''))
-          : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال — الشبكة تمنع الصوت'
-          : x && now - (x.t0 || now) > 25000 ? '❌ لم يكتمل الاتصال — الشبكة تمنع الصوت أو الجهاز الآخر بإصدار قديم'
+          : this.fail[k] && now - this.fail[k] < 120000 ? (S.settings.radioTurnu ? '❌ تعذّر الاتصال حتى عبر خادم الصوت' : '❌ الشبكة تمنع الصوت — أضف «خادم الصوت» بالأسفل')
+          : x && now - (x.t0 || now) > 25000 ? (S.settings.radioTurnu ? '❌ لم يكتمل الاتصال حتى عبر خادم الصوت' : '❌ الشبكة تمنع الصوت — أضف «خادم الصوت» بالأسفل')
           : x ? '⏳ يتصل…' : '⏳ بانتظار الاتصال';
         return `<div class="rf-link"><b>${nm}</b><span>${s}</span></div>`;
       });
@@ -7884,7 +7892,7 @@ function bindUI() {
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
-  ['freq', 'name', 'pin'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
+  ['freq', 'name', 'pin', 'turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
   $$('.ptt').forEach(b => Radio.bindPTT(b));
   $('#ov-op').addEventListener('input', e => Overlays.setOpacity(e.target.dataset.k, +e.target.value));
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
