@@ -958,3 +958,17 @@ html.night .mictest { background: #2b3139; }
   .ptt-fab { left: calc(var(--sal) + 88px); top: auto; bottom: calc(var(--sab) + 24px); margin-top: 0; }
   body.guiding .ptt-fab { bottom: calc(var(--sab) + 130px); }
 }
+
+/* any landscape screen from 640 px (car head units report ~850–1280 px): search bar on the
+   right part, chips wrap (never cut), left buttons start at the top */
+@media (orientation: landscape) and (min-width: 640px) {
+  .topbar { left: auto; width: min(820px, 64vw); }
+  html.uiz .topbar { width: min(820px, 64vw / var(--uiz)); }
+  .fab-right { top: calc(var(--sat) + 10px); }
+  .map-chips { flex-wrap: wrap; overflow: visible; }
+  .map-chips .mchip { margin-bottom: 6px; padding: 6px 10px; font-size: 13px; }
+  .ptt-fab { left: calc(var(--sal) + 88px); top: auto; bottom: calc(var(--sab) + 24px); margin-top: 0; }
+  body.guiding .ptt-fab { bottom: calc(var(--sab) + 130px); }
+}
+.fab-right { transform-origin: left top; }
+.fab-br { transform-origin: left bottom; }

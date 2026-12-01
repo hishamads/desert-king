@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.9';
+const APP_VERSION = '3.12.10';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1177,6 +1177,7 @@ const Radio = {
   syncUI() {
     const on = !!(S.settings.radioOn && this.topic());
     document.body.classList.toggle('radio-on', on);
+    try { FabFit.go && FabFit.go(); } catch (e) {}
     document.body.classList.toggle('radio-fab', S.settings.radioFab !== false);
     document.body.classList.toggle('radio-talk', !!this.talking);
     document.body.classList.toggle('radio-rx', !!this.talker);
@@ -1350,6 +1351,28 @@ const Landmarks = {
         .on('click', () => Place.openNamed({ lat: r[2], lon: r[3], name: r[0], icon: ic, label: (KIND_AR[kk] || ['معلم'])[0] + (r[1] ? ' · ' + r[1] : '') }))
         .addTo(this.lay);
     }
+  }
+};
+
+/* Keep the two left button columns apart on short screens (car head units): if they would
+ * touch, both are scaled down just enough (never below 60 %). */
+const FabFit = {
+  run() {
+    const a = document.querySelector('.fab-right'), b = document.querySelector('.fab-br');
+    if (!a || !b) return;
+    a.style.transform = b.style.transform = '';
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    if (!ra.height || !rb.height) return;
+    const gap = rb.top - ra.bottom;
+    if (gap >= 10) return;
+    const k = Math.max(0.6, Math.min(1, (rb.bottom - ra.top - 10) / (ra.height + rb.height)));
+    a.style.transform = b.style.transform = `scale(${k.toFixed(3)})`;
+  },
+  init() {
+    const go = () => { clearTimeout(this.t); this.t = setTimeout(() => this.run(), 120); };
+    addEventListener('resize', go); addEventListener('orientationchange', go);
+    setTimeout(go, 300); setTimeout(go, 1500); setTimeout(go, 4000);
+    this.go = go;
   }
 };
 
@@ -6931,6 +6954,7 @@ function setView(mode, auto = false) {
   }
   const prev = S.view;
   S.view = mode;
+  try { FabFit.go && FabFit.go(); } catch (e) {}
   S.autoSwitched = auto && mode === 'radar';
   document.body.classList.toggle('view-radar', mode === 'radar');
   document.body.classList.toggle('view-map', mode === 'map');
@@ -8040,6 +8064,7 @@ async function boot() {
   Share.start();
   Radio.start();
   Quick.render();
+  FabFit.init();
   Vector.refreshUI();
 
   // First run (or storage was wiped): add the bundled camping sites automatically.
