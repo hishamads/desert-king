@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.25';
+const APP_VERSION = '3.13.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -886,8 +886,7 @@ const Radio = {
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
-    // radio on = mic on standby (muted, nothing sent or recorded) so a press is heard at once
-    if (this.canTalk() && !this.stream && this.userTap) await this.getMic();
+    // the mic is not kept open: it opens only while you press (no indicator otherwise)
     try {
       this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
       this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
@@ -942,7 +941,7 @@ const Radio = {
       if (this.stream && !this.talking) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
       box.innerHTML = peak > 6 ? `<b style="color:#137333">✅ الميكروفون يعمل — سُمع صوتك (${Math.round(peak / 1.28)}%)</b>` : `<b class="warn">⚠️ الميكروفون فُتح لكن لم يُسمع صوت — قد يكون ميكروفون السيارة غير موصول بالتطبيقات</b><small>${info}</small>`;
     } catch (e) { box.innerHTML = '<b class="warn">❌ ' + escapeHtml(String(e && e.message || e)) + '</b>'; }
-    if (!this.talking && !S.settings.radioOn) this.releaseMic();
+    if (!this.talking) this.releaseMic();
   },
   /** Close the microphone completely (the phone's mic indicator goes off). */
   releaseMic() {
@@ -973,7 +972,7 @@ const Radio = {
   // every message, from the live stream or a fetch, goes through here once
   rx(m) {
     if (!m || !m.id) return this.onMsg(m);
-    if (this.seen[m.id]) return; this.seen[m.id] = Date.now();
+    this.seen = this.seen || {}; if (this.seen[m.id]) return; this.seen[m.id] = Date.now();
     if (m.time) this.since = m.id;
     const ks = Object.keys(this.seen); if (ks.length > 400) ks.slice(0, 200).forEach(k => delete this.seen[k]);
     this.onMsg(m);
@@ -1023,13 +1022,13 @@ const Radio = {
       this.syncUI();
       return;
     }
-    if (m.attachment && false) {                                            // (old clip messages: ignored — live only)
+    if (m.attachment) {                                                     // a recorded piece of someone's transmission
       let meta = {}; try { meta = JSON.parse(decodeURIComponent(m.title || '')); } catch (e) {}
       if (meta.k !== 'dkr1' || meta.dev === this.me()) return;
       const x = this.pcs[meta.dev];
       if (x && this.live().includes(x)) return;                              // already heard it live
       if (meta.lat != null) { this.peers[meta.dev] = { n: meta.n, lat: meta.lat, lon: meta.lon, t: Date.now() }; this.drawPeers(); }
-      this.q.push({ n: meta.n || '؟', url: m.attachment.url }); this.next();
+      this.q.push({ n: meta.n || '؟', url: m.attachment.url, s: meta.s || 0, last: meta.last !== 0 }); this.next();
     }
   },
 
@@ -1134,6 +1133,7 @@ const Radio = {
   },
   // phones refuse to start sound by themselves: every touch gives it another try
   kick() {
+    if (this.blockedClip) { this.blockedClip = false; this.next(); }
     Object.values(this.pcs).forEach(x => {
       if (x.au && x.au.paused && x.au.srcObject) { const pr = x.au.play(); if (pr && pr.then) pr.then(() => { x.blocked = false; this.syncUI(); }).catch(() => {}); }
     });
@@ -1158,16 +1158,16 @@ const Radio = {
       if (!ok) { UI.toast(/iPhone|iPad/.test(navigator.userAgent) ? 'اسمح للميكروفون: الإعدادات ← Safari ← الميكروفون ← «سماح»، ثم أعد فتح التطبيق' : 'تعذّر فتح الميكروفون (' + (this.micErr || '') + ') — جرّب «اختبار الميكروفون» في شاشة اللاسلكي', 7000); return; }
       this.micOk = true;
       // the permission question took the press: in «اضغط مطولاً», press again to talk
-      if (!hadPermission && S.settings.radioPtt !== 'toggle' && !this.pressed) { UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
-      if (S.settings.radioPtt !== 'toggle' && !this.pressed) return;   // let go before it opened
+      if (!hadPermission && S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
+      if (S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); return; }   // let go before it opened
     }
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
     this.stream.getAudioTracks().forEach(t => { t.enabled = true; });          // live to everyone connected
     const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
-    // live only: nothing is recorded or stored anywhere
-    this.needClip = false;
-    if (!this.live().length) UI.toast('📻 لا أحد متصل مباشرة على هذا التردد الآن', 2500);
+    // what you say is recorded only while you press, and sent in pieces every 4 s so the others hear you
+    // almost as you talk (a live link, when one works, is heard at once and its pieces are skipped)
+    this.recStart();
     this._max = setTimeout(() => this.up(), 60000);
     this.syncUI();
   },
@@ -1177,38 +1177,59 @@ const Radio = {
     this.ctl({ talk: 0 });
     this.sndRoger();
     this.syncUI();
-    if (this.stream) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });   // back to standby: nothing goes out
-    if (!S.settings.radioOn) this.releaseMic();
+    this.recStop();                                       // the last piece is taken first…
+    this.releaseMic();                                    // …then the mic closes completely (no indicator)
   },
   recStart() {
+    this.rec = null; clearInterval(this._segT);
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') ac.resume();
       const src = ac.createMediaStreamSource(this.stream), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
-      pr.onaudioprocess = e => { if (this.talking) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      pr.onaudioprocess = e => { if (this.rec && this.rec.pr === pr) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
       src.connect(pr); pr.connect(ac.destination);
-      this.rec = { src, pr, bufs, rate: ac.sampleRate };
-    } catch (e) { this.rec = null; }
+      this.rec = { src, pr, bufs, rate: ac.sampleRate, tx: Math.random().toString(36).slice(2, 8), s: 0 };
+      this._segT = setInterval(() => this.recSeg(false), 4000);
+    } catch (e) { this.rec = null; UI.toast('تعذّر التسجيل على هذا الجهاز', 3000); }
   },
-  async recSend() {
-    const r = this.rec; this.rec = null; if (!r) return;
+  recStop() {
+    clearInterval(this._segT);
+    const r = this.rec; if (!r) return;
+    this.recSeg(true);
+    this.rec = null;
     try { r.src.disconnect(); r.pr.disconnect(); } catch (e) {}
-    const ms = Date.now() - this.t0; if (ms < 400) return;
-    const p = S.pos, meta = { k: 'dkr1', n: this.name(), dev: this.me(), d: Math.round(ms / 100) / 10 };
+  },
+  /** Send what was said since the last piece (in order, one after the other). */
+  recSeg(last) {
+    const r = this.rec; if (!r) return;
+    const bufs = r.bufs.splice(0), n = bufs.reduce((a, b) => a + b.length, 0), sec = n / r.rate;
+    if (!last && sec < 0.5) { r.bufs.unshift(...bufs); return; }
+    if (r.s === 0 && sec < 0.4) return;                    // a press too short to say anything
+    const p = S.pos, meta = { k: 'dkr1', n: this.name(), dev: this.me(), tx: r.tx, s: r.s++, last: last ? 1 : 0, d: Math.round(sec * 10) / 10 };
     if (p) { meta.lat = +p.lat.toFixed(5); meta.lon = +p.lon.toFixed(5); }
-    try {
-      const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
-      await fetch(url, { method: 'PUT', body: new Blob([this.wav(r.bufs, r.rate, 8000)]) });
-    } catch (e) {}
+    const body = new Blob([this.wav(bufs, r.rate, 12000)], { type: 'audio/wav' });
+    const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
+    this._chain = (this._chain || Promise.resolve()).then(async () => {
+      for (let i = 0; i < 2; i++) {
+        try { const res = await fetch(url, { method: 'PUT', body }); if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; } } catch (e) {}
+      }
+      UI.toast('⚠️ تعذّر إرسال جزء من كلامك — تحقق من الإنترنت', 3000);
+    });
   },
   next() {
     if (this.playing || this.talking) return;
     const it = this.q.shift(); if (!it) return;
-    this.playing = it; this.talker = it.n; this.syncUI(); this.sndIn();
+    this.playing = it; this.talker = it.n; this.syncUI();
+    if (!it.s) this.sndIn();
     const a = this.au || (this.au = new Audio());
-    a.onended = () => { this.sndRoger(); a.onerror(); };
-    a.onerror = () => { this.playing = false; this.talker = null; this.syncUI(); setTimeout(() => this.next(), 400); };
-    setTimeout(() => { a.src = it.url; const pr = a.play(); if (pr && pr.catch) pr.catch(() => { this.playing = false; this.talker = null; this.syncUI(); }); }, 120);
+    const done = () => { this.playing = false; if (it.last) this.talker = null; this.syncUI(); setTimeout(() => this.next(), it.last ? 400 : 30); };
+    a.onended = () => { if (it.last) this.sndRoger(); done(); };
+    a.onerror = done;
+    setTimeout(() => {
+      a.src = it.url; const pr = a.play();
+      // the phone refused to play without a touch: keep it and play it at the next touch
+      if (pr && pr.catch) pr.catch(() => { this.q.unshift(it); this.playing = false; this.blockedClip = true; this.syncUI(); });
+    }, it.s ? 0 : 160);
   },
   /** Float32 chunks → mono 16-bit WAV at `out` Hz (small, and plays on every phone). */
   wav(bufs, rate, out) {
@@ -1297,7 +1318,7 @@ const Radio = {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
     S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
     // ask for the mic now (one question), then close it again until you talk
-    if (S.settings.radioOn) { this.userTap = true; this.getMic().then(ok => { if (ok) this.micOk = true; }); }
+    if (S.settings.radioOn) { this.userTap = true; this.getMic().then(ok => { if (ok) this.micOk = true; if (!this.talking) this.releaseMic(); }); }
     if (!S.settings.radioOn) this.sig({ t: 'bye' });
     this.start(); try { Quick.render(); } catch (e) {}
     UI.toast(S.settings.radioOn ? '📻 متصل على التردد ' + S.settings.radioFreq + ' — اضغط وتكلّم' : '📻 أُغلق اللاسلكي');
