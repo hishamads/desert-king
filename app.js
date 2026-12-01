@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.16';
+const APP_VERSION = '3.12.17';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -861,7 +861,7 @@ const Radio = {
   // public «Open Relay» TURN servers pass the (encrypted) audio along — nothing is stored.
   ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
         { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }],
-  es: null, stream: null, pcs: {}, members: {}, peers: {}, q: [], playing: false,
+  es: null, stream: null, pcs: {}, fail: {}, members: {}, peers: {}, q: [], playing: false,
   topic() {
     const f = String(S.settings.radioFreq || '').replace(/[^0-9a-z.]/gi, '').replace(/\./g, '_');
     const pin = String(S.settings.radioPin || '').replace(/[^0-9a-z]/gi, '');
@@ -875,6 +875,7 @@ const Radio = {
   /* ---------- channel (presence + signalling over ntfy) ---------- */
   async start() {
     this.stop();
+    if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
     // the microphone is NOT kept open: it is opened only while you talk (no recording indicator)
@@ -1002,11 +1003,13 @@ const Radio = {
       const au = x.au || (x.au = document.createElement('audio'));
       au.autoplay = true; au.setAttribute('playsinline', ''); au.srcObject = e.streams[0] || new MediaStream([e.track]);
       if (!au.parentNode) { au.style.display = 'none'; document.body.appendChild(au); }
-      const pr = au.play(); if (pr && pr.catch) pr.catch(() => {});
+      x.blocked = false;
+      const pr = au.play(); if (pr && pr.catch) pr.catch(() => { x.blocked = true; this.syncUI(); });
     };
     pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => {
       const st = pc.connectionState || pc.iceConnectionState;
-      if (st === 'failed' || st === 'closed') this.drop(id);
+      if (st === 'connected' || st === 'completed') { delete this.fail[id]; this.pathOf(x); }
+      if (st === 'failed' || st === 'closed') { if (st === 'failed') this.fail[id] = Date.now(); this.drop(id); }
       this.syncUI();
     };
     pc.ondatachannel = e => this.bindDc(x, e.channel);
@@ -1018,7 +1021,7 @@ const Radio = {
     dc.onmessage = e => {
       try {
         const d = JSON.parse(e.data), who = this.members[x.id] || {};
-        if (d.talk) { this.talker = who.n || '؟'; this.sndIn(); }
+        if (d.talk) { this.talker = who.n || '؟'; this.sndIn(); this.kick(); }
         else { if (this.talker === (who.n || '؟')) this.talker = null; this.sndRoger(); }
         if (d.lat != null) { this.peers[x.id] = { n: who.n || '؟', lat: d.lat, lon: d.lon, t: Date.now() }; this.drawPeers(); }
         this.syncUI();
@@ -1057,6 +1060,24 @@ const Radio = {
       this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp });
     } catch (e) { this.drop(d.from); }
   },
+  // which way the sound goes: straight between the devices, or through the relay server
+  async pathOf(x) {
+    try {
+      const r = await x.pc.getStats(); let pair = null; const c = {};
+      r.forEach(v => { if (v.type === 'local-candidate' || v.type === 'remote-candidate') c[v.id] = v; });
+      r.forEach(v => { if (v.type === 'transport' && v.selectedCandidatePairId) pair = r.get ? r.get(v.selectedCandidatePairId) : null; });
+      if (!pair) r.forEach(v => { if (v.type === 'candidate-pair' && (v.selected || (v.nominated && v.state === 'succeeded'))) pair = pair || v; });
+      const l = pair && c[pair.localCandidateId], rm = pair && c[pair.remoteCandidateId];
+      x.path = l || rm ? ((l && l.candidateType === 'relay') || (rm && rm.candidateType === 'relay') ? 'relay' : 'direct') : '';
+      this.syncUI();
+    } catch (e) {}
+  },
+  // phones refuse to start sound by themselves: every touch gives it another try
+  kick() {
+    Object.values(this.pcs).forEach(x => {
+      if (x.au && x.au.paused && x.au.srcObject) { const pr = x.au.play(); if (pr && pr.then) pr.then(() => { x.blocked = false; this.syncUI(); }).catch(() => {}); }
+    });
+  },
   drop(id) {
     const x = this.pcs[id]; if (!x) return;
     try { x.pc.close(); } catch (e) {}
@@ -1069,7 +1090,7 @@ const Radio = {
   async down() {
     if (this.talking) return;
     if (!this.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
-    this.userTap = true;
+    this.userTap = true; this.kick();
     const hadPermission = this.micOk;
     if (!this.stream) {
       if (!this.canTalk()) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد 3.6 (إذن الميكروفون) — الاستماع يعمل' : 'هذا المتصفح لا يسمح بالتسجيل', 6000); return; }
@@ -1194,6 +1215,19 @@ const Radio = {
     const ft = $('#radio-fab-t'); if (ft) ft.checked = S.settings.radioFab !== false;
     $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
+    const lk = $('#radio-links');
+    if (lk) {
+      const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 200000).map(k => {
+        const x = this.pcs[k], nm = escapeHtml(this.members[k].n || '؟');
+        const cs = x ? (x.pc.connectionState || x.pc.iceConnectionState) : '';
+        const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
+        const s = ok ? (x.blocked ? '🔇 الصوت موقوف — المس الشاشة' : '🟢 مباشر' + (x.path === 'relay' ? ' عبر خادم وسيط' : x.path === 'direct' ? ' (اتصال مباشر)' : ''))
+          : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال — الشبكة تمنع الصوت'
+          : x ? '⏳ يتصل…' : '⏳ بانتظار الاتصال';
+        return `<div class="rf-link"><b>${nm}</b><span>${s}</span></div>`;
+      });
+      lk.innerHTML = on ? rows.join('') : ''; lk.hidden = !on || !rows.length;
+    }
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); },

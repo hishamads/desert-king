@@ -1001,3 +1001,8 @@ svg.ic { display: inline-block; vertical-align: middle; }
 .rf-power svg.ic, .nb-ov svg.ic { display: block; margin: auto; }
 .act i svg.ic { margin-top: 10px; }
 .tool span svg.ic { display: block; margin: 4px auto; }
+
+.rf-links{margin-top:10px;border:1px solid var(--line,#ddd);border-radius:12px;overflow:hidden}
+.rf-link{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:14px}
+.rf-link+.rf-link{border-top:1px solid var(--line,#ddd)}
+.rf-link span{opacity:.85;font-size:13px}
