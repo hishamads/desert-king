@@ -791,3 +791,26 @@ body.sheet-open .nav-resume { display: none; }
   body.guiding .nav-resume { left: calc(var(--sal) + 12px + min(max(34vw, 360px), 520px) + 24px); transform: translateZ(0); bottom: calc(var(--sab) + 18px); }
   body.guiding .toast { bottom: calc(var(--sab) + 24px); left: calc(var(--sal) + 12px + min(max(34vw, 360px), 520px) + 24px); right: calc(var(--sar) + 90px); transform: none; max-width: none; }
 }
+
+/* Spatial-intelligence overlays + rain forecast + SOS */
+.ov-grid { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px; margin: 6px 0 4px; }
+.ov-btn { display: flex; flex-direction: column; align-items: center; padding: 10px 6px; border-radius: 14px; border: 1px solid var(--line); background: #f8f9fa; color: var(--ink); text-align: center; }
+.ov-btn i { font-style: normal; font-size: 24px; line-height: 30px; }
+.ov-btn b { font-size: 14px; }
+.ov-btn small { font-size: 11px; color: var(--muted); }
+.ov-btn.on { background: #e8f0fe; border-color: var(--blue); }
+.ov-btn.on b { color: var(--blue); }
+html.night .ov-btn { background: #2b3139; }
+html.night .ov-btn.on { background: #1d3557; }
+.rain-fc { margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 4px 10px; }
+.rain-fc[hidden] { display: none; }
+.fc-row { display: flex; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.fc-row:last-child { border-bottom: 0; }
+.fc-row > * + * { margin-inline-start: 10px; }
+.fc-row b { flex: 1; font-weight: 600; }
+.fc-p { color: var(--blue); min-width: 38px; }
+.fc-mm { color: var(--muted); min-width: 64px; text-align: left; }
+.tool-sos { background: #fce8e6; border-color: #f4b4ae; }
+.tool-sos b { color: #c5221f; }
+.sos-text { white-space: pre-wrap; direction: rtl; unicode-bidi: plaintext; text-align: right; font: 13px/1.6 inherit; font-family: inherit; background: #f8f9fa; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; max-height: 34vh; overflow: auto; }
+html.night .sos-text { background: #2b3139; }

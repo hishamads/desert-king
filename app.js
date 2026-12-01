@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.8.0';
+const APP_VERSION = '3.8.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -686,6 +686,147 @@ const SpeedLimit = {
   }
 };
 
+/* =========================================================================
+ * Spatial-intelligence overlays (like «خرائط الصحراء»), all free, no account:
+ *  🌱 spring  — Sentinel-2 NDVI (green = plants), Esri's public Sentinel-2 service
+ *  💧 water   — Sentinel-2 moisture index (blue = water / wet ground after rain)
+ *  🌧️ rain    — RainViewer radar, last frame of the past 2 hours (refreshed every 10 min)
+ *  ⛰️ shade   — Esri world hillshade
+ * Plus a 7-day rain forecast for the map centre (Open-Meteo), kept for offline viewing.
+ * ========================================================================= */
+const S2_URL = 'https://sentinel.arcgis.com/arcgis/rest/services/Sentinel2/ImageServer/exportImage';
+const Overlays = {
+  layers: {},
+  DEF: {
+    spring: { fn: 'NDVI Colormap', op: 0.6 },
+    water:  { fn: 'NDMI Colorized', op: 0.6 },
+    rain:   { op: 0.75 },
+    shade:  { op: 0.45 }
+  },
+  on(k) { return (S.settings.overlays || []).includes(k); },
+  s2Layer(fn) {
+    const L2 = L.TileLayer.extend({
+      getTileUrl(c) {
+        const R = 20037508.342789244, res = 2 * R / Math.pow(2, c.z);
+        const x0 = -R + c.x * res, y1 = R - c.y * res;
+        return `${S2_URL}?bbox=${x0.toFixed(1)},${(y1 - res).toFixed(1)},${(x0 + res).toFixed(1)},${y1.toFixed(1)}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image&renderingRule=${encodeURIComponent(JSON.stringify({ rasterFunction: fn }))}`;
+      }
+    });
+    return new L2('', { minZoom: 7, maxNativeZoom: 15, maxZoom: 20, zIndex: 6, crossOrigin: false, attribution: 'Sentinel‑2 © ESA / Esri' });
+  },
+  async make(k) {
+    if (k === 'spring' || k === 'water') return this.s2Layer(this.DEF[k].fn);
+    if (k === 'shade') return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, zIndex: 5, attribution: 'Hillshade © Esri' });
+    if (k === 'rain') {
+      const r = await fetch('https://api.rainviewer.com/public/weather-maps.json', { cache: 'no-store' });
+      const j = await r.json(), fr = j.radar && j.radar.past && j.radar.past[j.radar.past.length - 1];
+      if (!fr) throw new Error('no radar');
+      this.rainAt = fr.time * 1000;
+      return L.tileLayer(`${j.host}${fr.path}/256/{z}/{x}/{y}/2/1_1.png`, { maxNativeZoom: 7, maxZoom: 20, zIndex: 7, attribution: 'Radar © RainViewer' });
+    }
+  },
+  async apply() {
+    const m = MapView.map; if (!m) return;
+    for (const k of Object.keys(this.DEF)) {
+      const want = this.on(k), have = this.layers[k];
+      if (want && !have) {
+        if (navigator.onLine === false) { UI.toast('هذه الطبقة تحتاج إنترنت'); continue; }
+        try {
+          const ly = await this.make(k); if (!this.on(k)) continue;
+          ly.setOpacity(+((S.settings.ovOpacity || {})[k]) || this.DEF[k].op);
+          ly.addTo(m); this.layers[k] = ly;
+          if (k === 'rain') UI.toast('🌧️ رادار الأمطار — آخر صورة: ' + new Date(this.rainAt).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }), 3500);
+        } catch (e) { UI.toast('تعذّر تحميل الطبقة — تحقق من الإنترنت'); }
+      } else if (!want && have) { m.removeLayer(have); delete this.layers[k]; }
+    }
+    this.syncUI();
+    clearInterval(this._rt);
+    if (this.on('rain')) this._rt = setInterval(() => { const ly = this.layers.rain; if (ly) { MapView.map.removeLayer(ly); delete this.layers.rain; this.apply(); } }, 600000);
+  },
+  toggle(k) {
+    const a = new Set(S.settings.overlays || []);
+    if (a.has(k)) a.delete(k); else a.add(k);
+    S.settings.overlays = [...a]; this.last = a.has(k) ? k : this.last; saveSettings(); this.apply();
+    if (a.has(k) && (k === 'spring' || k === 'water') && MapView.map && MapView.map.getZoom() < 7) UI.toast('قرّب الخريطة لتظهر الطبقة (من مستوى المدينة وأقرب)', 4000);
+  },
+  syncUI() {
+    $$('#ov-grid .ov-btn').forEach(b => b.classList.toggle('on', this.on(b.dataset.k)));
+    const k = this.last && this.on(this.last) ? this.last : (S.settings.overlays || [])[0];
+    const row = $('#ov-op-row'); if (!row) return;
+    row.hidden = !k;
+    if (k) { const v = +((S.settings.ovOpacity || {})[k]) || this.DEF[k].op; $('#ov-op').value = v; $('#ov-op').dataset.k = k; }
+  },
+  setOpacity(k, v) {
+    S.settings.ovOpacity = Object.assign({}, S.settings.ovOpacity, { [k]: v }); saveSettings();
+    if (this.layers[k]) this.layers[k].setOpacity(v);
+  },
+
+  /** 7-day rain forecast at the map centre (Open-Meteo), saved for offline viewing. */
+  async forecast() {
+    const box = $('#rain-fc'); box.hidden = false;
+    const c = MapView.map ? MapView.map.getCenter() : (S.pos ? { lat: S.pos.lat, lng: S.pos.lon } : null);
+    if (!c) return;
+    const show = (d, cached) => {
+      const days = d.daily.time.map((t, i) => ({ t, mm: d.daily.precipitation_sum[i] || 0, p: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[i] : null }));
+      box.innerHTML = (cached ? `<p class="hint">توقعات محفوظة من ${fmtDate(d._at)}</p>` : '') +
+        days.map(x => {
+          const dn = new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' });
+          const ic = x.mm >= 5 ? '⛈️' : x.mm >= 1 ? '🌧️' : x.mm > 0.1 ? '🌦️' : '☀️';
+          return `<div class="fc-row"><span>${ic}</span><b>${dn}</b><span class="fc-p">${x.p != null ? x.p + '%' : ''}</span><span class="fc-mm ltr">${x.mm.toFixed(1)} mm</span></div>`;
+        }).join('');
+    };
+    box.innerHTML = '<p class="hint">جارٍ تحميل التوقعات…</p>';
+    try {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(3)}&longitude=${c.lng.toFixed(3)}&daily=precipitation_sum,precipitation_probability_max&forecast_days=7&timezone=auto`);
+      const d = await r.json(); if (!d.daily) throw new Error('bad');
+      d._at = Date.now(); Store.kvSet('rainFc', d).catch(() => {}); show(d, false);
+    } catch (e) {
+      const d = await Store.kvGet('rainFc', null).catch(() => null);
+      if (d) show(d, true); else box.innerHTML = '<p class="hint">تعذّر تحميل التوقعات — تحقق من الإنترنت.</p>';
+    }
+  }
+};
+
+/* =========================================================================
+ * 🆘 SOS — one message with where you are, your last saved position (and when),
+ * battery and connection; sent by SMS (works without internet), WhatsApp or share.
+ * ========================================================================= */
+const SOS = {
+  text: '',
+  remember(p) {                                     // last good fix, kept across restarts
+    const now = Date.now();
+    if (!p || now - (this._t || 0) < 20000) return; this._t = now;
+    try { localStorage.setItem('lastFix', JSON.stringify({ lat: p.lat, lon: p.lon, acc: p.acc, t: now })); } catch (e) {}
+  },
+  async build() {
+    const L1 = [];
+    const t = new Date(), p = S.pos;
+    const fmtT = d => d.toLocaleString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
+    L1.push('🆘 استغاثة — ملاحة ملك الصحراء');
+    L1.push('وقت الرسالة: ' + fmtT(t));
+    if (p) {
+      L1.push(`موقعي الآن: ${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}${p.acc ? ' (±' + Math.round(p.acc) + ' م)' : ''}`);
+      L1.push(`https://maps.google.com/?q=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`);
+      L1.push(toDMS(p.lat, true) + ' ' + toDMS(p.lon, false));
+    } else L1.push('موقعي الآن: غير متاح (لا توجد إشارة GPS)');
+    let lf = null; try { lf = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch (e) {}
+    if (lf && (!p || haversine(lf.lat, lf.lon, p.lat, p.lon) > 30)) {
+      L1.push(`آخر موقع محفوظ: ${lf.lat.toFixed(6)}, ${lf.lon.toFixed(6)} — ${fmtT(new Date(lf.t))}`);
+      L1.push(`https://maps.google.com/?q=${lf.lat.toFixed(6)},${lf.lon.toFixed(6)}`);
+    }
+    try { if (navigator.getBattery) { const b = await navigator.getBattery(); L1.push(`البطارية: ${Math.round(b.level * 100)}%${b.charging ? ' (يشحن)' : ''}`); } } catch (e) {}
+    L1.push('الاتصال: ' + (navigator.onLine === false ? 'بدون إنترنت' : 'متصل بالإنترنت'));
+    if (p && p.alt != null) L1.push('الارتفاع: ' + Math.round(p.alt) + ' م');
+    this.text = L1.join('\n');
+    return this.text;
+  },
+  async open() { UI.closeSheet(); $('#sos-text').textContent = 'جارٍ تجهيز الرسالة…'; UI.openSheet('sheet-sos'); $('#sos-text').textContent = await this.build(); },
+  sms() { location.href = 'sms:?&body=' + encodeURIComponent(this.text); },
+  wa() { window.open('https://wa.me/?text=' + encodeURIComponent(this.text), '_blank'); },
+  async share() { try { if (navigator.share) { await navigator.share({ text: this.text }); return; } } catch (e) { return; } this.copy(); },
+  copy() { copyText(this.text).then(() => UI.toast('📋 نُسخت رسالة الاستغاثة')); }
+};
+
 const Night = {
   mode() { return S.settings.night || 'auto'; },   // default: automatic, sunset → sunrise
   /** Sun elevation (degrees) — NOAA approximation, good to ~1°. */
@@ -1091,7 +1232,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  driveView: true, navTilt: true,
+  driveView: true, navTilt: true, overlays: [], ovOpacity: {},
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -1138,6 +1279,13 @@ function cardinal(deg, lang) {
 }
 
 /** Decimal degrees → DMS string, e.g. 24°42'49.0" N */
+/** Copy text (clipboard API, or the old textarea way on older WebViews). */
+function copyText(t) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).catch(() => legacy());
+  return Promise.resolve(legacy());
+  function legacy() { try { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } catch (e) {} }
+}
+
 function toDMS(deg, isLat) {
   const hemi = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
   let a = Math.abs(deg);
@@ -1477,6 +1625,7 @@ const GPS = {
     Heading.update();
     Recorder.onPos(S.pos);
     try { SpeedLimit.onPos(S.pos); } catch (e) {}
+    try { SOS.remember(S.pos); } catch (e) {}
     Guide.update();
     MapView.onPos();
     UI.frame();
@@ -3344,6 +3493,7 @@ const MapView = {
     // Markers scale with zoom (small when zoomed out, full size up close).
     this.map.on('zoomend', () => this.scaleMarkers());
     this.scaleMarkers();
+    setTimeout(() => Overlays.apply(), 800);
     return true;
   },
 
@@ -6557,6 +6707,13 @@ const Actions = {
 
   /* ----- guidance & route planning ----- */
   'guide-stop'() { Guide.stop(); },
+  'ov-toggle'(el) { Overlays.toggle(el.dataset.k); },
+  'rain-forecast'() { Overlays.forecast(); },
+  'sos-open'() { SOS.open(); },
+  'sos-sms'() { SOS.sms(); },
+  'sos-wa'() { SOS.wa(); },
+  'sos-share'() { SOS.share(); },
+  'sos-copy'() { SOS.copy(); },
   // Google: «عرض المسار» — the whole remaining route, north up; «استئناف» goes back to driving
   'nav-overview'() {
     const t = S.target; if (!t || !MapView.map) return;
@@ -6635,7 +6792,7 @@ const Actions = {
   'car-color'(el) { setCarColor(el.dataset.c); },
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
-  'open-layers'() { updateLayerCards(); syncSettingsForm(); UI.openSheet('sheet-layers'); },
+  'open-layers'() { updateLayerCards(); syncSettingsForm(); Overlays.syncUI(); UI.openSheet('sheet-layers'); },
   'layer-set'(el) {
     const k = el.dataset.layer;
     if (k === 'radar') setView('radar');
@@ -6779,6 +6936,7 @@ function bindUI() {
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
+  $('#ov-op').addEventListener('input', e => Overlays.setOpacity(e.target.dataset.k, +e.target.value));
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
   $$('#sheet-menu .menu-group > h3:not(.sub-h)').forEach((h, i) => {
