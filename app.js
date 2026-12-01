@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.4';
+const APP_VERSION = '3.11.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1210,9 +1210,14 @@ const Quick = {
       const d = this.DEF[k], on = d.on && d.on();
       return `<button type="button" class="fab qk${on ? ' on' : ''}${k === 'sos' ? ' qk-sos' : ''}" data-act="quick-run" data-k="${k}" aria-label="${d.t}" title="${d.t}">${d.ic}</button>`;
     }).join('');
-    $$('#quick-pick button').forEach(b => b.classList.toggle('on', this.list().includes(b.dataset.k)));
+    $$('#quick-pick button').forEach(b => b.classList.toggle('on', b.dataset.k === 'mic' ? S.settings.radioFab !== false : this.list().includes(b.dataset.k)));
   },
   pick(k) {
+    if (k === 'mic') {                                   // the push-to-talk button on the left
+      S.settings.radioFab = S.settings.radioFab === false; saveSettings(); Radio.syncUI(); syncSettingsForm(); this.render();
+      UI.toast(S.settings.radioFab ? '🎙️ زر الميكروفون يظهر على الخريطة (عند تشغيل اللاسلكي)' : 'أُخفي زر الميكروفون', 3000);
+      return;
+    }
     const l = this.list().slice(), i = l.indexOf(k);
     if (i >= 0) l.splice(i, 1); else l.push(k);
     S.settings.quick = l; saveSettings(); this.render();
