@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.10';
+const APP_VERSION = '3.12.11';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -4391,7 +4391,19 @@ const MapView = {
       const sn = this.snapFix(lat, lon, v);
       if (sn) { lat = sn.lat; lon = sn.lon; along = sn.along; }
     }
-    n.fix = { lat, lon, t: now, v, hd: S.heading, along };
+    // Three inputs fused like Google: POSITION (snapped to the road), SPEED (smoothed) and the
+    // TURN RATE (how fast the heading is changing, °/s). With the turn rate the marker and the
+    // map follow an ARC between fixes — round a roundabout instead of shooting off along the
+    // tangent and being pulled back.
+    const pf = n.fix, hd = S.heading;
+    let w = 0;
+    if (pf && pf.hd != null && hd != null && v > 2) {
+      const dts = Math.max(0.2, (now - pf.t) / 1000);
+      const raw = Math.max(-60, Math.min(60, angleDiff(hd, pf.hd) / dts));
+      w = (pf.w || 0) + (1 - Math.exp(-dts / 0.8)) * (raw - (pf.w || 0));
+    }
+    const vs = pf && pf.vs != null ? pf.vs + (1 - Math.exp(-Math.max(0.2, (now - pf.t) / 1000) / 1.2)) * (v - pf.vs) : v;
+    n.fix = { lat, lon, t: now, v: vs, hd, along, w };
     // carry the difference between where the marker is drawn and the new fix, then fade it out
     if (cur && haversine(cur.lat, cur.lon, lat, lon) < 80) n.off = { la: cur.lat - lat, lo: cur.lon - lon, t: now };
     else n.off = { la: 0, lo: 0, t: now };
@@ -4421,15 +4433,20 @@ const MapView = {
   navPredict(now) {
     const n = this.nav, f = n.fix; if (!f) return null;
     let lat = f.lat, lon = f.lon;
-    this.navAlong = null;
+    this.navAlong = null; this.navHd = null;
     if (f.along != null && f.v >= 0.8 && S.target && S.target.cum) {
       // along the route line at your speed — follows bends instead of cutting across them
       const dt = Math.min((now - f.t) / 1000, 2), tot = S.target.cum[S.target.cum.length - 1];
       const a = Math.min(tot, f.along + f.v * dt), q = this.pathAt(a);
       lat = q[0]; lon = q[1]; this.navAlong = a;
     } else if (f.v >= 0.8 && f.hd != null) {
-      const dt = Math.min((now - f.t) / 1000, 1.5), dist = f.v * dt, h = f.hd * Math.PI / 180;
-      lat += (dist * Math.cos(h)) / 111320; lon += (dist * Math.sin(h)) / (111320 * Math.cos(lat * Math.PI / 180));
+      // constant speed + constant turn rate: the path between fixes is an arc
+      const dt = Math.min((now - f.t) / 1000, 1.5), w = (f.w || 0) * Math.PI / 180, h0 = f.hd * Math.PI / 180;
+      let dn, de;
+      if (Math.abs(w) < 1e-3) { dn = f.v * dt * Math.cos(h0); de = f.v * dt * Math.sin(h0); }
+      else { const r = f.v / w; dn = r * (Math.sin(h0 + w * dt) - Math.sin(h0)); de = r * (Math.cos(h0) - Math.cos(h0 + w * dt)); }
+      lat += dn / 111320; lon += de / (111320 * Math.cos(lat * Math.PI / 180));
+      this.navHd = (f.hd + (f.w || 0) * dt + 360) % 360;                 // heading along that arc
     }
     const k = Math.exp(-(now - n.off.t) / 450);
     return { lat: lat + n.off.la * k, lon: lon + n.off.lo * k };
@@ -4448,14 +4465,14 @@ const MapView = {
     // Slow driving: GPS course wobbles, so small changes are ignored (dead band grows as you
     // slow down) and turning is calmer — the map stays still in traffic and car parks.
     const raw = this.roadHeading(), v = S.pos.speed != null ? S.pos.speed : 0;
-    const band = v < 0.8 ? 40 : v < 2.5 ? 20 : v < 5 ? 10 : v < 8 ? 4 : 1.5;
+    const band = v < 0.8 ? 40 : v < 2 ? 15 : 0;                        // moving: no dead band — rotation is continuous
     if (raw == null) n.hold = null;
     else if (n.hold == null || now < (n.trackTo || 0) || Math.abs(angleDiff(raw, n.hold)) > band) {
       // a real turn: follow it smoothly for a moment (no 20° steps), then settle again
       if (n.hold != null && !(now < (n.trackTo || 0))) n.trackTo = now + 1500;
       n.hold = raw;
     }
-    const target = n.hold, slow = v < 5 ? 1.6 : v < 8 ? 1.2 : 1;
+    const target = n.hold, slow = v < 2 ? 1.6 : 1;
     if (target != null) {
       // two eased headings: the MAP turns a little faster (≈0.45 s) than the MARKER (≈0.7 s),
       // so the road ahead lines up first and the marker settles into it
@@ -4467,7 +4484,7 @@ const MapView = {
       };
       // heading-up: marker and map share one heading, so the marker always stands straight
       // up the screen (it used to lag the map and look slanted across the road)
-      n.hdMap = ease(n.hdMap, 0.5 * slow);
+      n.hdMap = ease(n.hdMap, (v > 4 ? 0.3 : 0.45) * slow);            // the turn rate already leads: a light easing keeps it smooth
       n.hd = hup() ? n.hdMap : ease(n.hd, 0.6 * slow);
       this._lastHd = n.hd;
     }
@@ -4504,15 +4521,16 @@ const MapView = {
         // direction of the road at the marker: a little behind to a little ahead (smooth over
         // the line's corners), the look-ahead growing with speed — Google turns with the road
         const a0 = this.navAlong != null ? this.navAlong : t.along;
-        const a = this.pathAt(a0 - 6), b = this.pathAt(a0 + Math.max(18, p.speed * 1.6));
-        if (haversine(a[0], a[1], b[0], b[1]) > 5) {
+        const look = Math.max(6, Math.min(20, p.speed * 0.8));          // short: in a roundabout the map turns WITH the marker
+        const a = this.pathAt(a0 - 3), b = this.pathAt(a0 + look);
+        if (haversine(a[0], a[1], b[0], b[1]) > 3) {
           const rb = bearing(a[0], a[1], b[0], b[1]);
           // trust the road unless you're clearly heading another way (U-turn, wrong carriageway)
           if (S.heading == null || Math.abs(angleDiff(rb, S.heading)) < 60) return rb;
         }
       }
     } catch (e) {}
-    return S.heading;
+    return this.navHd != null ? this.navHd : S.heading;            // free driving: heading along the predicted arc
   },
   /** Container-pixel shift that puts `ll` on its target spot of the screen. */
   followDelta(ll) {
