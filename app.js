@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.13';
+const APP_VERSION = '3.12.14';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -7439,6 +7439,14 @@ const Actions = {
     if (S.target) Guide.stop();
     UI.closeSheet();
     if (typeof Place !== 'undefined') Place.clearPin();
+    // radio: everything it put on the map goes (speakers, SOS calls) and it disconnects
+    try {
+      Radio.peers = {}; Radio.members = {}; Radio.talker = null;
+      if (Radio.lay) Radio.lay.clearLayers();
+      SOSRx.stop(); Object.keys(SOSRx.mk).forEach(k => { try { MapView.map.removeLayer(SOSRx.mk[k]); } catch (e) {} delete SOSRx.mk[k]; });
+      if (S.settings.radioOn) { Radio.sig({ t: 'bye' }); S.settings.radioOn = false; saveSettings(); }
+      Radio.stop(); Radio.syncUI(); Quick.render();
+    } catch (e) {}
     GPS.stop();
     Heading.disable();
     if (WakeLock.sentinel) { try { await WakeLock.sentinel.release(); } catch (e) {} WakeLock.sentinel = null; }
