@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.0';
+const APP_VERSION = '3.11.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1143,7 +1143,7 @@ const Quick = {
     shade:  { ic: '⛰️', t: 'تظليل التضاريس', act: () => Overlays.toggle('shade'), on: () => Overlays.on('shade') },
     fc:     { ic: '🌦️', t: 'توقعات الأمطار', act: () => { Actions['open-layers'](); setTimeout(() => { Overlays.forecast(); const b = $('#rain-fc'); if (b) b.scrollIntoView({ block: 'center' }); }, 250); } }
   },
-  list() { return Array.isArray(S.settings.quick) ? S.settings.quick : ['sos', 'radio']; },
+  list() { return Array.isArray(S.settings.quick) ? S.settings.quick : []; },
   render() {
     const box = $('#quick-col'); if (!box) return;
     box.innerHTML = this.list().filter(k => this.DEF[k]).map(k => {
