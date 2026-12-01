@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.7';
+const APP_VERSION = '3.12.8';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -892,7 +892,35 @@ const Radio = {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       this.noMic = false; return true;
-    } catch (e) { this.noMic = true; return false; }
+    } catch (e) { this.noMic = true; this.micErr = (e && (e.name || e.message)) || 'error'; return false; }
+  },
+  /** «اختبار الميكروفون»: opens the mic for 4 s and shows how loud it hears you (nothing is kept). */
+  async micTest() {
+    const box = $('#radio-mictest'); if (!box) return;
+    box.hidden = false;
+    const info = window.AndroidApp && AndroidApp.appVersion ? ' · تطبيق ' + AndroidApp.appVersion() : '';
+    if (!this.canTalk()) { box.innerHTML = `<b class="warn">❌ هذا الجهاز لا يتيح الميكروفون للتطبيق${info}</b>`; return; }
+    box.innerHTML = 'جارٍ فتح الميكروفون…';
+    this.userTap = true;
+    const ok = await this.getMic();
+    if (!ok) {
+      const why = { NotAllowedError: 'لم يُمنح الإذن', SecurityError: 'لم يُمنح الإذن', NotFoundError: 'لا يوجد ميكروفون متاح للتطبيقات', NotReadableError: 'الميكروفون مشغول بتطبيق أو نظام آخر (مثل مكالمة البلوتوث أو المساعد الصوتي)', OverconstrainedError: 'الميكروفون لا يدعم الإعدادات', AbortError: 'أُوقف فتح الميكروفون' }[this.micErr] || this.micErr;
+      box.innerHTML = `<b class="warn">❌ تعذّر فتح الميكروفون: ${escapeHtml(why)}</b><br><small>${escapeHtml(this.micErr)}${info}${window.AndroidApp ? ' — في السيارة: ثبّت نسخة التطبيق 3.6.2 ثم اسمح بالميكروفون، أو أغلق مكالمة البلوتوث' : ''}</small>`;
+      return;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
+      const src = ac.createMediaStreamSource(this.stream), an = ac.createAnalyser(); an.fftSize = 512; src.connect(an);
+      const buf = new Uint8Array(an.fftSize); let peak = 0; const t0 = Date.now();
+      box.innerHTML = '🎙️ تكلّم الآن… <div class="mt-bar"><i id="mt-lvl"></i></div>';
+      await new Promise(res => { const tick = () => {
+        an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+        peak = Math.max(peak, m); const el = $('#mt-lvl'); if (el) el.style.width = Math.min(100, m / 1.28) + '%';
+        if (Date.now() - t0 < 4000) requestAnimationFrame(tick); else res(); }; tick(); });
+      try { src.disconnect(); } catch (e) {}
+      box.innerHTML = peak > 6 ? `<b style="color:#137333">✅ الميكروفون يعمل — سُمع صوتك (${Math.round(peak / 1.28)}%)</b>` : `<b class="warn">⚠️ الميكروفون فُتح لكن لم يُسمع صوت — قد يكون ميكروفون السيارة غير موصول بالتطبيقات</b><small>${info}</small>`;
+    } catch (e) { box.innerHTML = '<b class="warn">❌ ' + escapeHtml(String(e && e.message || e)) + '</b>'; }
+    if (!this.talking) this.releaseMic();
   },
   /** Close the microphone completely (the phone's mic indicator goes off). */
   releaseMic() {
@@ -1043,7 +1071,7 @@ const Radio = {
     if (!this.stream) {
       if (!this.canTalk()) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد 3.6 (إذن الميكروفون) — الاستماع يعمل' : 'هذا المتصفح لا يسمح بالتسجيل', 6000); return; }
       const ok = await this.getMic();
-      if (!ok) { UI.toast(/iPhone|iPad/.test(navigator.userAgent) ? 'اسمح للميكروفون: الإعدادات ← Safari ← الميكروفون ← «سماح»، ثم أعد فتح التطبيق' : 'لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 7000); return; }
+      if (!ok) { UI.toast(/iPhone|iPad/.test(navigator.userAgent) ? 'اسمح للميكروفون: الإعدادات ← Safari ← الميكروفون ← «سماح»، ثم أعد فتح التطبيق' : 'تعذّر فتح الميكروفون (' + (this.micErr || '') + ') — جرّب «اختبار الميكروفون» في شاشة اللاسلكي', 7000); return; }
       this.micOk = true;
       // the permission question took the press: in «اضغط مطولاً», press again to talk
       if (!hadPermission && S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
@@ -7512,6 +7540,7 @@ const Actions = {
   'quick-pick'(el) { Quick.pick(el.dataset.k); },
   'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
+  'radio-mictest'() { Radio.micTest(); },
   'radio-ptt'(el) { S.settings.radioPtt = el.dataset.v; saveSettings(); Radio.syncUI(); UI.toast(el.dataset.v === 'toggle' ? 'ضغطة واحدة تبدأ الإرسال، والثانية تنهيه' : 'الإرسال ما دام إصبعك على الزر', 2500); },
   'sos-sms'() { SOS.sms(); },
   'sos-wa'() { SOS.wa(); },

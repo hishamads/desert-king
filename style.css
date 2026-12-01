@@ -946,3 +946,10 @@ html.night .lm-mk span { color: #ffe0b2; text-shadow: 0 0 2px #000, 0 0 3px #000
   .topbar { width: 820px; }
   html.uiz .topbar { width: min(820px, 64vw / var(--uiz)); }
 }
+.mictest { margin: 8px 0; padding: 10px; border-radius: 12px; background: #f8f9fa; font-size: 14px; }
+.mictest[hidden] { display: none; }
+.mictest .warn { color: #c5221f; }
+.mictest small { display: block; color: var(--muted); margin-top: 4px; }
+.mt-bar { height: 12px; border-radius: 6px; background: #e0e0e0; overflow: hidden; margin-top: 6px; }
+.mt-bar i { display: block; height: 100%; width: 0; background: #34a853; transition: width .08s; }
+html.night .mictest { background: #2b3139; }
