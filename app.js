@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.23';
+const APP_VERSION = '3.12.24';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -990,7 +990,8 @@ const Radio = {
       if (d.t === 'hello') { this.hello('here'); this.maybeCall(d.from); }
       else if (d.t === 'here') this.maybeCall(d.from);
       else if (d.t === 'offer') this.answer(d);
-      else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); } catch (e) {} } }
+      else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); this.flushCands(x); } catch (e) {} } }
+      else if (d.t === 'cand') { const x = this.pcs[d.from]; if (x && d.c) { (x.rc = x.rc || []).push(d.c); this.flushCands(x); } }
       else if (d.t === 'bye') this.drop(d.from);
       else if (d.t === 'sos') SOSRx.show(d, who.n || d.n);
       else if (d.t === 'sosoff') SOSRx.off(d.from, who.n || d.n);
@@ -1026,10 +1027,17 @@ const Radio = {
     pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => {
       const st = pc.connectionState || pc.iceConnectionState;
       if (st === 'connected' || st === 'completed') { delete this.fail[id]; this.pathOf(x); }
-      if (st === 'failed' || st === 'closed') { if (st === 'failed') this.fail[id] = Date.now(); this.drop(id); }
+      if (st === 'failed' || st === 'closed') { if (st === 'failed') { this.fail[id] = Date.now(); (this.lastPc = this.lastPc || {})[id] = x; } this.drop(id); }
       this.syncUI();
     };
     pc.ondatachannel = e => this.bindDc(x, e.channel);
+    // candidates found after the offer/answer went out (slow relay over mobile data) are sent on
+    x.lt = {};
+    pc.onicecandidate = e => {
+      const c = e.candidate; if (!c || !c.candidate) return;
+      const ty = (/ typ (\w+)/.exec(c.candidate) || [])[1]; if (ty) x.lt[ty] = 1;
+      if (x.sent) this.sig({ t: 'cand', to: id, c: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } });
+    };
     this.pcs[id] = x;
     return x;
   },
@@ -1045,12 +1053,22 @@ const Radio = {
       } catch (er) {}
     };
   },
+  diag(k) {
+    const x = this.pcs[k] || this.lastPc && this.lastPc[k]; if (!x) return '';
+    const t = Object.keys(x.lt || {}), w = { host: 'محلي', srflx: 'خارجي', relay: 'خادم', prflx: 'خارجي' };
+    return ' · ' + (t.length ? t.map(v => w[v] || v).join('+') : 'لا عناوين') + (x.lt && !x.lt.relay ? ' (الخادم لم يرد)' : '');
+  },
+  flushCands(x) {
+    if (!x.rc || !x.pc.remoteDescription) return;
+    x.rc.splice(0).forEach(c => { try { x.pc.addIceCandidate(c).catch(() => {}); } catch (e) {} });
+  },
   gathered(pc) {
     return new Promise(res => {
       if (pc.iceGatheringState === 'complete') return res();
-      const done = () => { if (pc.iceGatheringState === 'complete') res(); };
-      pc.addEventListener('icegatheringstatechange', done);
-      setTimeout(res, 2500);
+      let done = false; const fin = () => { if (!done) { done = true; res(); } };
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') fin(); });
+      pc.addEventListener('icecandidate', e => { if (e.candidate && / typ relay/.test(e.candidate.candidate)) setTimeout(fin, 500); });
+      setTimeout(fin, 6000);
     });
   },
   async maybeCall(id) {
@@ -1064,17 +1082,17 @@ const Radio = {
     try {
       await y.pc.setLocalDescription(await y.pc.createOffer({ offerToReceiveAudio: true }));
       await this.gathered(y.pc);
-      this.sig({ t: 'offer', to: id, n: this.name(), sdp: y.pc.localDescription.sdp });
+      this.sig({ t: 'offer', to: id, n: this.name(), sdp: y.pc.localDescription.sdp }); y.sent = true;
     } catch (e) { this.drop(id); }
   },
   async answer(d) {
     const y = this.newPc(d.from); y.t0 = Date.now();
     try {
-      await y.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      await y.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp }); this.flushCands(y);
       this.attachMic(y.pc);
       await y.pc.setLocalDescription(await y.pc.createAnswer());
       await this.gathered(y.pc);
-      this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp });
+      this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp }); y.sent = true;
     } catch (e) { this.drop(d.from); }
   },
   // which way the sound goes: straight between the devices, or through the relay server
@@ -1240,8 +1258,8 @@ const Radio = {
         const cs = x ? (x.pc.connectionState || x.pc.iceConnectionState) : '';
         const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
         const s = ok ? (x.blocked ? '🔇 الصوت موقوف — المس الشاشة' : '🟢 مباشر' + (x.path === 'relay' ? ' عبر خادم وسيط' : x.path === 'direct' ? ' (اتصال مباشر)' : ''))
-          : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال حتى عبر خادم الصوت'
-          : x && now - (x.t0 || now) > 25000 ? '❌ لم يكتمل الاتصال حتى عبر خادم الصوت'
+          : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال' + this.diag(k)
+          : x && now - (x.t0 || now) > 25000 ? '❌ لم يكتمل الاتصال' + this.diag(k)
           : x ? '⏳ يتصل…' : '⏳ بانتظار الاتصال';
         return `<div class="rf-link"><b>${nm}</b><span>${s}</span></div>`;
       });
