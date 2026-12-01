@@ -1009,3 +1009,5 @@ svg.ic { display: inline-block; vertical-align: middle; }
 
 .rf-adv{margin-top:10px;border:1px solid var(--line,#ddd);border-radius:12px;padding:8px 12px}
 .rf-adv summary{cursor:pointer;font-weight:600;font-size:14px}
+
+.rf-adv input{background:#fff!important;color:#111!important;border:1px solid #ccc;border-radius:8px;padding:8px;width:100%;box-sizing:border-box}
