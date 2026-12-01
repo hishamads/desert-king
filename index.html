@@ -73,6 +73,7 @@
           <span id="gps-chip" class="gps-chip" title="حالة GPS"><i id="gps-dot" class="dot dot-off"></i><b id="gps-lbl">GPS</b></span>
         </button>
       </div>
+      <button type="button" id="sos-active" class="sos-active" data-act="sos-active" hidden>🆘 استغاثتك نشطة — اضغط للإلغاء</button>
       <div class="map-chips" id="map-chips">
         <button type="button" class="mchip" data-act="map-chip" data-q="محطة وقود">⛽ وقود</button>
         <button type="button" class="mchip" data-act="map-chip" data-q="مطعم">🍽️ مطاعم</button>
@@ -342,8 +343,20 @@
       <button class="tool tool-go" data-act="sosrx-go"><span>🚗</span><b>الاتجاه إليه</b><small>احسب المسار الآن</small></button>
       <button class="tool" data-act="sosrx-map"><span>🗺️</span><b>على الخريطة</b><small>عرض موقعه</small></button>
       <button class="tool" data-act="sosrx-copy"><span><svg class="ic" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>نسخ الإحداثيات</b><small>لإرسالها للجهات</small></button>
-      <button class="tool" data-act="sosrx-close"><span>✓</span><b>تم الاطلاع</b><small>إيقاف التنبيه</small></button>
+      <button class="tool" data-act="sosrx-close"><span>🔕</span><b>تم الاطلاع</b><small>إيقاف التنبيه</small></button>
+      <button class="tool" data-act="sosrx-clear" style="grid-column: 1 / -1"><span>🗑️</span><b>إزالة من خريطتي</b><small>إن انتهى الموقف ولم يلغها المستغيث</small></button>
     </div>
+  </section>
+
+  <section class="sheet" id="sheet-chat" aria-label="محادثة التردد">
+    <div class="sheet-head"><h2>💬 محادثة التردد <span id="chat-freq" class="ltr" style="font-weight:400;opacity:.7"></span></h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div id="chat-list" class="chat-list"></div>
+    <div class="chat-bar">
+      <button type="button" id="chat-mic" class="chat-mic" aria-label="اضغط مطولاً لرسالة صوتية">🎤</button>
+      <input id="chat-in" maxlength="1000" placeholder="اكتب رسالة…" enterkeyhint="send" autocomplete="off">
+      <button type="button" class="chat-send" data-act="chat-send" aria-label="إرسال"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 12L4 4l3 8-3 8z" fill="currentColor" stroke="none" transform="rotate(180 12 12)"/></svg></button>
+    </div>
+    <p class="hint">لكل من على نفس التردد. 🎤: اضغط مطولاً وتكلّم ثم ارفع إصبعك. الرسائل الصوتية لا تُشغَّل تلقائياً وتبقى نحو 3 ساعات.</p>
   </section>
 
   <section class="sheet" id="sheet-sos" aria-label="استغاثة">
@@ -370,6 +383,7 @@
       </div>
     </div>
     <button type="button" class="ptt ptt-big" aria-label="اضغط مطولاً وتكلّم"><span>🎙️</span><b>اضغط مطولاً وتكلّم</b></button>
+    <button type="button" class="btn btn-block chat-btn" data-act="chat-open">💬 محادثة التردد (نص ورسائل صوتية) <i class="chat-badge" hidden></i></button>
     <div id="radio-talker" class="rf-talker" hidden></div>
     <div id="radio-links" class="rf-links" hidden></div>
     <div class="vmode" id="radio-ptt" style="grid-template-columns:1fr 1fr;margin-top:10px" aria-label="طريقة الإرسال">
@@ -397,6 +411,7 @@
       <button class="tool" data-act="rec-backtrack-any"><span>↩</span><b>العودة على الأثر</b><small>ارجع من نفس الطريق</small></button>
       <button class="tool" data-act="dl-open"><span>⬇</span><b>حفظ المنطقة</b><small>خريطة بدون إنترنت</small></button>
       <button class="tool" data-act="radio-open" style="grid-column: 1 / -1"><span>📻</span><b>اللاسلكي</b><small>تكلّم مع من على نفس التردد (يحتاج إنترنت)</small></button>
+      <button class="tool" data-act="chat-open" style="grid-column: 1 / -1"><span>💬</span><b>محادثة التردد <i class="chat-badge" hidden></i></b><small>رسائل نصية وصوتية لمن على نفس التردد</small></button>
       <button class="tool tool-sos" data-act="sos-open" style="grid-column: 1 / -1"><span>🆘</span><b>استغاثة</b><small>أرسل موقعك وحالتك فوراً — تعمل الرسالة النصية بدون إنترنت</small></button>
     </div>
     <h3 class="sub-h">📻 طريقة إرسال اللاسلكي</h3>

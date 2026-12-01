@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.13.2';
+const APP_VERSION = '3.14.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -836,10 +836,30 @@ const SOS = {
     const ok = await Radio.sig({ t: 'sos', n: Radio.name(), lat: q ? +q.lat.toFixed(6) : null, lon: q ? +q.lon.toFixed(6) : null, acc: p ? Math.round(p.acc || 0) : null, old: !p, bat, at: Date.now() });
     if (!ok) { if (box) box.innerHTML = '<div class="sos-r off">📻 تعذّر بث النداء على التردد — تحقق من الإنترنت، واستخدم الرسالة النصية.</div><div class="btn-row"><button type="button" class="btn" data-act="sos-again">📻 حاول مرة أخرى</button></div>'; return; }
     this.sentAt = Date.now();
+    try { localStorage.setItem('sosActive', JSON.stringify({ at: Date.now(), tp: Radio.topic() })); } catch (e) {}
+    this.sync();
     if (box) box.innerHTML = `<div class="sos-r">📻 بُثّ نداء الاستغاثة على التردد ${escapeHtml(S.settings.radioFreq || '')} ${again ? '(مرة أخرى) ' : ''}— يصل لكل من اللاسلكي عنده شغّال.</div>
       <div class="btn-row"><button type="button" class="btn" data-act="sos-again">📻 إعادة البث بموقعي الآن</button><button type="button" class="btn" data-act="sos-cancel">إلغاء الاستغاثة</button></div>`;
   },
-  cancel() { Radio.sig({ t: 'sosoff', n: Radio.name() }); UI.toast('أُرسل إلغاء الاستغاثة على التردد'); const box = $('#sos-radio'); if (box) box.innerHTML = '<div class="sos-r off">أُلغيت الاستغاثة.</div>'; },
+  active() { try { return JSON.parse(localStorage.getItem('sosActive') || 'null'); } catch (e) { return null; } },
+  /** The red bar on the map while your call for help is out; tap it to cancel. */
+  sync() { const a = this.active(), b = $('#sos-active'); if (b) b.hidden = !a; },
+  manage() {
+    UI.closeSheet(); UI.openSheet('sheet-sos');
+    $('#sos-text').textContent = this.text || '';
+    const box = $('#sos-radio');
+    if (box) box.innerHTML = `<div class="sos-r">🆘 استغاثتك ما زالت نشطة على التردد — كل من عليه يرى موقعك.</div>
+      <div class="btn-row"><button type="button" class="btn btn-danger" data-act="sos-cancel">✖ إلغاء الاستغاثة</button><button type="button" class="btn" data-act="sos-again">📻 إعادة البث بموقعي الآن</button></div>`;
+  },
+  async cancel() {
+    const a = this.active();
+    try { localStorage.removeItem('sosActive'); } catch (e) {}
+    this.sync();
+    const ok = Radio.topic() ? await Radio.sig({ t: 'sosoff', n: Radio.name() }) : false;
+    UI.toast(ok ? '✅ أُلغيت الاستغاثة — وصل الإلغاء لكل من على التردد' : (a && Radio.topic() ? '⚠️ أُلغيت عندك، لكن تعذّر إرسال الإلغاء (الإنترنت) — أعد المحاولة' : '✅ أُلغيت الاستغاثة'), 4000);
+    const box = $('#sos-radio'); if (box) box.innerHTML = '<div class="sos-r off">✅ أُلغيت الاستغاثة.</div>';
+    if (!ok && a && Radio.topic()) { try { localStorage.setItem('sosActive', JSON.stringify(a)); } catch (e) {} this.sync(); }
+  },
   sms() { location.href = 'sms:?&body=' + encodeURIComponent(this.text); },
   wa() { window.open('https://wa.me/?text=' + encodeURIComponent(this.text), '_blank'); },
   async share() { try { if (navigator.share) { await navigator.share({ text: this.text }); return; } } catch (e) { return; } this.copy(); },
@@ -992,11 +1012,11 @@ const Radio = {
       ws.onclose = () => { if (this.ws === ws) this.ws = null; };
     } catch (e) {}
   },
-  async pull() {
+  async pull(since) {
     const tp = this.topic(); if (!tp || !S.settings.radioOn || this._pulling) return;
     this._pulling = true;
     try {
-      const r = await fetch(this.HOST + encodeURIComponent(tp) + '/json?poll=1&since=' + (this.since || '45s'), { cache: 'no-store' });
+      const r = await fetch(this.HOST + encodeURIComponent(tp) + '/json?poll=1&since=' + (since || this.since || '45s'), { cache: 'no-store' });
       const t = await r.text();
       t.split('\n').forEach(l => { if (l.trim()) { try { const m = JSON.parse(l); m._live = false; this.rx(m); } catch (e) {} } });
       if (r.ok && !this.online) { this.online = true; this.syncUI(); }
@@ -1021,6 +1041,9 @@ const Radio = {
         if (m.attachment) { try { d = JSON.parse(await (await fetch(m.attachment.url)).text()); } catch (x) {} }
       }
       if (d && d.from === this.me() && d.t === 'hello' && m._live !== false) this.echo = Date.now();
+      const age = m.time ? Date.now() - m.time * 1000 : 0;          // fetched history: only chat is replayed
+      if (d && d.k === 'dkr2' && d.t === 'chat') { if (d.from !== this.me()) Chat.add(Object.assign({ id: m.id, at: (m.time || 0) * 1000 || Date.now() }, d), age < 120000); return; }
+      if (age > 600000) return;
       if (!d || d.k !== 'dkr2' || d.from === this.me()) return;
       if (d.to && d.to !== this.me()) return;
       const who = this.members[d.from] || (this.members[d.from] = {});
@@ -1044,6 +1067,8 @@ const Radio = {
     }
     if (m.attachment) {                                                     // a recorded piece of someone's transmission
       let meta = {}; try { meta = JSON.parse(decodeURIComponent(m.title || '')); } catch (e) {}
+      if (meta.k === 'dkr3' && meta.dev !== this.me()) { Chat.add({ id: m.id, from: meta.dev, n: meta.n, voice: m.attachment.url, d: meta.d, at: (m.time || 0) * 1000 || Date.now() }, !m.time || Date.now() - m.time * 1000 < 120000); return; }
+      if (m.time && Date.now() - m.time * 1000 > 120000) return;            // old pieces from a fetch: not played
       if (meta.k !== 'dkr1' || meta.dev === this.me()) return;
       const x = this.pcs[meta.dev];
       if (x && this.live().includes(x)) return;                              // already heard it live
@@ -1402,7 +1427,101 @@ const SOSRx = {
   stop() { clearInterval(this._t); this._t = null; },
   go() { const d = this.cur; if (!d) return; this.stop(); UI.closeSheet(); PlanUI.open('coord', true, `${d.lat}, ${d.lon}`); },
   map() { const d = this.cur; if (!d) return; this.stop(); UI.closeSheet(); setFollow(false); MapView.map.setView([d.lat, d.lon], 16); },
-  copy() { const d = this.cur; if (d) copyText(`${d.lat.toFixed(6)}, ${d.lon.toFixed(6)}`).then(() => UI.toast('📋 نُسخت إحداثيات المستغيث')); }
+  copy() { const d = this.cur; if (d) copyText(`${d.lat.toFixed(6)}, ${d.lon.toFixed(6)}`).then(() => UI.toast('📋 نُسخت إحداثيات المستغيث')); },
+  clear() {
+    const d = this.cur; this.stop(); UI.closeSheet();
+    if (d && this.mk[d.from]) { try { MapView.map.removeLayer(this.mk[d.from]); } catch (e) {} delete this.mk[d.from]; }
+    this.cur = null; UI.toast('أُزيلت الاستغاثة من خريطتك');
+  }
+};
+
+/* =========================================================================
+ * 💬 Chat on the frequency — text and voice notes for everyone on the same channel.
+ * Kept on this device (last 150); the channel keeps messages ~12 h for those who
+ * open the chat later. Voice notes play when you tap them (they don't play by themselves).
+ * ========================================================================= */
+const Chat = {
+  key() { return 'chat:' + Radio.topic(); },
+  list() { try { return JSON.parse(localStorage.getItem(this.key()) || '[]'); } catch (e) { return []; } },
+  save(l) { try { localStorage.setItem(this.key(), JSON.stringify(l.slice(-150))); } catch (e) {} },
+  unread: 0,
+  add(m, fresh) {
+    if (!Radio.topic()) return;
+    const l = this.list(); if (m.id && l.some(x => x.id === m.id)) return;
+    l.push({ id: m.id || Math.random().toString(36).slice(2), from: m.from, n: m.n || '؟', txt: m.txt || '', voice: m.voice || '', d: m.d || 0, at: m.at || Date.now(), me: !!m.me });
+    l.sort((a, b) => a.at - b.at); this.save(l);
+    const open = UI.current && UI.current() === 'sheet-chat' || ($('#sheet-chat') && $('#sheet-chat').classList.contains('open'));
+    if (!m.me && fresh && !open) { this.unread++; Radio.seq([[1100, 60, 40], [1500, 80]]); UI.toast('💬 ' + (m.n || '؟') + ': ' + (m.txt || '🎤 رسالة صوتية'), 4000); }
+    this.badge(); if (open) this.render();
+  },
+  badge() { $$('.chat-badge').forEach(b => { b.textContent = this.unread || ''; b.hidden = !this.unread; }); },
+  open() {
+    if (!Radio.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً — المحادثة على نفس التردد'); Radio.open(); return; }
+    UI.closeSheet(); UI.openSheet('sheet-chat'); Radio.unlock();
+    this.unread = 0; this.badge(); this.render();
+    $('#chat-freq').textContent = S.settings.radioFreq || '';
+    if (!this._fetched || this._fetched !== Radio.topic()) { this._fetched = Radio.topic(); Radio.pull('12h'); }
+  },
+  render() {
+    const box = $('#chat-list'); if (!box) return;
+    const l = this.list();
+    box.innerHTML = l.length ? l.map(m => {
+      const t = new Date(m.at).toLocaleTimeString('ar-SA-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+      const body = m.voice ? `<button type="button" class="chat-play" data-act="chat-play" data-u="${escapeHtml(m.voice)}">▶ رسالة صوتية${m.d ? ' · ' + m.d + ' ث' : ''}</button>` : escapeHtml(m.txt).replace(/\n/g, '<br>');
+      return `<div class="chat-m${m.me ? ' me' : ''}">${m.me ? '' : `<b>${escapeHtml(m.n)}</b>`}<div>${body}</div><small>${t}</small></div>`;
+    }).join('') : '<p class="hint" style="text-align:center">لا رسائل بعد. اكتب رسالة أو اضغط 🎤 مطولاً لرسالة صوتية.</p>';
+    box.scrollTop = box.scrollHeight;
+  },
+  async send() {
+    const inp = $('#chat-in'); const txt = (inp.value || '').trim(); if (!txt) return;
+    inp.value = '';
+    const msg = { t: 'chat', n: Radio.name(), txt: txt.slice(0, 1000) };
+    this.add(Object.assign({ me: true, at: Date.now() }, msg));
+    const ok = await Radio.sig(msg);
+    if (!ok) UI.toast('⚠️ لم تُرسل الرسالة — تحقق من الإنترنت', 3000);
+  },
+  /* voice note: hold 🎤, release to send */
+  async recDown() {
+    if (this.rec) return; this.pressed = true;
+    const ok = await Radio.getMic(); if (!ok) { UI.toast('تعذّر فتح الميكروفون'); return; }
+    if (!this.pressed) { if (!Radio.talking) Radio.releaseMic(); return; }
+    Radio.stream.getAudioTracks().forEach(t => { t.enabled = true; });
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; const ac = Radio.ac || (Radio.ac = new AC()); if (ac.state === 'suspended') ac.resume();
+      const src = ac.createMediaStreamSource(Radio.stream), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
+      pr.onaudioprocess = e => bufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      src.connect(pr); pr.connect(ac.destination);
+      this.rec = { src, pr, bufs, rate: ac.sampleRate, t0: Date.now() };
+      document.body.classList.add('chat-rec'); Radio.sndTalk();
+      this._max = setTimeout(() => this.recUp(), 120000);
+    } catch (e) { UI.toast('تعذّر التسجيل'); if (!Radio.talking) Radio.releaseMic(); }
+  },
+  async recUp() {
+    this.pressed = false; clearTimeout(this._max);
+    const r = this.rec; this.rec = null; document.body.classList.remove('chat-rec');
+    if (!r) return;
+    try { r.src.disconnect(); r.pr.disconnect(); } catch (e) {}
+    if (!Radio.talking) Radio.releaseMic();
+    const sec = Math.round((Date.now() - r.t0) / 100) / 10;
+    if (sec < 0.6) { UI.toast('اضغط مطولاً على 🎤 وتكلّم'); return; }
+    const blob = new Blob([Radio.wav(r.bufs, r.rate, 12000)]);
+    const meta = { k: 'dkr3', n: Radio.name(), dev: Radio.me(), d: sec };
+    const local = URL.createObjectURL(blob);
+    this.add({ me: true, n: meta.n, voice: local, d: sec, at: Date.now() });
+    try {
+      const url = Radio.HOST + encodeURIComponent(Radio.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('🎤 ' + meta.n);
+      const res = await fetch(url, { method: 'PUT', body: blob });
+      UI.toast(res.ok ? '🎤 أُرسلت' : '⚠️ لم تُرسل الرسالة الصوتية (HTTP ' + res.status + ')', 2500);
+    } catch (e) { UI.toast('⚠️ لم تُرسل الرسالة الصوتية — تحقق من الإنترنت', 3000); }
+  },
+  play(u, btn) {
+    const a = this.au || (this.au = new Audio());
+    if (this.btn && this.btn !== btn) this.btn.classList.remove('on');
+    if (!a.paused && this.btn === btn) { a.pause(); btn.classList.remove('on'); return; }
+    this.btn = btn; btn.classList.add('on');
+    a.onended = a.onerror = () => btn.classList.remove('on');
+    a.src = u; const pr = a.play(); if (pr && pr.catch) pr.catch(() => { btn.classList.remove('on'); UI.toast('تعذّر تشغيلها — ربما انتهت صلاحيتها (تبقى نحو 3 ساعات)'); });
+  }
 };
 
 /* Quick buttons on the map (chosen in «حفظ وأدوات» → «أزرار على الخريطة»). */
@@ -7753,6 +7872,11 @@ const Actions = {
   'sos-copy'() { SOS.copy(); },
   'sos-again'() { SOS.build().then(t => { $('#sos-text').textContent = t; SOS.broadcast(true); }); },
   'sos-cancel'() { SOS.cancel(); },
+  'sos-active'() { SOS.manage(); },
+  'sosrx-clear'() { SOSRx.clear(); },
+  'chat-open'() { Chat.open(); },
+  'chat-send'() { Chat.send(); },
+  'chat-play'(el) { Chat.play(el.dataset.u, el); },
   'sosrx-go'() { SOSRx.go(); },
   'sosrx-map'() { SOSRx.map(); },
   'sosrx-copy'() { SOSRx.copy(); },
@@ -7989,6 +8113,16 @@ function bindUI() {
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   ['freq', 'name', 'pin', 'turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
   $$('.ptt').forEach(b => Radio.bindPTT(b));
+  (() => {
+    const m = $('#chat-mic'), i = $('#chat-in');
+    if (m) {
+      m.addEventListener('pointerdown', e => { e.preventDefault(); try { m.setPointerCapture(e.pointerId); } catch (x) {} Chat.recDown(); });
+      ['pointerup', 'pointercancel'].forEach(ev => m.addEventListener(ev, () => Chat.recUp()));
+      m.addEventListener('contextmenu', e => e.preventDefault());
+    }
+    if (i) i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); Chat.send(); } });
+    SOS.sync();
+  })();
   $('#ov-op').addEventListener('input', e => Overlays.setOpacity(e.target.dataset.k, +e.target.value));
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
