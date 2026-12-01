@@ -826,3 +826,38 @@ html.night .mchip { background: #2b3139; color: #e8eaed; }
 .leaflet-control-scale { opacity: 0; transition: opacity .4s; margin-bottom: 92px !important; margin-left: 70px !important; pointer-events: none; }
 body.zooming .leaflet-control-scale { opacity: 1; }
 .leaflet-control-scale-line { border-color: #3c4043; color: #3c4043; background: rgba(255,255,255,.75); font-size: 11px; }
+
+/* 📻 Radio (push-to-talk) */
+.radio-face { background: #1f2328; color: #e8eaed; border-radius: 16px; padding: 12px 14px; margin-bottom: 12px; }
+.rf-top { display: flex; align-items: center; justify-content: space-between; }
+.rf-power { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #5f6368; background: #2b3139; color: #9aa0a6; font-size: 20px; }
+.rf-power.on { border-color: #34a853; color: #34a853; box-shadow: 0 0 10px rgba(52,168,83,.5); }
+.rf-state { font-size: 14px; font-weight: 700; }
+.rf-freq-l { display: block; font-size: 12px; color: #9aa0a6; margin-top: 8px; }
+.rf-freq { display: block; width: 100%; margin-top: 4px; font: 800 38px/1.1 ui-monospace, Menlo, monospace; text-align: center; color: #7CFC9A;
+  background: #0d1117; border: 1px solid #3c4043; border-radius: 10px; padding: 6px; letter-spacing: 2px; }
+.rf-row { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px; margin-top: 8px; }
+.rf-row label { font-size: 12px; color: #9aa0a6; }
+.rf-row input { display: block; width: 100%; margin-top: 3px; background: #0d1117; color: #e8eaed; border: 1px solid #3c4043; border-radius: 8px; padding: 7px 8px; font-size: 15px; }
+.ptt { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.ptt-big { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 120px; border: 0; border-radius: 22px;
+  background: #1a73e8; color: #fff; box-shadow: var(--shadow); }
+.ptt-big span { font-size: 40px; line-height: 46px; }
+.ptt-big b { font-size: 17px; }
+body.radio-talk .ptt-big, body.radio-talk .ptt-fab { background: #d93025; animation: pttPulse 1s ease-in-out infinite; }
+body.radio-rx .ptt-fab { background: #188038; }
+@keyframes pttPulse { 50% { box-shadow: 0 0 0 10px rgba(217,48,37,.25); } }
+.ptt-fab { display: none; position: absolute; z-index: 930; left: calc(var(--sal) + 12px); bottom: 46%; width: 64px; height: 64px; border-radius: 50%;
+  border: 0; background: #1a73e8; color: #fff; font-size: 28px; box-shadow: var(--shadow); -webkit-transform: translateZ(0); transform: translateZ(0); }
+body.radio-on .ptt-fab { display: block; }
+body.sheet-open .ptt-fab { display: none; }
+.radio-log { max-height: 30vh; overflow: auto; }
+.rl-row { display: flex; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.rl-row > * + * { margin-inline-start: 10px; }
+.rl-row b { flex: 1; }
+.rl-row small { color: var(--muted); }
+.rl-row.mine b { color: var(--blue); }
+.rl-play { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 15px; }
+.radio-peer div { position: absolute; transform: translate(-50%, -100%); background: #1f2328; color: #fff; border-radius: 12px; padding: 3px 9px; white-space: nowrap; font-size: 12px; box-shadow: var(--shadow); }
+.radio-peer i { font-style: normal; margin-inline-end: 4px; }
+.radio-peer small { opacity: .7; margin-inline-start: 6px; font-size: 10px; }

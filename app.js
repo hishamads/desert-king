@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.8.2';
+const APP_VERSION = '3.9.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -827,6 +827,183 @@ const SOS = {
   copy() { copyText(this.text).then(() => UI.toast('📋 نُسخت رسالة الاستغاثة')); }
 };
 
+/* =========================================================================
+ * 📻 Radio — push-to-talk over the internet (like Zello).
+ * «التردد» is just a channel number: everyone on the same number (+ optional
+ * private code) hears each other. Hold the big button, talk, let go: a short
+ * voice clip (8 kHz WAV, plays on every phone) goes through ntfy.sh with your
+ * name and position; listeners play it at once and see you on the map.
+ * Needs internet on both sides; clips are kept on the server for 3 hours.
+ * ========================================================================= */
+const Radio = {
+  HOST: 'https://ntfy.sh/',
+  es: null, rec: null, q: [], playing: false, log: [], peers: {},
+  topic() {
+    const f = String(S.settings.radioFreq || '').replace(/[^0-9a-z.]/gi, '').replace(/\./g, '_');
+    const pin = String(S.settings.radioPin || '').replace(/[^0-9a-z]/gi, '');
+    return f ? 'dkr-' + f + (pin ? '-' + pin : '') : '';
+  },
+  name() { return (S.settings.radioName || '').trim() || Share.devName(); },
+  canTalk() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)); },
+
+  /* ---------- listening ---------- */
+  start() {
+    this.stop();
+    const tp = this.topic();
+    if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
+    try {
+      this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
+      this.es.onopen = () => { this.online = true; this.syncUI(); };
+      this.es.onerror = () => { this.online = false; this.syncUI(); };
+      this.es.onmessage = e => { try { this.onMsg(JSON.parse(e.data)); } catch (x) {} };
+    } catch (e) {}
+    this.syncUI();
+  },
+  stop() { if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false; },
+  onMsg(m) {
+    if (!m || m.event !== 'message' || !m.attachment) return;
+    let meta = {}; try { meta = JSON.parse(decodeURIComponent(m.title || '')); } catch (e) {}
+    if (meta.k !== 'dkr1' || meta.dev === Share.dev()) return;
+    const it = { id: m.id, t: (m.time || Date.now() / 1000) * 1000, n: meta.n || '؟', lat: meta.lat, lon: meta.lon, dur: meta.d, url: m.attachment.url };
+    this.log.unshift(it); this.log = this.log.slice(0, 30);
+    if (it.lat != null) { this.peers[meta.dev] = it; this.drawPeers(); }
+    this.q.push(it); this.next(); this.renderLog();
+  },
+  next() {
+    if (this.playing || this.talking) return;
+    const it = this.q.shift(); if (!it) return;
+    this.playing = it; this.syncUI();
+    this.squelch(() => {
+      const a = this.au || (this.au = new Audio());
+      a.onended = a.onerror = () => { this.playing = false; this.syncUI(); setTimeout(() => this.next(), 250); };
+      a.src = it.url; a.volume = 1;
+      const pr = a.play(); if (pr && pr.catch) pr.catch(() => { this.playing = false; this.syncUI(); UI.toast('📻 رسالة من ' + it.n + ' — اضغط ▶ لسماعها', 5000); });
+    });
+  },
+  replay(i) { const it = this.log[i]; if (it) { this.q.unshift(it); this.next(); } },
+
+  /* ---------- talking ---------- */
+  async down() {
+    if (this.talking) return;
+    if (!this.topic()) { UI.toast('اكتب التردد أولاً'); return; }
+    if (!this.canTalk()) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد أحدث (3.6) — الاستقبال يعمل' : 'هذا الجهاز لا يسمح بالتسجيل', 6000); return; }
+    if (navigator.onLine === false) { UI.toast('اللاسلكي يحتاج إنترنت'); return; }
+    this.talking = true; this.unlock(); this.syncUI();
+    try {
+      const st = this.stream || (this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
+      if (!this.talking) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
+      const src = ac.createMediaStreamSource(st), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
+      pr.onaudioprocess = e => { if (this.talking) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      src.connect(pr); pr.connect(ac.destination);
+      this.rec = { src, pr, bufs, rate: ac.sampleRate, t0: Date.now() };
+      this.beep(1200, 0.06);
+      this._max = setTimeout(() => this.up(), 30000);                       // 30 s per message
+    } catch (e) {
+      this.talking = false; this.syncUI();
+      UI.toast('لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 6000);
+    }
+  },
+  async up() {
+    if (!this.talking) return;
+    this.talking = false; clearTimeout(this._max);
+    const r = this.rec; this.rec = null; this.syncUI();
+    if (!r) return;
+    try { r.src.disconnect(); r.pr.disconnect(); } catch (e) {}
+    this.beep(800, 0.06);
+    const ms = Date.now() - r.t0;
+    if (ms < 400) { UI.toast('اضغط مطولاً وتكلّم'); return; }
+    const wav = this.wav(r.bufs, r.rate, 8000);
+    const p = S.pos;
+    const meta = { k: 'dkr1', n: this.name(), dev: Share.dev(), d: Math.round(ms / 100) / 10 };
+    if (p) { meta.lat = +p.lat.toFixed(5); meta.lon = +p.lon.toFixed(5); }
+    try {
+      const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
+      const res = await fetch(url, { method: 'PUT', body: new Blob([wav]) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      this.log.unshift({ t: Date.now(), n: 'أنا', mine: true, dur: meta.d }); this.renderLog();
+      setTimeout(() => this.next(), 200);
+    } catch (e) { UI.toast('تعذّر إرسال الرسالة الصوتية — تحقق من الإنترنت'); }
+  },
+  /** Float32 chunks → mono 16-bit WAV at `out` Hz (small, and plays on every phone). */
+  wav(bufs, rate, out) {
+    let n = 0; bufs.forEach(b => { n += b.length; });
+    const all = new Float32Array(n); let o = 0; bufs.forEach(b => { all.set(b, o); o += b.length; });
+    const k = rate / out, m = Math.floor(n / k), pcm = new Int16Array(m);
+    for (let i = 0; i < m; i++) {
+      const a = Math.floor(i * k), b = Math.min(n, Math.floor((i + 1) * k)); let sum = 0;
+      for (let j = a; j < b; j++) sum += all[j];
+      const v = Math.max(-1, Math.min(1, (sum / Math.max(1, b - a)) * 1.6));
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+    const W = (p, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(p + i, s.charCodeAt(i)); };
+    W(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); W(8, 'WAVE'); W(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, out, true);
+    dv.setUint32(28, out * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); W(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return buf;
+  },
+
+  /* ---------- sounds ---------- */
+  unlock() { try { const a = this.au || (this.au = new Audio()); if (!this._ul) { this._ul = 1; a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; const p = a.play(); if (p && p.catch) p.catch(() => {}); } } catch (e) {} },
+  beep(f, d) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC());
+      if (ac.state === 'suspended') ac.resume();
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(0.15, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d);
+      o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d + 0.02);
+    } catch (e) {}
+  },
+  squelch(cb) { this.beep(1000, 0.05); setTimeout(cb, 120); },
+
+  /* ---------- map & UI ---------- */
+  drawPeers() {
+    const m = MapView.map; if (!m) return;
+    this.lay = this.lay || L.layerGroup().addTo(m);
+    this.lay.clearLayers();
+    const cut = Date.now() - 3 * 3600e3;
+    Object.values(this.peers).filter(p => p.t > cut && p.lat != null).forEach(p => {
+      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'radio-peer', html: `<div><i>📻</i><b>${escapeHtml(p.n)}</b><small>${Share.ago(p.t)}</small></div>`, iconSize: [10, 10], iconAnchor: [5, 5] }) })
+        .on('click', () => Place.openNamed({ lat: p.lat, lon: p.lon, name: '📻 ' + p.n, icon: '📻', label: 'آخر رسالة ' + Share.ago(p.t) }))
+        .addTo(this.lay);
+    });
+  },
+  renderLog() {
+    const box = $('#radio-log'); if (!box) return;
+    box.innerHTML = this.log.length ? this.log.map((it, i) => `<div class="rl-row${it.mine ? ' mine' : ''}"><b>${escapeHtml(it.n)}</b><small>${Share.ago(it.t)}${it.dur ? ' · ' + it.dur + ' ث' : ''}</small>${it.mine ? '' : `<button type="button" class="rl-play" data-act="radio-replay" data-i="${i}">▶</button>`}</div>`).join('')
+      : '<p class="hint">لا توجد رسائل بعد. من يستخدم نفس التردد يسمعك وتسمعه.</p>';
+  },
+  syncUI() {
+    const on = !!(S.settings.radioOn && this.topic());
+    document.body.classList.toggle('radio-on', on);
+    document.body.classList.toggle('radio-talk', !!this.talking);
+    document.body.classList.toggle('radio-rx', !!this.playing);
+    const st = $('#radio-state');
+    if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 إرسال…' : this.playing ? '🔊 ' + this.playing.n : this.online ? '🟢 يستمع' : '⏳ يتصل…';
+    const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
+    const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
+    const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
+    const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
+  },
+  open() { UI.closeSheet(); this.unlock(); this.syncUI(); this.renderLog(); UI.openSheet('sheet-radio'); },
+  power() {
+    if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
+    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock(); this.start();
+    UI.toast(S.settings.radioOn ? '📻 اللاسلكي يعمل على ' + S.settings.radioFreq : '📻 أُغلق اللاسلكي');
+  },
+  bindPTT(el) {
+    // hold to talk (mouse, finger); a quick tap toggles (handy in the car)
+    let t0 = 0, toggled = false;
+    const dn = e => { e.preventDefault(); if (this.talking && toggled) { toggled = false; this.up(); return; } t0 = Date.now(); this.down(); };
+    const upH = e => { e.preventDefault(); if (!this.talking) return; if (Date.now() - t0 < 350) { toggled = true; UI.toast('🔴 يرسل — اضغط مرة أخرى للإنهاء', 2500); return; } this.up(); };
+    el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+};
+
 const Night = {
   mode() { return S.settings.night || 'auto'; },   // default: automatic, sunset → sunrise
   /** Sun elevation (degrees) — NOAA approximation, good to ~1°. */
@@ -1233,6 +1410,7 @@ const DEFAULT_SETTINGS = {
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
   driveView: true, navTilt: true, overlays: [], ovOpacity: {},
+  radioOn: false, radioFreq: '', radioName: '', radioPin: '',
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -6762,6 +6940,9 @@ const Actions = {
   'ov-toggle'(el) { Overlays.toggle(el.dataset.k); },
   'rain-forecast'() { Overlays.forecast(); },
   'sos-open'() { SOS.open(); },
+  'radio-open'() { Radio.open(); },
+  'radio-power'() { Radio.power(); },
+  'radio-replay'(el) { Radio.replay(+el.dataset.i); },
   'sos-sms'() { SOS.sms(); },
   'sos-wa'() { SOS.wa(); },
   'sos-share'() { SOS.share(); },
@@ -6989,6 +7170,8 @@ function bindUI() {
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
+  ['freq', 'name', 'pin'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
+  $$('.ptt').forEach(b => Radio.bindPTT(b));
   $('#ov-op').addEventListener('input', e => Overlays.setOpacity(e.target.dataset.k, +e.target.value));
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
@@ -7243,6 +7426,7 @@ async function boot() {
   ApkUpdate.auto();
   if (window.AndroidApp) document.body.classList.add('apk');
   Share.start();
+  Radio.start();
   Vector.refreshUI();
 
   // First run (or storage was wiped): add the bundled camping sites automatically.

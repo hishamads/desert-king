@@ -153,6 +153,7 @@
       <button class="nb-ov" data-act="nav-overview" aria-label="عرض المسار كاملاً">⤢</button>
     </div>
     <button id="nav-resume" class="nav-resume" data-act="nav-resume">➤ استئناف</button>
+    <button type="button" class="ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️</button>
     <div id="sl-sign" class="sl-sign" hidden aria-label="السرعة المسموحة"><b class="ltr">--</b></div>
     <div id="nav-spd" class="nav-spd" aria-label="السرعة"><b id="guide-spd" class="ltr">--</b><small>كم/س</small></div>
   </main>
@@ -338,6 +339,22 @@
     <p class="hint">في الطوارئ اتصل: 911 (الموحّد) — 997 (الإسعاف) — 998 (الدفاع المدني).</p>
   </section>
 
+  <section class="sheet" id="sheet-radio" aria-label="اللاسلكي">
+    <div class="sheet-head"><h2>📻 اللاسلكي</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div class="radio-face">
+      <div class="rf-top"><button type="button" id="radio-power" class="rf-power" data-act="radio-power" aria-label="تشغيل/إيقاف">⏻</button><span id="radio-state" class="rf-state">مغلق</span></div>
+      <label class="rf-freq-l">التردد (رقم القناة)<input id="radio-freq" class="rf-freq ltr" inputmode="decimal" placeholder="146.520" maxlength="12"></label>
+      <div class="rf-row">
+        <label>اسمك<input id="radio-name" maxlength="20" placeholder="مثال: أبو مشعل"></label>
+        <label>رمز خاص (اختياري)<input id="radio-pin" maxlength="8" placeholder="—" class="ltr"></label>
+      </div>
+    </div>
+    <button type="button" class="ptt ptt-big" aria-label="اضغط مطولاً وتكلّم"><span>🎙️</span><b>اضغط مطولاً وتكلّم</b></button>
+    <p class="hint">كل من يكتب نفس التردد (ونفس الرمز الخاص إن وُضع) يسمع الآخرين، ويظهر موقع المتكلّم على الخريطة. يحتاج إنترنت عند الطرفين. الرسالة حتى 30 ثانية. ضغطة سريعة = بدء الإرسال، وضغطة ثانية = إنهاؤه.</p>
+    <h3 class="sub-h">الرسائل</h3>
+    <div id="radio-log" class="radio-log"></div>
+  </section>
+
   <section class="sheet" id="sheet-tools" aria-label="حفظ وأدوات">
     <div class="sheet-head"><h2>حفظ وأدوات</h2><button class="x" data-act="close-sheet">✕</button></div>
     <div class="tool-grid">
@@ -345,6 +362,7 @@
       <button class="tool" id="tool-rec" data-act="tool-rec"><span>⏺</span><b id="tool-rec-t">تسجيل مسار</b><small id="tool-rec-s">يرسم خط سيرك</small></button>
       <button class="tool" data-act="rec-backtrack-any"><span>↩</span><b>العودة على الأثر</b><small>ارجع من نفس الطريق</small></button>
       <button class="tool" data-act="dl-open"><span>⬇</span><b>حفظ المنطقة</b><small>خريطة بدون إنترنت</small></button>
+      <button class="tool" data-act="radio-open" style="grid-column: 1 / -1"><span>📻</span><b>اللاسلكي</b><small>تكلّم مع من على نفس التردد (يحتاج إنترنت)</small></button>
       <button class="tool tool-sos" data-act="sos-open" style="grid-column: 1 / -1"><span>🆘</span><b>استغاثة</b><small>أرسل موقعك وحالتك فوراً — تعمل الرسالة النصية بدون إنترنت</small></button>
     </div>
     <button class="btn btn-block btn-quiet" style="margin-top:14px" data-act="exit">⏻ إنهاء الجلسة والعودة للبداية</button>
