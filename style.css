@@ -908,3 +908,21 @@ body.guiding .quick-col { top: 46%; }
 html.night .quick-pick button.on { background: #1d3557; }
 .rf-talker { margin: 10px 0 0; padding: 10px; border-radius: 12px; background: #e6f4ea; color: #137333; font-weight: 800; text-align: center; font-size: 16px; }
 .rf-talker[hidden] { display: none; }
+
+/* 🆘 SOS on the radio frequency */
+.sos-radio .sos-r { background: #fce8e6; color: #a50e0e; border-radius: 12px; padding: 10px 12px; font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+.sos-radio .sos-r.off { background: #f1f3f4; color: var(--muted); font-weight: 600; }
+.sos-radio .btn-row { margin-bottom: 10px; }
+#sheet-sosrx { border-top: 6px solid #d93025; }
+.sosrx-head { background: #d93025; color: #fff; font-weight: 900; font-size: 20px; text-align: center; padding: 10px; border-radius: 12px; animation: sosBlink 1s steps(2) infinite; }
+@keyframes sosBlink { 50% { background: #a50e0e; } }
+.sosrx-name { font-size: 24px; font-weight: 900; text-align: center; margin: 10px 0 2px; }
+.sosrx-meta { text-align: center; color: var(--muted); font-size: 14px; }
+.sosrx-coord { white-space: pre-line; text-align: center; font: 700 16px/1.5 ui-monospace, Menlo, monospace; background: #f8f9fa; border-radius: 10px; padding: 8px; margin: 10px 0; }
+html.night .sosrx-coord { background: #2b3139; }
+.tool-go { background: #e6f4ea; border-color: #9ad0a8; }
+.sos-mk { position: relative; }
+.sos-mk b { display: block; width: 34px; height: 34px; line-height: 34px; text-align: center; border-radius: 50%; background: #d93025; color: #fff; font-size: 17px;
+  transform: translate(-8px, -8px); box-shadow: 0 0 0 0 rgba(217,48,37,.6); animation: sosPulse 1.2s infinite; }
+.sos-mk span { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: #d93025; color: #fff; font-size: 12px; font-weight: 800; padding: 1px 8px; border-radius: 8px; }
+@keyframes sosPulse { 70% { box-shadow: 0 0 0 18px rgba(217,48,37,0); } 100% { box-shadow: 0 0 0 0 rgba(217,48,37,0); } }

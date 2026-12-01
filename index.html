@@ -330,8 +330,22 @@
     <div id="fs-body"></div>
   </section>
 
+  <section class="sheet" id="sheet-sosrx" aria-label="استغاثة واردة">
+    <div class="sosrx-head">🆘 استغاثة على التردد</div>
+    <div class="sosrx-name" id="sosrx-name">—</div>
+    <div class="sosrx-meta" id="sosrx-meta"></div>
+    <div class="sosrx-coord ltr" id="sosrx-coord"></div>
+    <div class="tool-grid">
+      <button class="tool tool-go" data-act="sosrx-go"><span>🚗</span><b>الاتجاه إليه</b><small>احسب المسار الآن</small></button>
+      <button class="tool" data-act="sosrx-map"><span>🗺️</span><b>على الخريطة</b><small>عرض موقعه</small></button>
+      <button class="tool" data-act="sosrx-copy"><span>⧉</span><b>نسخ الإحداثيات</b><small>لإرسالها للجهات</small></button>
+      <button class="tool" data-act="sosrx-close"><span>✓</span><b>تم الاطلاع</b><small>إيقاف التنبيه</small></button>
+    </div>
+  </section>
+
   <section class="sheet" id="sheet-sos" aria-label="استغاثة">
     <div class="sheet-head"><h2>🆘 استغاثة</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div id="sos-radio" class="sos-radio"></div>
     <pre id="sos-text" class="sos-text"></pre>
     <div class="tool-grid">
       <button class="tool" data-act="sos-sms"><span>✉️</span><b>رسالة نصية</b><small>تعمل بشبكة الجوال فقط</small></button>

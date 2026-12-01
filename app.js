@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.1';
+const APP_VERSION = '3.11.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -820,7 +820,26 @@ const SOS = {
     this.text = L1.join('\n');
     return this.text;
   },
-  async open() { UI.closeSheet(); $('#sos-text').textContent = 'جارٍ تجهيز الرسالة…'; UI.openSheet('sheet-sos'); $('#sos-text').textContent = await this.build(); },
+  async open() {
+    UI.closeSheet(); $('#sos-text').textContent = 'جارٍ تجهيز الرسالة…'; UI.openSheet('sheet-sos');
+    $('#sos-text').textContent = await this.build();
+    this.broadcast();
+  },
+  /** Everyone on the same radio frequency gets an alarm with your position. */
+  async broadcast(again) {
+    const box = $('#sos-radio');
+    if (!Radio.topic()) { if (box) box.innerHTML = '<div class="sos-r off">📻 لا يوجد تردد — اكتب تردداً في «اللاسلكي» ليصل نداء الاستغاثة لكل من عليه.</div>'; return; }
+    if (navigator.onLine === false) { if (box) box.innerHTML = '<div class="sos-r off">📻 لا يوجد إنترنت — لم يُبث النداء على التردد. استخدم الرسالة النصية.</div>'; return; }
+    const p = S.pos; let lf = null; try { lf = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch (e) {}
+    const q = p || lf; let bat = null;
+    try { if (navigator.getBattery) { const b = await navigator.getBattery(); bat = Math.round(b.level * 100); } } catch (e) {}
+    const ok = await Radio.sig({ t: 'sos', n: Radio.name(), lat: q ? +q.lat.toFixed(6) : null, lon: q ? +q.lon.toFixed(6) : null, acc: p ? Math.round(p.acc || 0) : null, old: !p, bat, at: Date.now() });
+    if (!ok) { if (box) box.innerHTML = '<div class="sos-r off">📻 تعذّر بث النداء على التردد — تحقق من الإنترنت، واستخدم الرسالة النصية.</div><div class="btn-row"><button type="button" class="btn" data-act="sos-again">📻 حاول مرة أخرى</button></div>'; return; }
+    this.sentAt = Date.now();
+    if (box) box.innerHTML = `<div class="sos-r">📻 بُثّ نداء الاستغاثة على التردد ${escapeHtml(S.settings.radioFreq || '')} ${again ? '(مرة أخرى) ' : ''}— يصل لكل من اللاسلكي عنده شغّال.</div>
+      <div class="btn-row"><button type="button" class="btn" data-act="sos-again">📻 إعادة البث بموقعي الآن</button><button type="button" class="btn" data-act="sos-cancel">إلغاء الاستغاثة</button></div>`;
+  },
+  cancel() { Radio.sig({ t: 'sosoff', n: Radio.name() }); UI.toast('أُرسل إلغاء الاستغاثة على التردد'); const box = $('#sos-radio'); if (box) box.innerHTML = '<div class="sos-r off">أُلغيت الاستغاثة.</div>'; },
   sms() { location.href = 'sms:?&body=' + encodeURIComponent(this.text); },
   wa() { window.open('https://wa.me/?text=' + encodeURIComponent(this.text), '_blank'); },
   async share() { try { if (navigator.share) { await navigator.share({ text: this.text }); return; } } catch (e) { return; } this.copy(); },
@@ -880,7 +899,7 @@ const Radio = {
   async sig(obj) {
     const tp = this.topic(); if (!tp) return;
     obj.k = 'dkr2'; obj.from = this.me();
-    try { await fetch(this.HOST + encodeURIComponent(tp) + '?title=dkrsig', { method: 'POST', body: JSON.stringify(obj) }); } catch (e) {}
+    try { const r = await fetch(this.HOST + encodeURIComponent(tp) + '?title=dkrsig', { method: 'POST', body: JSON.stringify(obj) }); return r.ok; } catch (e) { return false; }
   },
   hello(kind) {
     const p = S.pos;
@@ -908,6 +927,8 @@ const Radio = {
       else if (d.t === 'offer') this.answer(d);
       else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); } catch (e) {} } }
       else if (d.t === 'bye') this.drop(d.from);
+      else if (d.t === 'sos') SOSRx.show(d, who.n || d.n);
+      else if (d.t === 'sosoff') SOSRx.off(d.from, who.n || d.n);
       this.syncUI();
       return;
     }
@@ -1130,6 +1151,44 @@ const Radio = {
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
+};
+
+/* 🆘 An SOS heard on the radio frequency: alarm, card with the caller's position, red marker. */
+const SOSRx = {
+  cur: null, mk: {},
+  show(d, name) {
+    if (d.lat == null) return;
+    this.cur = Object.assign({}, d, { n: name || d.n || '؟' });
+    const here = S.pos;
+    const dist = here ? haversine(here.lat, here.lon, d.lat, d.lon) : null, br = here ? bearing(here.lat, here.lon, d.lat, d.lon) : null;
+    $('#sosrx-name').textContent = '📻 ' + this.cur.n;
+    $('#sosrx-meta').textContent = [new Date(d.at || Date.now()).toLocaleTimeString('ar-SA-u-nu-latn', { hour: '2-digit', minute: '2-digit' }),
+      dist != null ? `على بعد ${fmtDist(dist)} ${X('باتجاه', '')} ${cardinal(br)}` : '', d.bat != null ? `بطاريته ${d.bat}%` : '', d.old ? 'آخر موقع محفوظ له' : (d.acc ? `دقة ±${d.acc} م` : '')].filter(Boolean).join(' · ');
+    $('#sosrx-coord').textContent = `${d.lat.toFixed(6)}, ${d.lon.toFixed(6)}\n${toDMS(d.lat, true)} ${toDMS(d.lon, false)}`;
+    this.mark(d.from, d.lat, d.lon, this.cur.n);
+    UI.openSheet('sheet-sosrx');
+    this.alarm();
+    Voice.say(`استغاثة من ${this.cur.n}.${dist != null ? ' على بعد ' + Voice.dist(dist, 'ar') + '.' : ''}`, { urgent: true, alert: true, force: true });
+  },
+  off(from, name) {
+    if (this.mk[from]) { try { MapView.map.removeLayer(this.mk[from]); } catch (e) {} delete this.mk[from]; }
+    this.stop(); UI.toast(`✅ ألغى ${name || 'المستغيث'} الاستغاثة`, 6000);
+  },
+  mark(id, lat, lon, n) {
+    const m = MapView.map; if (!m) return;
+    if (this.mk[id]) m.removeLayer(this.mk[id]);
+    this.mk[id] = L.marker([lat, lon], { zIndexOffset: 2000, icon: L.divIcon({ className: '', html: `<div class="sos-mk"><b>🆘</b><span>${escapeHtml(n)}</span></div>`, iconSize: [20, 20], iconAnchor: [10, 10] }) })
+      .on('click', () => this.cur && UI.openSheet('sheet-sosrx')).addTo(m);
+  },
+  alarm() {
+    this.stop(); let n = 0;
+    const ring = () => { if (n++ >= 6) return this.stop(); Radio.seq([[880, 220, 40], [660, 220, 40], [880, 220, 40], [660, 220]]); try { navigator.vibrate && navigator.vibrate([400, 150, 400]); } catch (e) {} };
+    ring(); this._t = setInterval(ring, 1600);
+  },
+  stop() { clearInterval(this._t); this._t = null; },
+  go() { const d = this.cur; if (!d) return; this.stop(); UI.closeSheet(); PlanUI.open('coord', true, `${d.lat}, ${d.lon}`); },
+  map() { const d = this.cur; if (!d) return; this.stop(); UI.closeSheet(); setFollow(false); MapView.map.setView([d.lat, d.lon], 16); },
+  copy() { const d = this.cur; if (d) copyText(`${d.lat.toFixed(6)}, ${d.lon.toFixed(6)}`).then(() => UI.toast('📋 نُسخت إحداثيات المستغيث')); }
 };
 
 /* Quick buttons on the map (chosen in «حفظ وأدوات» → «أزرار على الخريطة»). */
@@ -7302,6 +7361,12 @@ const Actions = {
   'sos-wa'() { SOS.wa(); },
   'sos-share'() { SOS.share(); },
   'sos-copy'() { SOS.copy(); },
+  'sos-again'() { SOS.build().then(t => { $('#sos-text').textContent = t; SOS.broadcast(true); }); },
+  'sos-cancel'() { SOS.cancel(); },
+  'sosrx-go'() { SOSRx.go(); },
+  'sosrx-map'() { SOSRx.map(); },
+  'sosrx-copy'() { SOSRx.copy(); },
+  'sosrx-close'() { SOSRx.stop(); UI.closeSheet(); },
   // Google: «عرض المسار» — the whole remaining route, north up; «استئناف» goes back to driving
   'nav-overview'() {
     const t = S.target; if (!t || !MapView.map) return;
