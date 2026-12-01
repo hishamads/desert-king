@@ -117,7 +117,7 @@ body.view-radar #map { visibility: hidden; }
 
 /* ---------------- Floating action buttons ---------------- */
 .fab-col { position: absolute; z-index: 800; display: flex; flex-direction: column; gap: 12px; align-items: center; }
-.fab-right { top: calc(var(--sat) + 78px); left: calc(var(--sal) + 12px); }   /* RTL: physical left = screen end */
+.fab-right { top: calc(var(--sat) + 124px); left: calc(var(--sal) + 12px); }   /* RTL: physical left = screen end */
 .fab-br { bottom: 24px; left: calc(var(--sal) + 12px); }
 .fab {
   width: 48px; height: 48px; border-radius: 50%;
@@ -134,7 +134,7 @@ body.view-radar #map { visibility: hidden; }
 
 /* Recording pill (small, under the chips) */
 .rec-pill {
-  position: absolute; z-index: 850; top: calc(var(--sat) + 80px); right: calc(var(--sar) + 12px);
+  position: absolute; z-index: 850; top: calc(var(--sat) + 126px); right: calc(var(--sar) + 12px);
   display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 17px;
   background: var(--card); box-shadow: var(--shadow); font-weight: 700; font-size: 14px;
 }
@@ -814,3 +814,15 @@ html.night .ov-btn.on { background: #1d3557; }
 .tool-sos b { color: #c5221f; }
 .sos-text { white-space: pre-wrap; direction: rtl; unicode-bidi: plaintext; text-align: right; font: 13px/1.6 inherit; font-family: inherit; background: #f8f9fa; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; max-height: 34vh; overflow: auto; }
 html.night .sos-text { background: #2b3139; }
+
+/* Google-style category chips under the search bar */
+.map-chips { display: flex; overflow-x: auto; scrollbar-width: none; padding: 8px 2px 2px; pointer-events: auto; }
+.map-chips::-webkit-scrollbar { display: none; }
+.mchip { flex: none; margin-inline-end: 8px; padding: 7px 14px; border-radius: 18px; background: var(--card); color: var(--ink); border: 0;
+  font-size: 14px; font-weight: 600; box-shadow: 0 1px 4px rgba(60,64,67,.3); white-space: nowrap; }
+.mchip:active { background: #e8f0fe; }
+html.night .mchip { background: #2b3139; color: #e8eaed; }
+/* distance scale: only while zooming (like Google) */
+.leaflet-control-scale { opacity: 0; transition: opacity .4s; margin-bottom: 92px !important; margin-left: 70px !important; pointer-events: none; }
+body.zooming .leaflet-control-scale { opacity: 1; }
+.leaflet-control-scale-line { border-color: #3c4043; color: #3c4043; background: rgba(255,255,255,.75); font-size: 11px; }

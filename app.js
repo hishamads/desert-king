@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.8.1';
+const APP_VERSION = '3.8.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1517,7 +1517,33 @@ const UI = {
     this._toastTimer = setTimeout(() => { el.hidden = true; }, ms);
   },
 
+  /** Swipe a sheet down by its top edge to close it (Google style). */
+  initSwipe() {
+    if (this._swipe) return; this._swipe = true;
+    let sh = null, y0 = 0, dy = 0;
+    addEventListener('pointerdown', e => {
+      const el = e.target.closest && e.target.closest('.sheet.open');
+      if (!el || innerWidth > 900 && innerWidth > innerHeight) return;           // side panels on wide screens
+      const top = el.getBoundingClientRect().top;
+      if (e.clientY - top > 64 || el.scrollTop > 0 || (e.target.closest('button, input, select, textarea, a'))) return;
+      sh = el; y0 = e.clientY; dy = 0; el.style.transition = 'none';
+    }, true);
+    addEventListener('pointermove', e => {
+      if (!sh) return;
+      dy = Math.max(0, e.clientY - y0);
+      sh.style.transform = `translateY(${dy}px)`;
+    }, true);
+    const end = () => {
+      if (!sh) return;
+      const el = sh; sh = null;
+      el.style.transition = ''; el.style.transform = '';
+      if (dy > 90) this.closeSheet();
+    };
+    addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true);
+  },
+
   openSheet(id) {
+    this.initSwipe();
     this.closeSheet();
     const el = document.getElementById(id);
     if (!el) return;
@@ -2716,7 +2742,7 @@ const Router = {
   /** Ask OSRM for a driving route a → b. Throws when offline / no route. */
   async osrm(a, b) {
     const url = `${ROUTER_URL}${a.lon.toFixed(6)},${a.lat.toFixed(6)};${b.lon.toFixed(6)},${b.lat.toFixed(6)}` +
-                '?overview=full&geometries=geojson&steps=true&annotations=duration';
+                '?overview=full&geometries=geojson&steps=true&annotations=duration&alternatives=' + (this._wantAlts ? 'true' : 'false');
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
@@ -2724,21 +2750,26 @@ const Router = {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       if (j.code !== 'Ok' || !j.routes || !j.routes.length) throw new Error(j.message || 'لا يوجد طريق');
-      const rt = j.routes[0];
-      let acc = 0;
-      const steps = [];
-      for (const st of (rt.legs[0] && rt.legs[0].steps) || []) {
-        const mv = st.maneuver || {};
-        steps.push({ rel: acc, text: this.stepText(st), type: mv.type,
-                     m: { type: mv.type, modifier: mv.modifier, exit: mv.exit }, nm: st.name || '' });
-        acc += st.distance;
-      }
-      return {
-        pts: rt.geometry.coordinates.map(c => [c[1], c[0]]),
-        distance: rt.distance, duration: rt.duration, steps,
-        segDur: rt.legs[0] && rt.legs[0].annotation && rt.legs[0].annotation.duration,   // s per geometry segment (road's typical speed)
-        snapStart: j.waypoints[0].distance || 0, snapEnd: j.waypoints[1].distance || 0
+      const one = rt => {
+        let acc = 0;
+        const steps = [];
+        for (const st of (rt.legs[0] && rt.legs[0].steps) || []) {
+          const mv = st.maneuver || {};
+          steps.push({ rel: acc, text: this.stepText(st), type: mv.type,
+                       m: { type: mv.type, modifier: mv.modifier, exit: mv.exit }, nm: st.name || '' });
+          acc += st.distance;
+        }
+        return {
+          pts: rt.geometry.coordinates.map(c => [c[1], c[0]]),
+          distance: rt.distance, duration: rt.duration, steps,
+          segDur: rt.legs[0] && rt.legs[0].annotation && rt.legs[0].annotation.duration,   // s per geometry segment (road's typical speed)
+          via: ((rt.legs[0] && rt.legs[0].summary) || '').split(',')[0].trim(),
+          snapStart: j.waypoints[0].distance || 0, snapEnd: j.waypoints[1].distance || 0
+        };
       };
+      const main = one(j.routes[0]);
+      main.alts = j.routes.slice(1, 3).map(one);                       // Google-style alternatives
+      return main;
     } finally { clearTimeout(timer); }
   },
 
@@ -2780,7 +2811,7 @@ const Router = {
    * Build a plan from → to.
    * Returns { name, pts, segKind, steps, parts:[{kind, pts}], roadM, offM, durationS, online, created }.
    */
-  async plan(from, to) {
+  async plan(from, to, forcedRoad) {
     const approach = to.noApproach ? null : (to.trackId ? S.tracks.find(t => t.id === to.trackId) : this.findApproachTrack(to));
     let offPts = approach ? approach.segments.flat().map(p => [p[0], p[1]]) : null;
     const parts = [];
@@ -2806,8 +2837,10 @@ const Router = {
     const pref = S.settings.routePref || 'fastest';
     const src = S.settings.routeSource || 'auto';
     this._lastPref = pref; this._lastOffline = false;
-    if (src === 'auto' && pref === 'fastest' && navigator.onLine !== false) {
-      try { road = await this.osrm(from, roadGoal); }
+    this._lastAlts = [];
+    if (forcedRoad) road = forcedRoad;
+    else if (src === 'auto' && pref === 'fastest' && navigator.onLine !== false) {
+      try { road = await this.osrm(from, roadGoal); this._lastAlts = road.alts || []; }
       catch (e) { console.warn('online routing failed', e); }
     }
     if (!road) {
@@ -2816,6 +2849,7 @@ const Router = {
     }
     if (!road) online = false;
 
+    this._via = road && road.via || '';
     if (road && road.pts.length > 1) {
       roadDuration = road.duration;
       this._lastPref = pref; this._lastOffline = !!road.offline;
@@ -2868,7 +2902,7 @@ const Router = {
     return {
       name: to.name, from: { lat: from.lat, lon: from.lon, name: from.name }, to: { lat: to.lat, lon: to.lon, name: to.name, trackId: to.trackId, noApproach: to.noApproach },
       pts, segKind, steps, parts: parts.map(p => ({ kind: p.kind, pts: p.pts })),
-      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), segT, online, created: Date.now(),
+      roadM, offM, durationS: roadDuration + offM / (OFFROAD_KMH / 3.6), segT, online, via: this._via || '', created: Date.now(),
       pref: this._lastPref || S.settings.routePref || 'fastest', offlineRoad: !!this._lastOffline
     };
   }
@@ -3259,7 +3293,7 @@ const PlanUI = {
     this.setResult(o.plan);
     const box = $('#plan-opts');
     box.hidden = false;
-    box.innerHTML = '<div class="po-h">أي طريق غير معبّد ستسلك بعد انتهاء الطريق المعبّد؟</div>' + this.options_.map((x, k) =>
+    box.innerHTML = '<div class="po-h">' + (this.optsTitle || 'أي طريق غير معبّد ستسلك بعد انتهاء الطريق المعبّد؟') + '</div>' + this.options_.map((x, k) =>
       `<button type="button" class="po${k === i ? ' sel' : ''}" data-act="plan-pick" data-i="${k}">
          <b>${escapeHtml(x.label)}</b>
          <small>معبّد <span class="ltr">${fmtDist(x.plan.roadM)}</span> · غير معبّد <span class="ltr">${fmtDist(x.plan.offM)}</span> · <span class="ltr">${fmtDuration(x.plan.durationS * 1000)}</span></small>
@@ -3280,6 +3314,7 @@ const PlanUI = {
       const cands = (to.noApproach || to.trackId) ? [] : Router.findApproachTracks(to);
       $('#plan-opts').hidden = true;
       if (cands.length > 1) {
+        this.optsTitle = null;
         const plans = await Promise.all(cands.map(t => Router.plan(from, { ...to, trackId: t.id })));
         this.options_ = cands.map((t, i) => ({ label: '〰 ' + t.name, plan: plans[i] }));
         try { this.options_.push({ label: '➖ بعد الطريق المعبّد: خط مباشر إلى الوجهة', plan: await Router.plan(from, { ...to, noApproach: true }) }); } catch (e) {}
@@ -3288,7 +3323,19 @@ const PlanUI = {
         this.pick(best);
       } else {
         this.options_ = null;
-        this.setResult(await Router.plan(from, to));
+        Router._wantAlts = true;
+        let main;
+        try { main = await Router.plan(from, to); } finally { Router._wantAlts = false; }
+        const alts = Router._lastAlts || [];
+        if (alts.length) {
+          // like Google: two or three ways there, fastest first, pick one
+          const ps = [main];
+          for (const r of alts) { try { ps.push(await Router.plan(from, to, r)); } catch (e) {} }
+          ps.sort((a, b) => a.durationS - b.durationS);
+          this.optsTitle = 'طرق أخرى إلى الوجهة';
+          this.options_ = ps.map((p, i) => ({ label: (i === 0 ? '⚡ الأسرع' : '🛣️ بديل ' + i) + (p.via ? ' — عبر ' + p.via : ''), plan: p }));
+          this.pick(0);
+        } else this.setResult(main);
       }
       $('#plan-go').disabled = false;
     } catch (e) {
@@ -3494,6 +3541,11 @@ const MapView = {
     this.map.on('zoomend', () => this.scaleMarkers());
     this.scaleMarkers();
     setTimeout(() => Overlays.apply(), 800);
+    // Google: a distance scale appears while you zoom, then fades away
+    L.control.scale({ metric: true, imperial: false, position: 'bottomleft', maxWidth: 110 }).addTo(this.map);
+    let sT = null;
+    this.map.on('zoomstart', () => { if (this.zAuto && this.zAuto.busy) return; document.body.classList.add('zooming'); clearTimeout(sT); });
+    this.map.on('zoomend', () => { clearTimeout(sT); sT = setTimeout(() => document.body.classList.remove('zooming'), 2200); });
     return true;
   },
 
@@ -6786,6 +6838,7 @@ const Actions = {
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
+  'map-chip'(el) { Search.open(); setTimeout(() => { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); }, 60); },
   'srch-chip'(el) { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); },
   'pack-dl'(el) { Packs.download(el.dataset.cc); },
   'pack-rm'(el) { Packs.remove(el.dataset.cc); },
