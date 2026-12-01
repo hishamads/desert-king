@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.3';
+const APP_VERSION = '3.11.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -6446,7 +6446,7 @@ const Search = {
       // «مطعم»، «صيدلية قريبة»، «محطات وقود»: only the kind (plus words like قريب/حولي) → nearest around you
       const cat = here && this.CATS_ONLINE.find(x => x[0].test(q));
       const STOP = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'near', 'me', 'nearby', 'around'];
-      const rest = cat ? normAr(q.replace(cat[0], ' ')).split(/\s+/).filter(w => w && !STOP.includes(w) && w.length > 1).join('') : '';
+      const rest = cat ? normAr(q.replace(new RegExp(cat[0].source, 'gi'), ' ')).split(/\s+/).filter(w => w && !STOP.includes(w) && w.length > 1).join('') : '';
       if (cat && rest.length <= 2) {
         const res = await this.fetchNearbyCat(q, cat, here);
         if (seq !== this._seq) return;
@@ -6564,7 +6564,11 @@ const Search = {
       this.results = have.concat(this.online.filter(o => !have.some(h => Math.abs(h.lat - o.lat) < 0.002 && Math.abs(h.lon - o.lon) < 0.002)));
     }
     const qn = normAr(q);
-    const catQ = this.online.length && this.online[0].type === 'net' && this.online[0].rank == null;   // nearest-of-a-kind list: by distance
+    // a kind of place («وقود»، «مطاعم»، «قهوة»… from the chips or typed): nearest first, from your position
+    const STOPW = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'near', 'me', 'nearby', 'around'];
+    const kindRx = this.CATS_ONLINE.find(x => x[0].test(q));
+    const restW = kindRx ? normAr(q.replace(new RegExp(kindRx[0].source, 'gi'), ' ')).split(/\s+/).filter(w => w && !STOPW.includes(w) && w.length > 1).join('') : 'x';
+    const catQ = (kindRx && restW.length <= 2) || (this.online.length && this.online[0].type === 'net' && this.online[0].rank == null);
     this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
