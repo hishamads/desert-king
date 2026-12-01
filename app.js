@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.2';
+const APP_VERSION = '3.12.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -874,12 +874,7 @@ const Radio = {
     this.stop();
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
-    if (this.canTalk() && !this.stream) {
-      try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-        this.stream.getAudioTracks().forEach(t => { t.enabled = false; });          // muted until you press
-      } catch (e) { this.noMic = true; }
-    }
+    if (this.canTalk() && !this.stream && this.userTap) await this.getMic();      // iPhone allows the mic only after a tap
     try {
       this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
       this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
@@ -890,6 +885,27 @@ const Radio = {
     this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 60000);
     this.syncUI();
   },
+  /** Ask for the microphone (needs a tap on iPhone) and hand it to every open connection. */
+  async getMic() {
+    if (this.stream) return true;
+    if (!this.canTalk()) return false;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const tr = this.stream.getAudioTracks()[0]; if (tr) tr.enabled = false;        // muted until you press
+      Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
+      this.noMic = false; return true;
+    } catch (e) { this.noMic = true; return false; }
+  },
+  attachMic(pc) {
+    const tr = this.stream && this.stream.getAudioTracks()[0];
+    pc.getTransceivers().forEach(t => {
+      if ((t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') || (t.sender && t.sender.track && t.sender.track.kind === 'audio')) {
+        try { if (t.direction !== 'sendrecv') t.direction = 'sendrecv'; } catch (e) {}
+        if (tr) { try { t.sender.replaceTrack(tr); } catch (e) {} }
+      }
+    });
+  },
+
   stop() {
     if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
     clearInterval(this._hb);
@@ -943,12 +959,14 @@ const Radio = {
   },
 
   /* ---------- live connections (WebRTC) ---------- */
-  newPc(id) {
+  newPc(id, offer) {
     this.drop(id);
     const pc = new RTCPeerConnection({ iceServers: this.ICE });
     const x = { pc, id, au: null, dc: null };
-    if (this.stream) this.stream.getAudioTracks().forEach(t => pc.addTrack(t, this.stream));
-    else pc.addTransceiver('audio', { direction: 'recvonly' });
+    if (offer) {
+      const t = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      const tr = this.stream && this.stream.getAudioTracks()[0]; if (tr) { try { t.sender.replaceTrack(tr); } catch (e) {} }
+    }
     pc.ontrack = e => {
       const au = x.au || (x.au = document.createElement('audio'));
       au.autoplay = true; au.setAttribute('playsinline', ''); au.srcObject = e.streams[0] || new MediaStream([e.track]);
@@ -990,7 +1008,7 @@ const Radio = {
     const x = this.pcs[id];
     if (x && ['connected', 'connecting', 'new'].includes(x.pc.connectionState) && Date.now() - (x.t0 || 0) < 30000) return;
     if (x && x.pc.connectionState === 'connected') return;
-    const y = this.newPc(id); y.t0 = Date.now();
+    const y = this.newPc(id, true); y.t0 = Date.now();
     this.bindDc(y, y.pc.createDataChannel('ctl'));
     try {
       await y.pc.setLocalDescription(await y.pc.createOffer({ offerToReceiveAudio: true }));
@@ -1002,6 +1020,7 @@ const Radio = {
     const y = this.newPc(d.from); y.t0 = Date.now();
     try {
       await y.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      this.attachMic(y.pc);
       await y.pc.setLocalDescription(await y.pc.createAnswer());
       await this.gathered(y.pc);
       this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp });
@@ -1019,9 +1038,13 @@ const Radio = {
   async down() {
     if (this.talking) return;
     if (!this.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
+    this.userTap = true;
     if (!this.stream) {
-      if (!this.canTalk() || this.noMic) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد 3.6 (إذن الميكروفون) — الاستماع يعمل' : 'لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 6000); return; }
-      await this.start(); if (!this.stream) return;
+      if (!this.canTalk()) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد 3.6 (إذن الميكروفون) — الاستماع يعمل' : 'هذا المتصفح لا يسمح بالتسجيل', 6000); return; }
+      const ok = await this.getMic();
+      if (!ok) { UI.toast(/iPhone|iPad/.test(navigator.userAgent) ? 'اسمح للميكروفون: الإعدادات ← Safari ← الميكروفون ← «سماح»، ثم أعد فتح التطبيق' : 'لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 7000); return; }
+      // the permission question took the press: in «اضغط مطولاً», press again to talk
+      if (S.settings.radioPtt !== 'toggle' && !this.pressed) { UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
     }
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
     this.stream.getAudioTracks().forEach(t => { t.enabled = true; });        // live to everyone connected
@@ -1142,6 +1165,7 @@ const Radio = {
   power() {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
     S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
+    if (S.settings.radioOn) { this.userTap = true; this.getMic(); }
     if (!S.settings.radioOn) this.sig({ t: 'bye' });
     this.start(); try { Quick.render(); } catch (e) {}
     UI.toast(S.settings.radioOn ? '📻 متصل على التردد ' + S.settings.radioFreq + ' — اضغط وتكلّم' : '📻 أُغلق اللاسلكي');
@@ -1150,11 +1174,11 @@ const Radio = {
     // «اضغط مطولاً» (default, like a real walkie-talkie): talk while the finger is down.
     // «ضغطة واحدة»: one tap starts, the next tap ends.
     const dn = e => {
-      e.preventDefault(); this.unlock();
+      e.preventDefault(); this.unlock(); this.pressed = true;
       if (S.settings.radioPtt === 'toggle') { if (this.talking) this.up(); else this.down(); return; }
       this.down();
     };
-    const upH = e => { e.preventDefault(); if (S.settings.radioPtt === 'toggle') return; if (this.talking) this.up(); };
+    const upH = e => { e.preventDefault(); this.pressed = false; if (S.settings.radioPtt === 'toggle') return; if (this.talking) this.up(); };
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
