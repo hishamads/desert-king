@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.18';
+const APP_VERSION = '3.12.19';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1232,6 +1232,7 @@ const Radio = {
         const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
         const s = ok ? (x.blocked ? '🔇 الصوت موقوف — المس الشاشة' : '🟢 مباشر' + (x.path === 'relay' ? ' عبر خادم وسيط' : x.path === 'direct' ? ' (اتصال مباشر)' : ''))
           : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال — الشبكة تمنع الصوت'
+          : x && now - (x.t0 || now) > 25000 ? '❌ لم يكتمل الاتصال — الشبكة تمنع الصوت أو الجهاز الآخر بإصدار قديم'
           : x ? '⏳ يتصل…' : '⏳ بانتظار الاتصال';
         return `<div class="rf-link"><b>${nm}</b><span>${s}</span></div>`;
       });
@@ -1239,7 +1240,7 @@ const Radio = {
     }
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
-  open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); },
+  open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); clearInterval(this._ui); this._ui = setInterval(() => this.syncUI(), 5000); },
   power() {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
     S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
