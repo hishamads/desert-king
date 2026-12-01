@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.13.1';
+const APP_VERSION = '3.13.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -896,7 +896,7 @@ const Radio = {
     // some screens (car head units, some networks) send fine but never receive the live stream:
     // our own «hello» must come back within 8 s, otherwise we fetch the channel every few seconds
     clearInterval(this._hb); clearInterval(this._pl); this.poll = false; this.seen = this.seen || {};
-    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 30000);
+    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 600000);   // every 10 min: messages are limited
     // fetching costs requests (ntfy allows about one per 5 s), so it is the last resort and slow
     this._pl = setInterval(() => { if ((this.poll && !(this.ws && this.ws.readyState === 1)) || !this.online) this.pull(); }, 12000);
     setTimeout(() => this.pull(), 1500);
@@ -1009,7 +1009,7 @@ const Radio = {
     this.sig({ t: kind, n: this.name(), lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
   },
   prune() {
-    const cut = Date.now() - 200000;
+    const cut = Date.now() - 1500000;
     Object.keys(this.members).forEach(k => { if (this.members[k].seen < cut) { delete this.members[k]; this.drop(k); } });
     this.syncUI();
   },
@@ -1026,7 +1026,12 @@ const Radio = {
       const who = this.members[d.from] || (this.members[d.from] = {});
       who.seen = Date.now(); if (d.n) who.n = d.n;
       if (d.lat != null) { this.peers[d.from] = { n: who.n || '؟', lat: d.lat, lon: d.lon, t: Date.now() }; this.drawPeers(); }
-      if (d.t === 'hello') { this.hello('here'); this.maybeCall(d.from); }
+      if (d.t === 'hello') {
+        // answer a newcomer once (so they see you), not every time: each message counts
+        const now = Date.now(); this.told = this.told || {};
+        if (!this.told[d.from] || now - this.told[d.from] > 3600e3) { this.told[d.from] = now; this.hello('here'); }
+        this.maybeCall(d.from);
+      }
       else if (d.t === 'here') this.maybeCall(d.from);
       else if (d.t === 'offer') this.answer(d);
       else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); this.flushCands(x); } catch (e) {} } }
@@ -1111,6 +1116,9 @@ const Radio = {
     });
   },
   async maybeCall(id) {
+    // live links are off: every message on the free channel counts (250 a day), and the
+    // signalling they need used that up. Recorded pieces carry the voice.
+    if (!this.LIVE) return;
     // the device with the smaller id calls, so two devices never call each other at once
     if (this.me() > id) return;
     const x = this.pcs[id];
@@ -1231,6 +1239,7 @@ const Radio = {
           const res = await fetch(url, { method: 'PUT', body });
           if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; }
           why = 'HTTP ' + res.status;
+          if (res.status === 429) { UI.toast('⚠️ خادم الإرسال المجاني وصل حدّه اليومي (250 رسالة لكل إنترنت) — يعود تلقائياً خلال ساعات', 7000); return; }
         } catch (e) { why = (e && e.message) || 'network'; }
         await new Promise(r2 => setTimeout(r2, 1500 * (i + 1)));
       }
@@ -1307,7 +1316,7 @@ const Radio = {
     document.body.classList.toggle('radio-fab', S.settings.radioFab !== false);
     document.body.classList.toggle('radio-talk', !!this.talking);
     document.body.classList.toggle('radio-rx', !!this.talker);
-    const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 200000).length, lv = this.live().length;
+    const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 1500000).length, lv = this.live().length;
     const st = $('#radio-state');
     if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? '⏳ يتصل…' : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
     const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
@@ -1320,14 +1329,14 @@ const Radio = {
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     const lk = $('#radio-links');
     if (lk) {
-      const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 200000).map(k => {
+      const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 1500000).map(k => {
         const x = this.pcs[k], nm = escapeHtml(this.members[k].n || '؟');
         const cs = x ? (x.pc.connectionState || x.pc.iceConnectionState) : '';
         const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
         const s = ok ? (x.blocked ? '🔇 الصوت موقوف — المس الشاشة' : '🟢 مباشر' + (x.path === 'relay' ? ' عبر خادم وسيط' : x.path === 'direct' ? ' (اتصال مباشر)' : ''))
           : this.fail[k] && now - this.fail[k] < 120000 ? '❌ تعذّر الاتصال' + this.diag(k)
           : x && now - (x.t0 || now) > 25000 ? '❌ لم يكتمل الاتصال' + this.diag(k)
-          : x ? '⏳ يتصل…' : '⏳ بانتظار الاتصال';
+          : x ? '⏳ يتصل…' : '📻 على التردد · ' + Share.ago(this.members[k].seen);
         return `<div class="rf-link"><b>${nm}</b><span>${s}</span></div>`;
       });
       lk.innerHTML = on ? rows.join('') : ''; lk.hidden = !on || !rows.length;
