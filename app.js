@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.13.0';
+const APP_VERSION = '3.13.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -897,7 +897,8 @@ const Radio = {
     // our own «hello» must come back within 8 s, otherwise we fetch the channel every few seconds
     clearInterval(this._hb); clearInterval(this._pl); this.poll = false; this.seen = this.seen || {};
     this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 30000);
-    this._pl = setInterval(() => { if (this.poll || !this.online) this.pull(); }, 5000);
+    // fetching costs requests (ntfy allows about one per 5 s), so it is the last resort and slow
+    this._pl = setInterval(() => { if ((this.poll && !(this.ws && this.ws.readyState === 1)) || !this.online) this.pull(); }, 12000);
     setTimeout(() => this.pull(), 1500);
     this.syncUI();
   },
@@ -960,6 +961,7 @@ const Radio = {
 
   stop() {
     if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
+    if (this.ws) { try { this.ws.close(); } catch (e) {} } this.ws = null;
     clearInterval(this._hb); clearInterval(this._pl);
     Object.keys(this.pcs).forEach(k => this.drop(k));
     if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
@@ -977,6 +979,19 @@ const Radio = {
     const ks = Object.keys(this.seen); if (ks.length > 400) ks.slice(0, 200).forEach(k => delete this.seen[k]);
     this.onMsg(m);
   },
+  /** Second way to listen (one connection, no request cost) when the live stream doesn't arrive. */
+  openWs() {
+    const tp = this.topic(); if (!tp || !window.WebSocket) return;
+    if (this.ws && this.ws.readyState <= 1 && this.wsTp === tp) return;
+    try { if (this.ws) this.ws.close(); } catch (e) {}
+    try {
+      const ws = new WebSocket(this.HOST.replace(/^http/, 'ws') + encodeURIComponent(tp) + '/ws');
+      this.ws = ws; this.wsTp = tp;
+      ws.onopen = () => { this.online = true; this.syncUI(); };
+      ws.onmessage = e => { try { this.rx(JSON.parse(e.data)); } catch (x) {} };
+      ws.onclose = () => { if (this.ws === ws) this.ws = null; };
+    } catch (e) {}
+  },
   async pull() {
     const tp = this.topic(); if (!tp || !S.settings.radioOn || this._pulling) return;
     this._pulling = true;
@@ -990,7 +1005,7 @@ const Radio = {
   },
   hello(kind) {
     const p = S.pos; const sent = Date.now();
-    if (kind === 'hello') setTimeout(() => { if (!(this.echo > sent)) { if (!this.poll) { this.poll = true; this.pull(); } } else this.poll = false; }, 8000);
+    if (kind === 'hello') setTimeout(() => { if (!(this.echo > sent)) { this.openWs(); if (!this.poll) { this.poll = true; this.pull(); } } else this.poll = false; }, 8000);
     this.sig({ t: kind, n: this.name(), lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
   },
   prune() {
@@ -1207,13 +1222,19 @@ const Radio = {
     if (r.s === 0 && sec < 0.4) return;                    // a press too short to say anything
     const p = S.pos, meta = { k: 'dkr1', n: this.name(), dev: this.me(), tx: r.tx, s: r.s++, last: last ? 1 : 0, d: Math.round(sec * 10) / 10 };
     if (p) { meta.lat = +p.lat.toFixed(5); meta.lon = +p.lon.toFixed(5); }
-    const body = new Blob([this.wav(bufs, r.rate, 12000)], { type: 'audio/wav' });
+    const body = new Blob([this.wav(bufs, r.rate, 12000)]);
     const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
     this._chain = (this._chain || Promise.resolve()).then(async () => {
-      for (let i = 0; i < 2; i++) {
-        try { const res = await fetch(url, { method: 'PUT', body }); if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; } } catch (e) {}
+      let why = '';
+      for (let i = 0; i < 3; i++) {
+        try {
+          const res = await fetch(url, { method: 'PUT', body });
+          if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; }
+          why = 'HTTP ' + res.status;
+        } catch (e) { why = (e && e.message) || 'network'; }
+        await new Promise(r2 => setTimeout(r2, 1500 * (i + 1)));
       }
-      UI.toast('⚠️ تعذّر إرسال جزء من كلامك — تحقق من الإنترنت', 3000);
+      UI.toast('⚠️ تعذّر إرسال جزء من كلامك (' + why + ')', 5000);
     });
   },
   next() {
