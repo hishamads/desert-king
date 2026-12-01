@@ -27,7 +27,10 @@
   })();</script>
   <script>/* APK car fix: set the real layout width before the first layout */
   (function(){try{if(window.AndroidApp&&AndroidApp.renderMode&&AndroidApp.renderMode()==='vp'){var d=AndroidApp.webSize().split('x'),w=+d[0];
-    if(w>0){document.querySelector('meta[name=viewport]').content='width='+Math.round(w/(window.devicePixelRatio||1))+', user-scalable=no, viewport-fit=cover';}}}catch(e){}})();</script>
+    var h=+d[1],r=window.devicePixelRatio||1,L=Math.max(w,h)/r,Sh=Math.min(w,h)/r,z=+(localStorage.getItem('dk-uiscale')||0);
+    /* same UI scale as UIScale.auto(), applied BEFORE the first layout — no «starts small, then grows» */
+    if(!(z>0)){z=L<1300?1:Math.max(1,Math.round(Math.min(L/1150,Sh/560,2)*20)/20);}
+    if(w>0){document.querySelector('meta[name=viewport]').content='width='+Math.round(w/r/z)+', user-scalable=no, viewport-fit=cover';}}}catch(e){}})();</script>
   <meta name="theme-color" content="#ffffff">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="color-scheme" content="light">

@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.12';
+const APP_VERSION = '3.12.13';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1432,7 +1432,11 @@ const UIScale = {
   },
   auto() {
     const b = this.baseSize();
-    const L = Math.max(b.w, b.h), Sh = Math.min(b.w, b.h);
+    const L = Math.max(b.w, b.h);
+    // the on-screen keyboard makes the view shorter: keep the size from before it opened
+    // (otherwise the whole interface shrank whenever the keyboard came up)
+    this._mx = this._mx || {}; const k = Math.round(L / 10);
+    const Sh = this._mx[k] = Math.max(this._mx[k] || 0, Math.min(b.w, b.h));
     if (L < 1300) return 1;
     const z = Math.min(L / 1150, Sh / 560, 2);      // short landscape screens: keep the button columns from colliding
     return Math.max(1, Math.round(z * 20) / 20);
@@ -6760,10 +6764,11 @@ const Search = {
       </button>`;
   },
 
-  async open() {
+  async open(noKeyboard) {
     UI.openSheet('sheet-search');
     const inp = $('#srch-q');
-    setTimeout(() => inp.focus(), 60);
+    if (!noKeyboard) setTimeout(() => inp.focus(), 60);           // a chip just shows results: no keyboard
+    else try { inp.blur(); document.activeElement && document.activeElement.blur && document.activeElement.blur(); } catch (e) {}
     if (!this.idx) {
       $('#srch-hint').textContent = 'جارٍ تجهيز فهرس البحث…';
       const j = await this.load();
@@ -7610,7 +7615,7 @@ const Actions = {
     updateCompass && updateCompass();
   },
   'nav-resume'() { S.overview = false; setFollow(true); try { DriveView.enter(); } catch (e) {} },
-  'plan-open'() { Search.open(); },
+  'plan-open'() { Search.open(true); },
   'plan-full'() { PlanUI.open(); },
   'srch-pick'(el) { Search.pick(+el.dataset.k); },
   'plan-calc'() { PlanUI.calc(); },
@@ -7673,8 +7678,8 @@ const Actions = {
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
-  'map-chip'(el) { Search.open(); setTimeout(() => { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); }, 60); },
-  'srch-chip'(el) { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); },
+  'map-chip'(el) { Search.open(true); setTimeout(() => { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); }, 60); },
+  'srch-chip'(el) { const i = $('#srch-q'); try { i.blur(); } catch (e) {} i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); },
   'pack-dl'(el) { Packs.download(el.dataset.cc); },
   'pack-rm'(el) { Packs.remove(el.dataset.cc); },
   'car-color'(el) { setCarColor(el.dataset.c); },
