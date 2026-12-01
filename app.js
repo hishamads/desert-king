@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.17';
+const APP_VERSION = '3.12.18';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -878,7 +878,8 @@ const Radio = {
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
-    // the microphone is NOT kept open: it is opened only while you talk (no recording indicator)
+    // radio on = mic on standby (muted, nothing sent or recorded) so a press is heard at once
+    if (this.canTalk() && !this.stream && this.userTap) await this.getMic();
     try {
       this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
       this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
@@ -895,6 +896,9 @@ const Radio = {
     if (!this.canTalk()) return false;
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      // standby, like a radio that is switched on: the mic is muted (nothing goes out) until you press
+      this.stream.getAudioTracks().forEach(t => { t.enabled = !!this.talking; });
+      Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
       this.noMic = false; return true;
     } catch (e) { this.noMic = true; this.micErr = (e && (e.name || e.message)) || 'error'; return false; }
   },
@@ -914,6 +918,7 @@ const Radio = {
     }
     try {
       const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
+      this.stream.getAudioTracks().forEach(t => { t.enabled = true; });
       const src = ac.createMediaStreamSource(this.stream), an = ac.createAnalyser(); an.fftSize = 512; src.connect(an);
       const buf = new Uint8Array(an.fftSize); let peak = 0; const t0 = Date.now();
       box.innerHTML = '🎙️ تكلّم الآن… <div class="mt-bar"><i id="mt-lvl"></i></div>';
@@ -922,9 +927,10 @@ const Radio = {
         peak = Math.max(peak, m); const el = $('#mt-lvl'); if (el) el.style.width = Math.min(100, m / 1.28) + '%';
         if (Date.now() - t0 < 4000) requestAnimationFrame(tick); else res(); }; tick(); });
       try { src.disconnect(); } catch (e) {}
+      if (this.stream && !this.talking) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
       box.innerHTML = peak > 6 ? `<b style="color:#137333">✅ الميكروفون يعمل — سُمع صوتك (${Math.round(peak / 1.28)}%)</b>` : `<b class="warn">⚠️ الميكروفون فُتح لكن لم يُسمع صوت — قد يكون ميكروفون السيارة غير موصول بالتطبيقات</b><small>${info}</small>`;
     } catch (e) { box.innerHTML = '<b class="warn">❌ ' + escapeHtml(String(e && e.message || e)) + '</b>'; }
-    if (!this.talking) this.releaseMic();
+    if (!this.talking && !S.settings.radioOn) this.releaseMic();
   },
   /** Close the microphone completely (the phone's mic indicator goes off). */
   releaseMic() {
@@ -945,7 +951,7 @@ const Radio = {
     if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
     clearInterval(this._hb);
     Object.keys(this.pcs).forEach(k => this.drop(k));
-    if (!this.talking) this.releaseMic();
+    if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
   },
   async sig(obj) {
     const tp = this.topic(); if (!tp) return;
@@ -998,7 +1004,10 @@ const Radio = {
     this.drop(id);
     const pc = new RTCPeerConnection({ iceServers: this.ICE });
     const x = { pc, id, au: null, dc: null };
-    if (offer) pc.addTransceiver('audio', { direction: 'sendrecv' });     // the mic is put in only while talking
+    if (offer) {
+      const t = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      const tr = this.stream && this.stream.getAudioTracks()[0]; if (tr) { try { t.sender.replaceTrack(tr); } catch (e) {} }
+    }
     pc.ontrack = e => {
       const au = x.au || (x.au = document.createElement('audio'));
       au.autoplay = true; au.setAttribute('playsinline', ''); au.srcObject = e.streams[0] || new MediaStream([e.track]);
@@ -1054,7 +1063,7 @@ const Radio = {
     const y = this.newPc(d.from); y.t0 = Date.now();
     try {
       await y.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
-      this.attachMic(y.pc, true);
+      this.attachMic(y.pc);
       await y.pc.setLocalDescription(await y.pc.createAnswer());
       await this.gathered(y.pc);
       this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp });
@@ -1098,11 +1107,12 @@ const Radio = {
       if (!ok) { UI.toast(/iPhone|iPad/.test(navigator.userAgent) ? 'اسمح للميكروفون: الإعدادات ← Safari ← الميكروفون ← «سماح»، ثم أعد فتح التطبيق' : 'تعذّر فتح الميكروفون (' + (this.micErr || '') + ') — جرّب «اختبار الميكروفون» في شاشة اللاسلكي', 7000); return; }
       this.micOk = true;
       // the permission question took the press: in «اضغط مطولاً», press again to talk
-      if (!hadPermission && S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
-      if (S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); return; }   // let go before it opened
+      if (!hadPermission && S.settings.radioPtt !== 'toggle' && !this.pressed) { UI.toast('🎙️ الميكروفون جاهز — اضغط مطولاً وتكلّم', 3000); return; }
+      if (S.settings.radioPtt !== 'toggle' && !this.pressed) return;   // let go before it opened
     }
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
+    this.stream.getAudioTracks().forEach(t => { t.enabled = true; });          // live to everyone connected
     const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
     // live only: nothing is recorded or stored anywhere
     this.needClip = false;
@@ -1116,9 +1126,8 @@ const Radio = {
     this.ctl({ talk: 0 });
     this.sndRoger();
     this.syncUI();
-    const clip = this.needClip ? this.recSend() : null;   // takes the recorded audio before the mic closes
-    this.releaseMic();
-    if (clip) await clip;
+    if (this.stream) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });   // back to standby: nothing goes out
+    if (!S.settings.radioOn) this.releaseMic();
   },
   recStart() {
     try {
@@ -1235,7 +1244,7 @@ const Radio = {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
     S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
     // ask for the mic now (one question), then close it again until you talk
-    if (S.settings.radioOn) { this.userTap = true; this.getMic().then(ok => { if (ok) this.micOk = true; if (!this.talking) this.releaseMic(); }); }
+    if (S.settings.radioOn) { this.userTap = true; this.getMic().then(ok => { if (ok) this.micOk = true; }); }
     if (!S.settings.radioOn) this.sig({ t: 'bye' });
     this.start(); try { Quick.render(); } catch (e) {}
     UI.toast(S.settings.radioOn ? '📻 متصل على التردد ' + S.settings.radioFreq + ' — اضغط وتكلّم' : '📻 أُغلق اللاسلكي');
