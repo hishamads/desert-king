@@ -933,3 +933,4 @@ html.night .sosrx-coord { background: #2b3139; }
 .lm-mk span { position: absolute; top: 15px; left: 8px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-weight: 700; color: #4e342e;
   text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; pointer-events: none; }
 html.night .lm-mk span { color: #ffe0b2; text-shadow: 0 0 2px #000, 0 0 3px #000; }
+.vmode button small { font-size: 10px; color: var(--muted); font-weight: 500; }

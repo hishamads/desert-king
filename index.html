@@ -368,8 +368,12 @@
     </div>
     <button type="button" class="ptt ptt-big" aria-label="اضغط مطولاً وتكلّم"><span>🎙️</span><b>اضغط مطولاً وتكلّم</b></button>
     <div id="radio-talker" class="rf-talker" hidden></div>
+    <div class="vmode" id="radio-ptt" style="grid-template-columns:1fr 1fr;margin-top:10px" aria-label="طريقة الإرسال">
+      <button type="button" data-act="radio-ptt" data-v="hold"><i>👆</i>اضغط مطولاً<br><small>يتوقف عند رفع الإصبع</small></button>
+      <button type="button" data-act="radio-ptt" data-v="toggle"><i>🔘</i>ضغطة واحدة<br><small>والثانية تنهي الإرسال</small></button>
+    </div>
     <label class="switch-row"><span>🎙️ إظهار زر الميكروفون على الخريطة</span><input type="checkbox" id="radio-fab-t"></label>
-    <p class="hint">مثل جهاز اللاسلكي: كل من على نفس التردد (ونفس الرمز الخاص إن وُضع) متصل ببعض طوال تشغيل اللاسلكي. اضغط وتكلّم فيسمعك الجميع مباشرة، وارفع إصبعك لتسمعهم. ضغطة سريعة = إرسال مستمر حتى الضغطة التالية. يحتاج إنترنت.</p>
+    <p class="hint">مثل جهاز اللاسلكي: كل من على نفس التردد (ونفس الرمز الخاص إن وُضع) متصل ببعض طوال تشغيل اللاسلكي. اضغط وتكلّم فيسمعك الجميع مباشرة، وارفع إصبعك لتسمعهم. اختر طريقة الإرسال من الزرين بالأعلى. يحتاج إنترنت.</p>
   </section>
 
   <section class="sheet" id="sheet-tools" aria-label="حفظ وأدوات">
@@ -381,6 +385,11 @@
       <button class="tool" data-act="dl-open"><span>⬇</span><b>حفظ المنطقة</b><small>خريطة بدون إنترنت</small></button>
       <button class="tool" data-act="radio-open" style="grid-column: 1 / -1"><span>📻</span><b>اللاسلكي</b><small>تكلّم مع من على نفس التردد (يحتاج إنترنت)</small></button>
       <button class="tool tool-sos" data-act="sos-open" style="grid-column: 1 / -1"><span>🆘</span><b>استغاثة</b><small>أرسل موقعك وحالتك فوراً — تعمل الرسالة النصية بدون إنترنت</small></button>
+    </div>
+    <h3 class="sub-h">📻 طريقة إرسال اللاسلكي</h3>
+    <div class="vmode" style="grid-template-columns:1fr 1fr" aria-label="طريقة الإرسال">
+      <button type="button" data-act="radio-ptt" data-v="hold"><i>👆</i>اضغط مطولاً<br><small>يتوقف عند رفع الإصبع</small></button>
+      <button type="button" data-act="radio-ptt" data-v="toggle"><i>🔘</i>ضغطة واحدة<br><small>والثانية تنهي الإرسال</small></button>
     </div>
     <h3 class="sub-h">أزرار على الخريطة</h3>
     <p class="hint" style="margin-top:0">اختر ما يظهر كزر سريع على يمين الخريطة. اضغط مرة للإظهار ومرة للإخفاء.</p>

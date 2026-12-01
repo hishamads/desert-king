@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.0';
+const APP_VERSION = '3.12.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1134,6 +1134,8 @@ const Radio = {
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
     const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
     const ft = $('#radio-fab-t'); if (ft) ft.checked = S.settings.radioFab !== false;
+    $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
+    const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); },
@@ -1145,10 +1147,14 @@ const Radio = {
     UI.toast(S.settings.radioOn ? '📻 متصل على التردد ' + S.settings.radioFreq + ' — اضغط وتكلّم' : '📻 أُغلق اللاسلكي');
   },
   bindPTT(el) {
-    // hold to talk; a quick tap keeps talking until the next tap (handy in the car)
-    let t0 = 0, toggled = false;
-    const dn = e => { e.preventDefault(); this.unlock(); if (this.talking && toggled) { toggled = false; this.up(); return; } t0 = Date.now(); this.down(); };
-    const upH = e => { e.preventDefault(); if (!this.talking) return; if (Date.now() - t0 < 350) { toggled = true; UI.toast('🔴 على الهواء — اضغط مرة أخرى للإنهاء', 2500); return; } this.up(); };
+    // «اضغط مطولاً» (default, like a real walkie-talkie): talk while the finger is down.
+    // «ضغطة واحدة»: one tap starts, the next tap ends.
+    const dn = e => {
+      e.preventDefault(); this.unlock();
+      if (S.settings.radioPtt === 'toggle') { if (this.talking) this.up(); else this.down(); return; }
+      this.down();
+    };
+    const upH = e => { e.preventDefault(); if (S.settings.radioPtt === 'toggle') return; if (this.talking) this.up(); };
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
@@ -1697,7 +1703,7 @@ const DEFAULT_SETTINGS = {
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
   driveView: true, navTilt: true, overlays: [], ovOpacity: {}, landmarks: true,
-  radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true,
+  radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true, radioPtt: 'hold',
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -7466,6 +7472,7 @@ const Actions = {
   'quick-pick'(el) { Quick.pick(el.dataset.k); },
   'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
+  'radio-ptt'(el) { S.settings.radioPtt = el.dataset.v; saveSettings(); Radio.syncUI(); UI.toast(el.dataset.v === 'toggle' ? 'ضغطة واحدة تبدأ الإرسال، والثانية تنهيه' : 'الإرسال ما دام إصبعك على الزر', 2500); },
   'sos-sms'() { SOS.sms(); },
   'sos-wa'() { SOS.wa(); },
   'sos-share'() { SOS.share(); },
@@ -7539,7 +7546,7 @@ const Actions = {
   },
 
   /* ----- sheets ----- */
-  'open-tools'() { Recorder.refreshUI(); Quick.render(); UI.openSheet('sheet-tools'); setTabActive('open-tools'); },
+  'open-tools'() { Recorder.refreshUI(); Quick.render(); Radio.syncUI(); UI.openSheet('sheet-tools'); setTabActive('open-tools'); },
   'tool-rec'() {
     if (S.rec.status === 'idle') { UI.closeSheet(); Actions['rec-main'](); }
     else Actions['rec-save']();
