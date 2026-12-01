@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.14';
+const APP_VERSION = '3.12.15';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1791,7 +1791,7 @@ const DEFAULT_SETTINGS = {
   driveView: true, navTilt: true, overlays: [], ovOpacity: {}, landmarks: true,
   radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true, radioPtt: 'hold',
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
-  meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
+  meStyle: 'arrow',  // position marker (default: Google's arrow): car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
   natKey: '',        // Saudi National Address (SPL) API subscription key
   voiceVol: 1        // 0.3 … 1
@@ -7020,7 +7020,7 @@ function updateLayerCards() {
 const ME_STYLES = { car: 'سيدان', suv: 'جيب', pickup: 'بيك أب', arrow: 'سهم', dot: 'نقطة', bike: 'دباب', walk: 'مشي' };
 function setMeStyle(st) {
   if (!ME_STYLES[st]) return;
-  S.settings.meStyle = st; saveSettings();
+  S.settings.meStyle = st; S.settings.meStylePicked = true; saveSettings();
   const ms = document.getElementById('set-mestyle'); if (ms) ms.value = st;
   syncMePick(); MapView.resetMe(); Car3D.rebuild();
   UI.toast('شكل المؤشر: ' + ME_STYLES[st]);
@@ -7798,7 +7798,7 @@ function bindUI() {
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });
   const ms = $('#set-mestyle');
-  if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'car'; ms.addEventListener('change', () => setMeStyle(ms.value)); }
+  if (ms) { ms.value = ME_STYLES[S.settings.meStyle] ? S.settings.meStyle : 'arrow'; ms.addEventListener('change', () => setMeStyle(ms.value)); }
   const ccol = $('#set-carcolor'); if (ccol) ccol.addEventListener('change', () => setCarColor(ccol.value));
   syncMePick();
   const px = $('#btn-poi-extra'); if (px) px.addEventListener('click', () => Poi.download('extra'));
@@ -8038,6 +8038,7 @@ async function boot() {
   // Load persisted data.
   const saved = await Store.kvGet('settings', null).catch(() => null);
   if (saved) S.settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (!S.settings.meStylePicked) S.settings.meStyle = 'arrow';      // the arrow, unless you picked another shape yourself
   // Safe start: if the last start never finished (the page crashed, e.g. out of memory on an
   // iPhone) or the address has ?safe, start without 3D and country maps, and say so.
   let crashed = false;
