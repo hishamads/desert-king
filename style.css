@@ -926,3 +926,10 @@ html.night .sosrx-coord { background: #2b3139; }
   transform: translate(-8px, -8px); box-shadow: 0 0 0 0 rgba(217,48,37,.6); animation: sosPulse 1.2s infinite; }
 .sos-mk span { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: #d93025; color: #fff; font-size: 12px; font-weight: 800; padding: 1px 8px; border-radius: 8px; }
 @keyframes sosPulse { 70% { box-shadow: 0 0 0 18px rgba(217,48,37,0); } 100% { box-shadow: 0 0 0 0 rgba(217,48,37,0); } }
+
+/* 🏜️ desert landmarks on the map */
+.lm-mk { position: relative; }
+.lm-mk i { font-style: normal; position: absolute; left: 0; top: 0; width: 16px; height: 16px; line-height: 16px; font-size: 13px; text-align: center; filter: drop-shadow(0 0 1px #fff); }
+.lm-mk span { position: absolute; top: 15px; left: 8px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-weight: 700; color: #4e342e;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; pointer-events: none; }
+html.night .lm-mk span { color: #ffe0b2; text-shadow: 0 0 2px #000, 0 0 3px #000; }

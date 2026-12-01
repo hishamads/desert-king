@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.5';
+const APP_VERSION = '3.12.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1226,6 +1226,71 @@ const Quick = {
   run(k) { const d = this.DEF[k]; if (d) { d.act(); setTimeout(() => this.render(), 300); } }
 };
 
+/* =========================================================================
+ * 🏜️ Desert landmarks («معالم البر»): wells, springs, ghadeers, wadis, mountains, hills,
+ * dunes, sand seas, raudhas, qa'an, passes, caves, oases… from GeoNames + OpenStreetMap
+ * (vector/landmarks.json, kept on the device). In search, and on the map from zoom 11.
+ * ========================================================================= */
+const Landmarks = {
+  data: null, loading: null,
+  async load() {
+    if (this.data) return this.data;
+    if (this.loading) return this.loading;
+    this.loading = (async () => {
+      let text = null;
+      try { const r = await Vector.get('__landmarks'); if (r && r.blob && Date.now() - (r.t || 0) < 30 * 864e5) text = await r.blob.text(); } catch (e) {}
+      if (!text) {
+        try {
+          const resp = await fetch('./vector/landmarks.json', { cache: 'no-store' });
+          if (resp.ok) { const blob = await resp.blob(); text = await blob.text(); Vector.put({ name: '__landmarks', blob, t: Date.now() }).catch(() => {}); }
+        } catch (e) {}
+      }
+      if (!text) { try { const r = await Vector.get('__landmarks'); if (r && r.blob) text = await r.blob.text(); } catch (e) {} }
+      if (!text) { this.loading = null; return null; }
+      const j = JSON.parse(text);
+      j.key = j.kinds.map(k => k.split(':')[1]);
+      // the Arabic name says best what a place is («فيضة …» is a depression, «بير …» a well)
+      const ki = k => j.key.indexOf(k), PRE = [[/^(فيضة|فيضه|فيضت|قاع|قيعان)\s/, 'depression'], [/^(روضة|روضه|رياض)\s/, 'raudha'], [/^(بير|بئر|آبار|ابار|قليب)\s/, 'well'],
+        [/^(شعيب|شعبة|وادي|تلعة|تلعه)\s/, 'wadi'], [/^(جبل|جبال|قارة|قاره|ضلع|هضبة)\s/, 'mountain'], [/^(نفود|عرق|طعس)\s/, 'erg'], [/^(غدير|خبرا|خبراء|خبرة)\s/, 'pool'], [/^(ثنية|ثنيه|نقب|عقبة)\s/, 'pass'], [/^(غار|دحل)\s/, 'cave']];
+      for (const r of j.d) { const p = PRE.find(x => x[0].test(r[0])); if (p && ki(p[1]) >= 0) r[4] = ki(p[1]); }
+      // spatial grid (0.1°) for the map layer
+      j.grid = new Map();
+      j.d.forEach((r, i) => { const g = Math.floor(r[2] * 10) * 4000 + Math.floor(r[3] * 10); let a = j.grid.get(g); if (!a) j.grid.set(g, a = []); a.push(i); });
+      this.data = j;
+      return j;
+    })();
+    return this.loading;
+  },
+  on() { return S.settings.landmarks !== false; },
+  async draw() {
+    const m = MapView.map; if (!m) return;
+    this.lay = this.lay || L.layerGroup().addTo(m);
+    if (!this.on() || m.getZoom() < 11 || S.view !== 'map') { this.lay.clearLayers(); this._k = ''; return; }
+    const j = await this.load(); if (!j) return;
+    const b = m.getBounds().pad(0.15), z = m.getZoom();
+    const k = [Math.round(b.getSouth() * 200), Math.round(b.getWest() * 200), Math.round(b.getNorth() * 200), Math.round(b.getEast() * 200), Math.round(z)].join(',');
+    if (k === this._k) return; this._k = k;
+    this.lay.clearLayers();
+    const max = z >= 14 ? 220 : z >= 12.5 ? 140 : 80, out = [];
+    for (let la = Math.floor(b.getSouth() * 10); la <= Math.floor(b.getNorth() * 10); la++)
+      for (let lo = Math.floor(b.getWest() * 10); lo <= Math.floor(b.getEast() * 10); lo++) {
+        const a = j.grid.get(la * 4000 + lo); if (!a) continue;
+        for (const i of a) { const r = j.d[i]; if (b.contains([r[2], r[3]])) out.push(r); }
+      }
+    // villages/localities only when close in; the rest (wells, wadis, mountains…) first
+    const pri = r => ({ village: 3, locality: 2 })[j.key[r[4]]] || 0;
+    out.sort((x, y) => pri(x) - pri(y));
+    for (const r of out.slice(0, max)) {
+      const kk = j.key[r[4]], ic = (KIND_AR[kk] || ['', '📍'])[1];
+      if (pri(r) === 3 && z < 13) continue;
+      L.marker([r[2], r[3]], { interactive: true, keyboard: false, zIndexOffset: -500,
+        icon: L.divIcon({ className: 'lm-mk', html: `<i>${ic}</i><span>${escapeHtml(r[0])}</span>`, iconSize: [16, 16], iconAnchor: [8, 8] }) })
+        .on('click', () => Place.openNamed({ lat: r[2], lon: r[3], name: r[0], icon: ic, label: (KIND_AR[kk] || ['معلم'])[0] + (r[1] ? ' · ' + r[1] : '') }))
+        .addTo(this.lay);
+    }
+  }
+};
+
 const Night = {
   mode() { return S.settings.night || 'auto'; },   // default: automatic, sunset → sunrise
   /** Sun elevation (degrees) — NOAA approximation, good to ~1°. */
@@ -1631,7 +1696,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  driveView: true, navTilt: true, overlays: [], ovOpacity: {},
+  driveView: true, navTilt: true, overlays: [], ovOpacity: {}, landmarks: true,
   radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true,
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
@@ -4094,6 +4159,8 @@ const MapView = {
     this.map.on('zoomend', () => this.scaleMarkers());
     this.scaleMarkers();
     setTimeout(() => Overlays.apply(), 800);
+    let lmT = null;
+    this.map.on('moveend zoomend', () => { clearTimeout(lmT); lmT = setTimeout(() => Landmarks.draw(), 250); });
     // Google: a distance scale appears while you zoom, then fades away
     L.control.scale({ metric: true, imperial: false, position: 'bottomleft', maxWidth: 110 }).addTo(this.map);
     let sT = null;
@@ -6180,7 +6247,11 @@ const KIND_AR = {
   highway: ['طريق سريع', '🛣️'], major_road: ['طريق', '🛣️'], minor_road: ['شارع', '🛣️'], other: ['طريق', '🛣️'], path: ['ممر', '🥾'],
   military: ['منطقة عسكرية', '⚠️'], nature_reserve: ['محمية', '🌿'], national_park: ['متنزه', '🌿'], protected_area: ['محمية', '🌿'],
   attraction: ['معلم', '⭐'], museum: ['متحف', '🏛️'], archaeological_site: ['موقع أثري', '🏛️'], ruins: ['آثار', '🏛️'], viewpoint: ['مطل', '👁️'],
-  camp_site: ['مخيم', '⛺'], industrial: ['منطقة صناعية', '🏭'], residential: ['سكني', '🏘️'], cemetery: ['مقبرة', '🪦']
+  camp_site: ['مخيم', '⛺'], industrial: ['منطقة صناعية', '🏭'], residential: ['سكني', '🏘️'], cemetery: ['مقبرة', '🪦'],
+  // «معالم البر» (vector/landmarks.json)
+  pool: ['غدير / خبرا', '💧'], sabkha: ['سبخة', '⚪'], mountain: ['جبل', '⛰️'], ridge: ['حافة / طويق', '⛰️'], erg: ['عرق / نفود', '🏜️'],
+  plain: ['سهل / صمان', '🟫'], harra: ['حرة', '🌋'], depression: ['قاع / فيضة', '🟤'], cave: ['غار / دحل', '🕳️'], pass: ['ثنية / نقب', '⛰️'],
+  oasis: ['واحة', '🌴'], raudha: ['روضة', '🌿'], tree: ['شجرة معروفة', '🌳'], ruin: ['أثر', '🏛️']
 };
 const PLACE_RANK = { country: 0, region: 1, city: 2, town: 3, village: 4, suburb: 5, neighbourhood: 5, hamlet: 6, locality: 6 };
 
@@ -6218,6 +6289,17 @@ const Search = {
           for (const r of pj.d) j.d.push([r[0], r[1], r[2], r[3], map[r[4]]]);
         } catch (e) {}
       }
+      // «معالم البر»: wells, wadis, mountains, raudhas… (GeoNames + OpenStreetMap)
+      try {
+        const lm = await Landmarks.load();
+        if (lm) {
+          const map = lm.kinds.map(k => { let i = j.kinds.indexOf(k); if (i < 0) { i = j.kinds.length; j.kinds.push(k); } return i; });
+          for (const r of lm.d) j.d.push([r[0], r[1], r[2], r[3], map[r[4]]]);
+        }
+      } catch (e) {}
+      // names in Persian or Hebrew script (from neighbouring countries) only clutter Arabic search
+      const FOREIGN = /[\u067E\u0686\u0698\u06AF\u06A9\u06CC\u0590-\u05FF]/;
+      j.d = j.d.filter(r => !FOREIGN.test(r[0]));
       j.norm = j.d.map(r => normAr(r[0]) + (r[1] ? ' ' + normAr(r[1]) : ''));
       j.kindKey = j.kinds.map(k => k.split(':')[1] || k.split(':')[0]);
       j.kindLayer = j.kinds.map(k => k.split(':')[0]);
@@ -6246,6 +6328,21 @@ const Search = {
       let pn = ''; try { const m = q.match(/\/maps\/place\/([^/@?]+)/); if (m) pn = decodeURIComponent(m[1]).replace(/\+/g, ' '); } catch (e) {}
       const isLink = /google\.[a-z.]+\/maps|maps\.google\./i.test(q);
       out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isLink ? 'رابط جوجل ماب' : 'إحداثيات', type: 'coord' });
+    }
+
+    // «بير»، «غدير»، «روضة قريبة»، «جبال»… alone → the nearest desert landmarks of that kind
+    const LMG = [[/^(بير|بئر|ابار|آبار|بيار|ابيار)$/, ['well']], [/^(عين|عيون)$/, ['spring']], [/^(غدير|غدران|خبرا|خبراء|خبره|مستنقع)$/, ['pool']],
+      [/^(وادي|اوديه|أودية|شعيب|شعاب|شعبان|تلعه|تلعة)$/, ['wadi']], [/^(جبل|جبال|قمه|قمة|تل|تلال|طويق|حافه)$/, ['mountain', 'peak', 'hill', 'ridge']],
+      [/^(نفود|عرق|عروق|رمال|طعس|كثبان)$/, ['erg', 'dune']], [/^(روضه|روضة|رياض|فيضه|فيضة|فياض|قاع|قيعان)$/, ['raudha', 'depression', 'plain']],
+      [/^(غار|دحل|دحول|كهف)$/, ['cave']], [/^(ثنيه|ثنية|نقب|عقبه|عقبة)$/, ['pass']], [/^(حره|حرة)$/, ['harra']], [/^(سبخه|سبخة)$/, ['sabkha']], [/^(واحه|واحة)$/, ['oasis']]];
+    const qw = qn.split(' ').filter(w => !['قريب', 'قريبه', 'اقرب', 'حولي', 'مني', 'القريب', 'القريبه', 'هنا'].includes(w));
+    const lmg = qw.length === 1 && LMG.find(x => x[0].test(qw[0]));
+    if (lmg && Landmarks.data) {
+      const j = Landmarks.data, want = new Set(lmg[1]), hits = [];
+      for (const r of j.d) if (want.has(j.key[r[4]])) hits.push({ r, d: dist(r[2], r[3]) });
+      hits.sort((a, b) => a.d - b.d);
+      return out.concat(hits.slice(0, max).map(h => { const kk = j.key[h.r[4]], k = KIND_AR[kk] || ['معلم', '📍'];
+        return { name: h.r[0], en: h.r[1], lat: h.r[2], lon: h.r[3], icon: k[1], label: k[0], type: 'idx', d: h.d, kk }; }));
     }
 
     const toks = qn.split(' ');
@@ -6573,7 +6670,8 @@ const Search = {
     const STOPW = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'near', 'me', 'nearby', 'around'];
     const kindRx = this.CATS_ONLINE.find(x => x[0].test(q));
     const restW = kindRx ? normAr(q.replace(new RegExp(kindRx[0].source, 'gi'), ' ')).split(/\s+/).filter(w => w && !STOPW.includes(w) && w.length > 1).join('') : 'x';
-    const catQ = (kindRx && restW.length <= 2) || (this.online.length && this.online[0].type === 'net' && this.online[0].rank == null);
+    const lmWord = /^(بير|بئر|ابار|آبار|عين|غدير|غدران|خبرا|وادي|شعيب|شعاب|تلعه|تلعة|جبل|جبال|تل|نفود|عرق|رمال|روضه|روضة|رياض|فيضه|فيضة|قاع|غار|دحل|ثنيه|ثنية|نقب|حره|حرة|سبخه|سبخة|واحه|واحة)( (قريب|قريبه|اقرب|حولي|مني))*$/.test(normAr(q));
+    const catQ = lmWord || (kindRx && restW.length <= 2) || (this.online.length && this.online[0].type === 'net' && this.online[0].rank == null);
     this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
@@ -7168,6 +7266,7 @@ function syncSettingsForm() {
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
   $('#set-navtilt').checked = S.settings.navTilt !== false;
+  $('#set-landmarks').checked = S.settings.landmarks !== false;
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
@@ -7605,6 +7704,7 @@ function bindUI() {
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#radio-fab-t').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); syncSettingsForm(); Radio.syncUI(); });
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
+  $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   ['freq', 'name', 'pin'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
   $$('.ptt').forEach(b => Radio.bindPTT(b));
