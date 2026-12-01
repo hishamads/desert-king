@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.9.2';
+const APP_VERSION = '3.10.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -2237,7 +2237,7 @@ const Guide = {
   setPlan(plan, silent) {
     Store.kvSet('activePlan', plan).catch(() => {});
     if (S.settings.speedLimit) setTimeout(() => SpeedLimit.prefetchRoute(plan.pts), 1500);
-    this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to, segT: plan.segT }, silent);
+    this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to, segT: plan.segT, stops: plan.stops || [] }, silent);
   },
 
   /** Common set-up for any polyline target. */
@@ -2327,20 +2327,35 @@ const Guide = {
     return t && t.segKind ? t.segKind[Math.min(t.near, t.segKind.length - 1)] : null;
   },
 
+  /** Google «إضافة محطة» during guidance: go to this place first, then carry on. */
+  async addStopNow(pl) {
+    const t = S.target, p = S.pos;
+    if (!t || !t.dest || !p) return;
+    UI.toast('➕ جارٍ إضافة المحطة…', 2500);
+    try {
+      const rest = (t.stops || []).filter(x => x.along > (t.along || 0) + 30).map(x => ({ lat: x.lat, lon: x.lon, name: x.name }));
+      const plan = await Router.planMulti([{ lat: p.lat, lon: p.lon, name: 'موقعي' }, { lat: pl.lat, lon: pl.lon, name: pl.name }].concat(rest, [t.dest]));
+      this.setPlan(plan, true); setFollow(true);
+      UI.toast('📍 أُضيفت «' + pl.name + '» كمحطة قبل ' + t.dest.name, 4000);
+      Voice.say(S.settings.voiceLang === 'en' ? 'Stop added.' : 'تمت إضافة المحطة.', { urgent: true, alert: true });
+    } catch (e) { UI.toast('تعذّرت إضافة المحطة'); }
+  },
+
   /** New route from the current position to the same destination (paved sections only). */
   async reroute() {
     const t = S.target, p = S.pos;
     if (!t || !t.dest || !p) return;
     t.rerouting = true; t.lastReroute = Date.now();
-    Voice.say(S.settings.voiceLang === 'en' ? 'Recalculating the route.' : 'جارٍ إعادة حساب المسار.', { urgent: true });
+    Voice.say(S.settings.voiceLang === 'en' ? 'Recalculating the route.' : 'جارٍ إعادة حساب المسار.', { urgent: true, alert: true });
     try {
-      const plan = await Router.plan({ lat: p.lat, lon: p.lon, name: 'موقعي' }, t.dest);
+      const rest = (t.stops || []).filter(x => x.along > (t.along || 0) + 30);       // stops not reached yet
+      const plan = await Router.planMulti([{ lat: p.lat, lon: p.lon, name: 'موقعي' }].concat(rest.map(x => ({ lat: x.lat, lon: x.lon, name: x.name }))).concat([t.dest]));
       if (!S.target || S.target !== t) return;                        // guidance changed meanwhile
       if (!plan.online) throw new Error('offline');
       this.setPlan(plan, true);
       S.target.lastReroute = Date.now();
       UI.toast('🔄 أُعيد حساب المسار', 3500);
-      Voice.say(S.settings.voiceLang === 'en' ? 'Route updated.' : 'تم تحديث المسار.', { urgent: true });
+      Voice.say(S.settings.voiceLang === 'en' ? 'Route updated.' : 'تم تحديث المسار.', { urgent: true, alert: true });
     } catch (e) {
       if (S.target) { S.target.rerouting = false; S.target.lastReroute = Date.now() + 25000; }
       UI.toast('تعذّرت إعادة حساب المسار — تابع بحسب التنبيه', 4000);
@@ -2397,6 +2412,14 @@ const Guide = {
   /** Time to arrival (ms). Planned routes: the router's typical speed of each road piece
    *  still ahead (not how fast you happen to be going this second). Otherwise: your average
    *  moving speed over the last minutes. */
+  /** Seconds from the route start to distance `a` along it (time profile). */
+  tAt(t, a) {
+    const cum = t.cum, tc = t.tcum; a = Math.max(0, Math.min(a, cum[cum.length - 1]));
+    let lo = 0, hi = cum.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= a) lo = mid; else hi = mid; }
+    const f = cum[hi] > cum[lo] ? (a - cum[lo]) / (cum[hi] - cum[lo]) : 0;
+    return tc[lo] + f * (tc[hi] - tc[lo]);
+  },
   etaMs(t) {
     if (t.tcum && t.cum && t.along != null) {
       const cum = t.cum, tc = t.tcum, a = Math.max(0, Math.min(t.along, cum[cum.length - 1]));
@@ -2474,6 +2497,15 @@ const Guide = {
       setTxt($('#guide-eta'), `${fmtDist(t.remaining)} · ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
     } else { setTxt($('#guide-dist'), fmtDist(t.remaining)); setTxt($('#guide-eta'), ''); }
     $('#guide-bottom').classList.toggle('plan', !!t.isPlan);
+    // next stop (several destinations): «📍 المحطة التالية: X · 12 د · 7 كم»
+    const ns = (t.stops || []).find(x => x.along > (t.along || 0) + 20), sEl = $('#guide-stop');
+    if (sEl) {
+      if (ns) {
+        const sec = t.tcum ? this.tAt(t, ns.along) - this.tAt(t, t.along || 0) : null;
+        setTxt(sEl, `📍 ${X('المحطة التالية', 'Next stop')}: ${ns.name}${sec != null ? ' · ' + fmtDurShort(sec * 1000) : ''} · ${fmtDist(ns.along - (t.along || 0))}`);
+        sEl.hidden = false;
+      } else sEl.hidden = true;
+    }
     setTxt($('#guide-brg'), `${Math.round(t.brg)}°`);
     setTxt($('#guide-card'), X(cardinal(t.brg, 'ar'), cardinal(t.brg, 'en').toUpperCase()));
 
@@ -2508,7 +2540,7 @@ const Guide = {
  *  by the turn angle and ends in an arrow; roundabouts get a ring; arrival a flag. */
 function manIcon(st) {
   const m = (st && st.m) || {}, mod = m.modifier || '', type = m.type || '';
-  if (st && st.sp === 'arrive' || type === 'arrive')
+  if (st && (st.sp === 'arrive' || st.sp === 'stop') || type === 'arrive')
     return '<path d="M38 90 V14" class="mi-s"/><path d="M38 16 H76 L66 30 L76 44 H38 Z" class="mi-f"/>';
   const A = { 'straight': 0, 'slight right': 40, 'right': 90, 'sharp right': 135, 'uturn': -180, 'slight left': -40, 'left': -90, 'sharp left': -135 };
   let a = A[mod] != null ? A[mod] : 0;
@@ -2537,6 +2569,7 @@ function stepLabel(st, lang, forVoice) {
   const nm = Voice.nm(st.to, lang);
   if (st.sp === 'off') return lang === 'en' ? 'Enter the unpaved section — follow the saved track' : 'ادخل غير المعبّد — اتبع المسار المحفوظ';
   if (st.sp === 'direct') return lang === 'en' ? 'End of the paved road — head straight to the destination' : 'نهاية الطريق المعبّد — اتجه مباشرة نحو الوجهة';
+  if (st.sp === 'stop') return lang === 'en' ? 'Arrive at stop' + (st.to ? ': ' + st.to : '') : 'الوصول إلى المحطة: ' + (st.to || '');
   if (st.sp === 'arrive') return lang === 'en' ? 'Arrive' + (nm ? ' at ' + nm : ' at your destination') : 'الوصول إلى ' + (st.to || '');
   return st.text || '';
 }
@@ -2624,6 +2657,7 @@ const Voice = {
 
   say(text, opt = {}) {
     if (!text || (!S.settings.voiceOn && !opt.force)) return false;
+    if (S.settings.voiceMode === 'alerts' && !opt.alert && !opt.force) return false;   // «التنبيهات فقط» (Google)
     const lang = opt.lang || S.settings.voiceLang || 'ar';
     this.lastText = text; this.lastLang = lang;
     if (!opt.device && this.engine() === 'net' && (this.netFail || 0) < 3) return this.netSay(this.clean(text, lang), lang, opt.urgent);
@@ -2725,7 +2759,7 @@ const Voice = {
   },
   onArrive(t) {
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang), side = this.arriveSide(t, lang);
-    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `لقد وصلت إلى ${nm}، ${side}.`, { urgent: true });
+    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `لقد وصلت إلى ${nm}، ${side}.`, { urgent: true, alert: true });
   },
 
   onUnpaved() {
@@ -2747,10 +2781,10 @@ const Voice = {
       if (v.offN >= 3 && !t.canReroute && (!v.offOn || now - v.offAt > 45000) && !Guide.arrived) {
         v.offOn = true; v.offAt = now;
         const d = this.dist(off, lang);
-        this.say(en ? `You are off route by ${d}.` : `ابتعدت عن المسار بمقدار ${d}.`, { urgent: true });
+        this.say(en ? `You are off route by ${d}.` : `ابتعدت عن المسار بمقدار ${d}.`, { urgent: true, alert: true });
       } else if (v.offOn && off < 50) {
         v.offOn = false;
-        this.say(en ? 'Back on route.' : 'عدت إلى المسار.', { urgent: true });
+        this.say(en ? 'Back on route.' : 'عدت إلى المسار.', { urgent: true, alert: true });
       }
     }
 
@@ -2761,7 +2795,9 @@ const Voice = {
         const st = t.steps[k], d = st.along - t.along;
         const prev = k > 0 ? t.steps[k - 1].along : 0;
         const special = !!st.sp && st.sp !== 'arrive';
-        const stages = st.sp === 'arrive'
+        const stages = st.sp === 'stop'
+          ? [['n', Math.min(400, Math.max(150, speed * 15))], ['w', 30]]
+          : st.sp === 'arrive'
           ? [['n', Math.min(400, Math.max(150, speed * 15))]]          // «ستجد وجهتك على اليمين»; arrival itself is said by onArrive
           : special
           ? [['n', 200], ['w', 40]]
@@ -2778,9 +2814,17 @@ const Voice = {
             v.done[(k + 1) + 'n'] = 1; v.done[(k + 1) + 'f'] = 1;
           }
           if (st.sp === 'arrive') instr = this.arriveSide(t, lang);
-          const msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
-          this.say(msg, { urgent: last === 'w' });
-          if (last === 'w') v.after = k;                                    // speak «استمر…» once it's done
+          if (st.sp === 'stop' && last === 'w') {
+            const nxs = t.steps.slice(k + 1).find(x => x.sp === 'stop' || x.sp === 'arrive');
+            const nn = nxs ? (nxs.to || t.name) : t.name;
+            this.say(en ? `You have reached ${st.to}. Continuing to ${nn}.` : `وصلت إلى ${st.to}. المتابعة إلى ${nn}.`, { urgent: true, alert: true });
+            UI.toast('📍 وصلت إلى «' + st.to + '» — المتابعة إلى «' + nn + '»', 5000);
+            v.after = k;
+          } else {
+            const msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
+            this.say(msg, { urgent: last === 'w' });
+            if (last === 'w') v.after = k;                                  // speak «استمر…» once it's done
+          }
         }
         // after a manoeuvre, a long stretch ahead: «استمر على طريق الملك فهد لمسافة 12 كيلو»
         if (v.after != null && k > v.after && !v.done[k + 'c'] && !v.first) {
@@ -2818,12 +2862,19 @@ const Voice = {
     v.first = false;
   },
 
-  toggle() {
-    S.settings.voiceOn = !S.settings.voiceOn;
+  /** Google's sound button: 🔊 all guidance → 🔔 alerts only → 🔇 mute → 🔊 … */
+  mode() { return !S.settings.voiceOn ? 'off' : (S.settings.voiceMode === 'alerts' ? 'alerts' : 'on'); },
+  setMode(m) {
+    S.settings.voiceMode = m === 'alerts' ? 'alerts' : 'on';
+    S.settings.voiceOn = m !== 'off';
     saveSettings();
-    if (!S.settings.voiceOn && this.supported()) { try { speechSynthesis.cancel(); } catch (e) {} }
+    if (m === 'off') { try { speechSynthesis.cancel(); } catch (e) {} try { if (this.netA) this.netA.pause(); this.netQ = []; } catch (e) {} }
     this.refreshUI();
-    UI.toast(S.settings.voiceOn ? '🔊 التوجيه الصوتي: تشغيل' : '🔇 التوجيه الصوتي: إيقاف');
+  },
+  toggle() {
+    const nx = { on: 'alerts', alerts: 'off', off: 'on' }[this.mode()];
+    this.setMode(nx);
+    UI.toast({ on: '🔊 التوجيه الصوتي: تشغيل', alerts: '🔔 التنبيهات فقط (إعادة الحساب، الخروج عن المسار، الوصول)', off: '🔇 التوجيه الصوتي: كتم' }[nx], 3000);
   },
 
   test() {
@@ -2838,7 +2889,8 @@ const Voice = {
 
   refreshUI() {
     const b = $('#guide-voice');
-    if (b) b.textContent = S.settings.voiceOn ? '🔊' : '🔇';
+    if (b) b.textContent = { on: '🔊', alerts: '🔔', off: '🔇' }[this.mode()];
+    $$('.vmode button').forEach(x => x.classList.toggle('on', x.dataset.v === this.mode()));
     const h = $('#voice-hint');
     if (h) {
       if (this.engine() === 'net') h.textContent = X('يُستخدم صوت قوقل عبر الإنترنت (مثل خرائط قوقل). بدون إنترنت يُستخدم محرك النطق في الجهاز.', 'Using Google’s voice over the internet. Offline, the device speech engine is used.');
@@ -3043,6 +3095,45 @@ const Router = {
     }
     if (offPts) parts.push({ kind: 'offroad', pts: offPts });
     return this.finish(from, to, parts, osrmSteps, online, roadDuration, approach);
+  },
+
+  /** Several destinations in order (like Google «إضافة محطة»): one plan per leg, joined. */
+  async planMulti(points) {
+    const plans = [];
+    for (let i = 0; i + 1 < points.length; i++) plans.push(await this.plan(points[i], points[i + 1]));
+    return plans.length === 1 ? plans[0] : this.merge(plans);
+  },
+  merge(plans) {
+    const last = plans[plans.length - 1];
+    const out = { name: last.name, from: plans[0].from, to: last.to, pts: [], segKind: [], steps: [], segT: [], parts: [], stops: [],
+                  roadM: 0, offM: 0, durationS: 0, online: plans.every(p => p.online), created: Date.now(),
+                  pref: plans[0].pref, offlineRoad: plans.some(p => p.offlineRoad), via: '' };
+    let L = 0;
+    const push = (pt, kind, sec) => {
+      const q = out.pts[out.pts.length - 1];
+      if (q) { const d = haversine(q[0], q[1], pt[0], pt[1]); L += d; out.segKind.push(kind); out.segT.push(sec != null ? sec : d / (OFFROAD_KMH / 3.6)); }
+      out.pts.push([pt[0], pt[1]]);
+    };
+    plans.forEach((p, i) => {
+      let base;
+      const q = out.pts[out.pts.length - 1];
+      if (!q) { push(p.pts[0]); base = 0; }
+      else if (haversine(q[0], q[1], p.pts[0][0], p.pts[0][1]) > 0.5) { push(p.pts[0], 'direct'); base = L; }
+      else base = L;
+      const sT = p.segT && p.segT.length === p.pts.length - 1 ? p.segT : null;
+      for (let k = 1; k < p.pts.length; k++) push(p.pts[k], (p.segKind && p.segKind[k - 1]) || 'road', sT ? sT[k - 1] : null);
+      for (const st of p.steps || []) {
+        if (st.sp === 'arrive' && i < plans.length - 1) {
+          out.steps.push({ along: base + st.along, sp: 'stop', to: p.to.name, kind: st.kind, stop: i + 1 });
+          out.stops.push({ name: p.to.name, lat: p.to.lat, lon: p.to.lon, along: base + st.along });
+        } else out.steps.push(Object.assign({}, st, { along: base + st.along }));
+      }
+      out.parts = out.parts.concat(p.parts || []);
+      out.roadM += p.roadM || 0; out.offM += p.offM || 0;
+    });
+    out.durationS = out.segT.reduce((a, b) => a + b, 0);
+    out.steps.sort((a, b) => a.along - b.along);
+    return out;
   },
 
   /** Concatenate parts into one path with per-segment kind and absolute-distance steps. */
@@ -3405,7 +3496,55 @@ const PlanUI = {
     return html + (open ? '</optgroup>' : '');
   },
 
-  open(toKey, autoCalc, toCoordText) {
+  /* ---------- stops between «من» and «إلى» (Google: «إضافة محطة», up to 9) ---------- */
+  stops: [],
+  renderStops() {
+    const box = $('#plan-stops'); if (!box) return;
+    const opts = this.options(false);
+    box.innerHTML = this.stops.map((st, i) => `
+      <div class="stop-row" data-i="${i}">
+        <span class="stop-n">${i + 1}</span>
+        <div class="stop-f"><select class="stop-sel" data-i="${i}">${opts}</select>
+          <input class="stop-coord ltr" data-i="${i}" type="text" placeholder="إحداثيات أو رابط خرائط جوجل" ${st.key === 'coord' ? '' : 'hidden'} value="${escapeHtml(st.coord || '')}"></div>
+        <button type="button" class="stop-b" data-act="plan-stop-up" data-i="${i}" aria-label="تقديم">↑</button>
+        <button type="button" class="stop-b" data-act="plan-stop-del" data-i="${i}" aria-label="حذف">✕</button>
+      </div>`).join('');
+    box.querySelectorAll('.stop-sel').forEach(sel => {
+      const i = +sel.dataset.i; if (this.stops[i].key) sel.value = this.stops[i].key; else this.stops[i].key = sel.value;
+      sel.addEventListener('change', () => { this.stops[i].key = sel.value; this.invalidate(); this.renderStops(); });
+    });
+    box.querySelectorAll('.stop-coord').forEach(inp => inp.addEventListener('input', () => { this.stops[+inp.dataset.i].coord = inp.value; this.invalidate(); }));
+    $('#plan-to-lbl').firstChild.nodeValue = this.stops.length ? 'الوجهة الأخيرة' : 'إلى';
+  },
+  invalidate() { this.result = null; $('#plan-go').disabled = true; $('#plan-summary').hidden = true; $('#plan-opts').hidden = true; },
+  addStop(key) {
+    if (this.stops.length >= 9) { UI.toast('حتى 9 محطات (مثل قوقل)'); return; }
+    // like Google: the current destination becomes a stop, the new place the destination
+    const t = $('#plan-to'), cur = t.value;
+    this.stops.push({ key: cur, coord: $('#plan-to-coord').value });
+    if (key) t.value = key;
+    else { t.selectedIndex = 0; UI.toast('اختر الوجهة الجديدة في «الوجهة الأخيرة»', 3000); setTimeout(() => { try { t.focus(); } catch (e) {} }, 100); }
+    $('#plan-to-coord').value = '';
+    this.syncCoordFields(); this.invalidate(); this.renderStops();
+  },
+  moveStop(i) {
+    if (i <= 0) {                                 // first stop ↑ → swap with the destination order start: no-op
+      if (this.stops.length) { UI.toast('هذه أول محطة'); } return;
+    }
+    const a = this.stops; [a[i - 1], a[i]] = [a[i], a[i - 1]]; this.invalidate(); this.renderStops();
+  },
+  delStop(i) { this.stops.splice(i, 1); this.invalidate(); this.renderStops(); },
+  swap() {
+    const f = $('#plan-from'), t = $('#plan-to');
+    const fv = f.value, tv = t.value;
+    if (fv === 'me') { UI.toast('البداية «موقعي» لا يمكن أن تكون وجهة'); return; }
+    if (![...f.options].some(o => o.value === tv)) { UI.toast('لا يمكن عكس هذه الوجهة'); return; }
+    const fc = $('#plan-from-coord').value; $('#plan-from-coord').value = $('#plan-to-coord').value; $('#plan-to-coord').value = fc;
+    f.value = tv; t.value = fv; this.stops.reverse(); this.syncCoordFields(); this.invalidate(); this.renderStops();
+  },
+
+  open(toKey, autoCalc, toCoordText, keepStops) {
+    if (!keepStops) this.stops = [];
     $('#plan-from').innerHTML = this.options(true);
     $('#plan-to').innerHTML = this.options(false);
     if (!S.pos) $('#plan-from').value = 'center';
@@ -3417,6 +3556,7 @@ const PlanUI = {
       if (w) $('#plan-to').value = 'wp:' + w.id;
     }
     this.syncCoordFields();
+    this.renderStops();
     this.result = null;
     $('#plan-summary').hidden = true;
     $('#plan-go').disabled = true;
@@ -3460,6 +3600,7 @@ const PlanUI = {
     Store.kvSet('lastPlan', plan).catch(() => {});
     sum.innerHTML =
       `<div>الطول: <b class="ltr">${fmtDist(plan.roadM + plan.offM)}</b> · الوقت التقريبي: <b class="ltr">${fmtDuration(plan.durationS * 1000)}</b></div>` +
+      (plan.stops && plan.stops.length ? `<div>📍 ${plan.stops.length} ${plan.stops.length === 1 ? 'محطة' : 'محطات'}: ${plan.stops.map(x => escapeHtml(x.name)).join(' ← ')} ← 🏁 ${escapeHtml(plan.name)}</div>` : '') +
       `<div><i class="lg road"></i> معبّد: <span class="ltr">${fmtDist(plan.roadM)}</span> &nbsp; <i class="lg off"></i> غير معبّد: <span class="ltr">${fmtDist(plan.offM)}</span></div>` +
       `<div class="muted" style="font-size:13px">طريقة الحساب: ${({ fastest: 'الأسرع', shortest: 'الأقصر', avoid_hw: 'تجنّب الطرق السريعة', prefer_hw: 'تفضيل الطرق السريعة' })[plan.pref || 'fastest']}${plan.offlineRoad ? ' · محسوب على الجهاز بدون إنترنت' : ''}</div>` +
       (plan.online ? '<div class="warn">✓ حُفظ المسار على الجهاز — يمكن بدء الملاحة لاحقاً دون اتصال.</div>'
@@ -3485,15 +3626,27 @@ const PlanUI = {
     const to = this.resolve($('#plan-to').value, '#plan-to-coord');
     if (!from) { UI.toast($('#plan-from').value === 'me' ? 'لا توجد إشارة GPS بعد — اختر نقطة بداية أخرى' : 'إحداثيات البداية غير صحيحة'); return; }
     if (!to) { UI.toast('إحداثيات الوجهة غير صحيحة'); return; }
+    const stops = [];
+    for (let i = 0; i < this.stops.length; i++) {
+      const st = this.stops[i];
+      const r = st.key === 'coord' ? (p => p ? { ...p, name: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : null)(parsePair(st.coord || '')) : this.resolve(st.key);
+      if (!r) { UI.toast(`المحطة ${i + 1}: الموقع غير صحيح`); return; }
+      stops.push(r);
+    }
     const sum = $('#plan-summary');
     sum.hidden = false;
     sum.innerHTML = 'جارٍ حساب المسار…';
     $('#plan-calc').disabled = true;
     try {
       // Several saved unpaved ways end at the destination → compute each and let the user choose.
-      const cands = (to.noApproach || to.trackId) ? [] : Router.findApproachTracks(to);
+      const cands = (to.noApproach || to.trackId || stops.length) ? [] : Router.findApproachTracks(to);
       $('#plan-opts').hidden = true;
-      if (cands.length > 1) {
+      if (stops.length) {
+        // several destinations: one leg after another (no alternatives, like Google)
+        this.options_ = null;
+        sum.innerHTML = `جارٍ حساب ${stops.length + 1} مراحل…`;
+        this.setResult(await Router.planMulti([from].concat(stops, [to])));
+      } else if (cands.length > 1) {
         this.optsTitle = null;
         const plans = await Promise.all(cands.map(t => Router.plan(from, { ...to, trackId: t.id })));
         this.options_ = cands.map((t, i) => ({ label: '〰 ' + t.name, plan: plans[i] }));
@@ -4251,6 +4404,11 @@ const MapView = {
       L.polyline(part.pts, { color: st.color, weight: st.weight, opacity: 1, dashArray: st.dash ? st.dash.join(' ') : null, lineCap: 'round', lineJoin: 'round', interactive: false })
         .addTo(this.planLayer);
     }
+    // numbered stops and the final flag (Google «المحطات»)
+    (t.stops || []).forEach((x, i) => L.marker([x.lat, x.lon], { interactive: false,
+      icon: L.divIcon({ className: '', html: `<div class="stop-mk">${i + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(this.planLayer));
+    if (t.dest && (t.stops || []).length) L.marker([t.dest.lat, t.dest.lon], { interactive: false,
+      icon: L.divIcon({ className: '', html: '<div class="stop-mk fin">🏁</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(this.planLayer);
     this.recLine.bringToFront();
   },
 
@@ -6738,7 +6896,6 @@ function applyLanguage() {
 }
 
 function syncSettingsForm() {
-  $('#set-voice').checked = !!S.settings.voiceOn;
   $('#set-vlang').value = S.settings.voiceLang;
   $('#set-vvol').value = S.settings.voiceVol;
   $('#set-ulang').value = S.settings.uiLang;
@@ -6830,6 +6987,7 @@ const Actions = {
   'pl-direct'() { Place.direct(); },
   'pl-save'() { Place.save(); },
   'pl-fav'() { Fav.openChooser(); },
+  'pl-addstop'() { const i = Place.info(); UI.closeSheet(); Guide.addStopNow({ lat: i.lat, lon: i.lon, name: i.name }); },
   'fav-set'(el) { Fav.fromPlace(el.dataset.k); },
   'fav-go'(el) { Fav.go(el.dataset.k); },
   'fav-open'(el) { const w = S.waypoints.find(x => x.id === el.dataset.id); if (!w) return; UI.closeSheet(); PlanUI.open('wp:' + w.id, true); },
@@ -6967,6 +7125,10 @@ const Actions = {
   'plan-full'() { PlanUI.open(); },
   'srch-pick'(el) { Search.pick(+el.dataset.k); },
   'plan-calc'() { PlanUI.calc(); },
+  'plan-add-stop'() { PlanUI.addStop(); },
+  'plan-stop-up'(el) { PlanUI.moveStop(+el.dataset.i); },
+  'plan-stop-del'(el) { PlanUI.delStop(+el.dataset.i); },
+  'plan-swap'() { PlanUI.swap(); },
   'plan-go'() { PlanUI.go(); },
   'plan-last'() { PlanUI.last(); },
   'wp-route'(el) { if (MapView.map) MapView.map.closePopup(); PlanUI.open('wp:' + el.dataset.id, true); },
@@ -7067,6 +7229,7 @@ const Actions = {
   'voice-toggle'() { Voice.unlock(); Voice.toggle(); },
   'voice-repeat'() { Voice.repeat(); },
   'voice-test'() { Voice.test(); },
+  'vmode'(el) { Voice.unlock(); Voice.setMode(el.dataset.v); },
   'app-update'() { if (window.AndroidApp && AndroidApp.webUpdate) ApkUpdate.check(true); else forceUpdate(); },
   'app-install'() { Install.prompt(); },
   'vec-rm'() { Vector.remove(); },
@@ -7129,7 +7292,6 @@ function bindUI() {
 
   $('#set-wakelock').addEventListener('change', e => WakeLock.set(e.target.checked));
   $('#set-natkey').addEventListener('change', e => { S.settings.natKey = e.target.value.trim(); saveSettings(); UI.toast('✓ تم حفظ المفتاح'); });
-  $('#set-voice').addEventListener('change', e => { S.settings.voiceOn = e.target.checked; saveSettings(); if (!e.target.checked) { try { speechSynthesis.cancel(); } catch (x) {} } Voice.refreshUI(); });
   $('#set-vlang').addEventListener('change', e => { S.settings.voiceLang = e.target.value; saveSettings(); Voice.warned = false; Voice.refreshUI(); Voice.test(); });
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });

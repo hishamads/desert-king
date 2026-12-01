@@ -148,6 +148,7 @@
       <div class="nb-info" data-act="nav-overview">
         <div class="nb-main"><b id="guide-dist">--</b></div>
         <div class="nb-sub"><span id="guide-eta"></span><span class="nb-dir"> · <span class="ltr" id="guide-brg">--°</span> <span id="guide-card">--</span></span> <span class="kind-badge" id="guide-kind" hidden></span></div>
+        <div class="nb-stop" id="guide-stop" hidden></div>
         <div class="nb-note" id="guide-note"></div>
       </div>
       <button class="nb-ov" data-act="nav-overview" aria-label="عرض المسار كاملاً">⤢</button>
@@ -229,6 +230,7 @@
     </div>
     <div class="act-row">
       <button class="act" id="pl-save" data-act="pl-save"><i>📍</i><span>حفظ</span></button>
+      <button class="act act-stop" data-act="pl-addstop"><i>➕</i><span>إضافة محطة</span></button>
       <button class="act" id="pl-fav" data-act="pl-fav"><i>☆</i><span>مفضلة</span></button>
       <button class="act net-only share-only" data-act="pl-send"><i>📤</i><span>لأجهزتي</span></button>
       <button class="act net-only no-apk" data-act="pl-wa"><i>💬</i><span>واتساب</span></button>
@@ -396,20 +398,30 @@
   <section class="sheet sheet-tall" id="sheet-menu" aria-label="الإعدادات">
     <div class="sheet-head"><h2>الإعدادات والأدوات</h2><button class="x" data-act="close-sheet">✕</button></div>
 
+    <p class="set-sec">إعدادات التنقل</p>
     <div class="menu-group">
-      <h3>⚙️ عام</h3>
-      <label class="switch-row">
-        <span>إبقاء الشاشة نشطة <small id="wl-state" class="muted"></small></span>
-        <input type="checkbox" id="set-wakelock">
+      <h3>🔊 الصوت والتنبيهات</h3>
+      <div class="vmode" role="radiogroup" aria-label="حالة الصوت">
+        <button type="button" data-act="vmode" data-v="on"><i>🔊</i>تشغيل</button>
+        <button type="button" data-act="vmode" data-v="alerts"><i>🔔</i>التنبيهات فقط</button>
+        <button type="button" data-act="vmode" data-v="off"><i>🔇</i>كتم</button>
+      </div>
+      <p class="hint">«التنبيهات فقط»: لا يقرأ المنعطفات، ويُنبّه عند إعادة الحساب والخروج عن المسار والوصول.</p>
+      <label class="fld">لغة الصوت
+        <select id="set-vlang"><option value="ar">العربية</option><option value="en">English</option></select>
       </label>
-      <label class="switch-row">
-        <span>التحويل التلقائي للرادار عند غياب الخرائط</span>
-        <input type="checkbox" id="set-autoradar">
+      <label class="fld">الصوت المستخدم
+        <select id="set-vengine"><option value="auto">تلقائي (صوت قوقل مع الإنترنت)</option><option value="net">صوت قوقل دائماً (يحتاج إنترنت)</option><option value="device">محرك النطق في الجهاز</option></select>
       </label>
+      <label class="fld">مستوى الصوت
+        <input type="range" id="set-vvol" min="0.3" max="1" step="0.1">
+      </label>
+      <button class="btn btn-block" data-act="voice-test">🔈 تشغيل صوت تجريبي</button>
+      <p id="voice-hint" class="muted" style="font-size:12px;margin:6px 0 0"></p>
     </div>
 
     <div class="menu-group">
-      <h3>🛣️ حساب المسار</h3>
+      <h3>🛣️ خيارات المسار</h3>
       <label class="fld">🛣️ تفضيل المسار
         <select id="set-routepref">
           <option value="fastest">الأسرع (افتراضي — مثل قوقل)</option>
@@ -433,15 +445,9 @@
     </div>
 
     <div class="menu-group">
-      <h3>🚗 العرض والقيادة</h3>
-      <label class="fld">🌙 العرض الليلي
+      <h3>🗺️ عرض الخريطة</h3>
+      <label class="fld">🌙 نظام الألوان (نهاري / ليلي)
         <select id="set-night"><option value="auto">تلقائي (من الغروب إلى الشروق)</option><option value="on">تشغيل دائماً</option><option value="off">إيقاف</option></select>
-      </label>
-      <label class="fld">شكل مؤشر موقعي على الخريطة
-        <select id="set-mestyle"><option value="car">🚗 سيدان</option><option value="suv">🚙 جيب</option><option value="pickup">🛻 بيك أب</option><option value="arrow">➤ سهم مثل جوجل</option><option value="dot">🔵 نقطة</option><option value="bike">🏍️ دباب</option><option value="walk">🚶 مشي</option></select>
-      </label>
-      <label class="fld">لون السيارة
-        <select id="set-carcolor"><option value="blue">أزرق</option><option value="red">أحمر</option><option value="white">أبيض</option><option value="black">أسود</option><option value="silver">فضي</option><option value="green">أخضر</option><option value="yellow">أصفر</option><option value="orange">برتقالي</option></select>
       </label>
       <label class="switch-row"><span>🏔️ عرض ثلاثي الأبعاد (مثل وضع القيادة في قوقل)</span><input type="checkbox" id="set-3d"></label>
       <label class="fld">ميلان العرض ثلاثي الأبعاد
@@ -449,14 +455,8 @@
       </label>
       <label class="switch-row"><span>🚗 عرض القيادة عند بدء التوجيه <small class="muted">(الخريطة تتجه معك وتقترب)</small></span><input type="checkbox" id="set-driveview"></label>
       <label class="switch-row"><span>🏔️ إمالة الخريطة (3D) أثناء التوجيه <small class="muted">(مثل قوقل)</small></span><input type="checkbox" id="set-navtilt"></label>
-      <label class="switch-row"><span>📻 زر اللاسلكي على يسار الخريطة <small class="muted">(يظهر عند تشغيل اللاسلكي)</small></span><input type="checkbox" id="set-radiofab"></label>
-      <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
-      <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
-      <label class="fld">هامش التنبيه فوق السرعة المسموحة
-        <select id="set-speedmargin"><option value="0">بدون هامش</option><option value="5">+5 كم/س</option><option value="10">+10 كم/س</option></select>
-      </label>
       <label class="switch-row">
-        <span>🔍 تصغير الخريطة على السرعات العالية</span>
+        <span>🔍 تكبير وتصغير تلقائي حسب السرعة</span>
         <input type="checkbox" id="set-autozoom">
       </label>
       <p class="hint">مثل قوقل: تقترب الخريطة وأنت بطيء وتبتعد كلما زادت السرعة، وتقترب قبل كل منعطف لتتضح التقاطعات. أثناء الوقوف لا تتغيّر.</p>
@@ -466,23 +466,35 @@
       <label class="fld">سرعة استجابة التكبير التلقائي
         <select id="set-zpace"><option value="calm">هادئ (أقل تغيير)</option><option value="normal">عادي</option><option value="fast">سريع</option></select>
       </label>
+      <label class="fld">شكل مؤشر موقعي على الخريطة
+        <select id="set-mestyle"><option value="car">🚗 سيدان</option><option value="suv">🚙 جيب</option><option value="pickup">🛻 بيك أب</option><option value="arrow">➤ سهم مثل جوجل</option><option value="dot">🔵 نقطة</option><option value="bike">🏍️ دباب</option><option value="walk">🚶 مشي</option></select>
+      </label>
+      <label class="fld">لون السيارة
+        <select id="set-carcolor"><option value="blue">أزرق</option><option value="red">أحمر</option><option value="white">أبيض</option><option value="black">أسود</option><option value="silver">فضي</option><option value="green">أخضر</option><option value="yellow">أصفر</option><option value="orange">برتقالي</option></select>
+      </label>
       <button class="btn btn-block" data-act="compass-enable">🧭 تفعيل / معايرة البوصلة</button>
     </div>
 
     <div class="menu-group">
-      <h3>🔊 الصوت واللغة</h3>
+      <h3>🚗 خيارات القيادة</h3>
+      <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
+      <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
+      <label class="fld">هامش التنبيه فوق السرعة المسموحة
+        <select id="set-speedmargin"><option value="0">بدون هامش</option><option value="5">+5 كم/س</option><option value="10">+10 كم/س</option></select>
+      </label>
+      <label class="switch-row"><span>📻 زر اللاسلكي على يسار الخريطة <small class="muted">(يظهر عند تشغيل اللاسلكي)</small></span><input type="checkbox" id="set-radiofab"></label>
+    </div>
+
+    <p class="set-sec">عام</p>
+    <div class="menu-group">
+      <h3>⚙️ الجهاز والواجهة</h3>
       <label class="switch-row">
-        <span>التوجيه الصوتي</span>
-        <input type="checkbox" id="set-voice">
+        <span>إبقاء الشاشة نشطة <small id="wl-state" class="muted"></small></span>
+        <input type="checkbox" id="set-wakelock">
       </label>
-      <label class="fld">لغة الصوت
-        <select id="set-vlang"><option value="ar">العربية</option><option value="en">English</option></select>
-      </label>
-      <label class="fld">الصوت المستخدم
-        <select id="set-vengine"><option value="auto">تلقائي (صوت قوقل مع الإنترنت)</option><option value="net">صوت قوقل دائماً (يحتاج إنترنت)</option><option value="device">محرك النطق في الجهاز</option></select>
-      </label>
-      <label class="fld">مستوى الصوت
-        <input type="range" id="set-vvol" min="0.3" max="1" step="0.1">
+      <label class="switch-row">
+        <span>التحويل التلقائي للرادار عند غياب الخرائط</span>
+        <input type="checkbox" id="set-autoradar">
       </label>
       <label class="fld">لغة التطبيق
         <select id="set-ulang"><option value="ar">العربية</option><option value="en">English</option></select>
@@ -491,8 +503,6 @@
       <label class="fld">حجم الواجهة (للشاشات الكبيرة)
         <select id="set-uiscale"><option value="0">تلقائي</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="1.75">175%</option><option value="2">200%</option></select>
       </label>
-      <button class="btn btn-block" data-act="voice-test">🔈 تجربة الصوت</button>
-      <p id="voice-hint" class="muted" style="font-size:12px;margin:6px 0 0"></p>
     </div>
 
     <div class="menu-group" id="grp-natkey" hidden>
@@ -583,9 +593,14 @@
     <label class="fld" id="plan-from-coord-wrap" hidden>إحداثيات البداية (أو رابط خرائط جوجل)
       <input id="plan-from-coord" type="text" class="ltr" placeholder="25.979029, 48.798508">
     </label>
-    <label class="fld">إلى
+    <div id="plan-stops"></div>
+    <label class="fld" id="plan-to-lbl">إلى
       <select id="plan-to"></select>
     </label>
+    <div class="plan-tools">
+      <button type="button" class="btn btn-small" data-act="plan-add-stop">＋ إضافة محطة</button>
+      <button type="button" class="btn btn-small" data-act="plan-swap" aria-label="عكس البداية والوجهة">⇅ عكس</button>
+    </div>
     <label class="fld" id="plan-to-coord-wrap" hidden>إحداثيات الوجهة (أو رابط خرائط جوجل)
       <input id="plan-to-coord" type="text" class="ltr" placeholder="25°58'44.5&quot;N 48°47'54.6&quot;E">
     </label>
