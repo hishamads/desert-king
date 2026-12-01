@@ -906,3 +906,5 @@ body.guiding .quick-col { top: 46%; }
 .quick-pick button.on { background: #e8f0fe; border-color: var(--blue); }
 .quick-pick button.on span { color: var(--blue); font-weight: 700; }
 html.night .quick-pick button.on { background: #1d3557; }
+.rf-talker { margin: 10px 0 0; padding: 10px; border-radius: 12px; background: #e6f4ea; color: #137333; font-weight: 800; text-align: center; font-size: 16px; }
+.rf-talker[hidden] { display: none; }

@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.10.2';
+const APP_VERSION = '3.11.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -828,104 +828,228 @@ const SOS = {
 };
 
 /* =========================================================================
- * 📻 Radio — push-to-talk over the internet (like Zello).
- * «التردد» is just a channel number: everyone on the same number (+ optional
- * private code) hears each other. Hold the big button, talk, let go: a short
- * voice clip (8 kHz WAV, plays on every phone) goes through ntfy.sh with your
- * name and position; listeners play it at once and see you on the map.
- * Needs internet on both sides; clips are kept on the server for 3 hours.
+ * 📻 Radio — a live walkie-talkie over the internet.
+ * Everyone on the same «تردد» (+ optional private code) stays connected to each
+ * other (WebRTC, peer to peer; ntfy.sh only introduces the devices). Your mic is
+ * muted until you press the button: while you hold it, the others hear you LIVE.
+ * No message list. If a direct connection to someone can't be made (some mobile
+ * networks block it), what you said is sent to them as a short clip instead and
+ * plays by itself — so they still hear you, a second or two later.
  * ========================================================================= */
 const Radio = {
   HOST: 'https://ntfy.sh/',
-  es: null, rec: null, q: [], playing: false, log: [], peers: {},
+  ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+  es: null, stream: null, pcs: {}, members: {}, peers: {}, q: [], playing: false,
   topic() {
     const f = String(S.settings.radioFreq || '').replace(/[^0-9a-z.]/gi, '').replace(/\./g, '_');
     const pin = String(S.settings.radioPin || '').replace(/[^0-9a-z]/gi, '');
     return f ? 'dkr-' + f + (pin ? '-' + pin : '') : '';
   },
+  me() { return Share.dev(); },
   name() { return (S.settings.radioName || '').trim() || Share.devName(); },
   canTalk() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)); },
+  live() { return Object.values(this.pcs).filter(x => x.pc.connectionState === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed'); },
 
-  /* ---------- listening ---------- */
-  start() {
+  /* ---------- channel (presence + signalling over ntfy) ---------- */
+  async start() {
     this.stop();
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
+    if (this.canTalk() && !this.stream) {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        this.stream.getAudioTracks().forEach(t => { t.enabled = false; });          // muted until you press
+      } catch (e) { this.noMic = true; }
+    }
     try {
       this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
-      this.es.onopen = () => { this.online = true; this.syncUI(); };
+      this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
       this.es.onerror = () => { this.online = false; this.syncUI(); };
       this.es.onmessage = e => { try { this.onMsg(JSON.parse(e.data)); } catch (x) {} };
     } catch (e) {}
+    clearInterval(this._hb);
+    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 60000);
     this.syncUI();
   },
-  stop() { if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false; },
-  onMsg(m) {
-    if (!m || m.event !== 'message' || !m.attachment) return;
-    let meta = {}; try { meta = JSON.parse(decodeURIComponent(m.title || '')); } catch (e) {}
-    if (meta.k !== 'dkr1' || meta.dev === Share.dev()) return;
-    const it = { id: m.id, t: (m.time || Date.now() / 1000) * 1000, n: meta.n || '؟', lat: meta.lat, lon: meta.lon, dur: meta.d, url: m.attachment.url };
-    this.log.unshift(it); this.log = this.log.slice(0, 30);
-    if (it.lat != null) { this.peers[meta.dev] = it; this.drawPeers(); }
-    this.q.push(it); this.next(); this.renderLog();
-    UI.toast('📻 ' + it.n, 2500);
+  stop() {
+    if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
+    clearInterval(this._hb);
+    Object.keys(this.pcs).forEach(k => this.drop(k));
+    if (this.stream && !S.settings.radioOn) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; }
   },
-  next() {
-    if (this.playing || this.talking) return;
-    const it = this.q.shift(); if (!it) return;
-    this.playing = it; this.syncUI();
-    this.squelch(() => {
-      const a = this.au || (this.au = new Audio());
-      a.onended = a.onerror = () => { this.playing = false; this.syncUI(); setTimeout(() => this.next(), 250); };
-      a.src = it.url; a.volume = 1;
-      const pr = a.play(); if (pr && pr.catch) pr.catch(() => { this.playing = false; this.syncUI(); UI.toast('📻 رسالة من ' + it.n + ' — اضغط ▶ لسماعها', 5000); });
+  async sig(obj) {
+    const tp = this.topic(); if (!tp) return;
+    obj.k = 'dkr2'; obj.from = this.me();
+    try { await fetch(this.HOST + encodeURIComponent(tp) + '?title=dkrsig', { method: 'POST', body: JSON.stringify(obj) }); } catch (e) {}
+  },
+  hello(kind) {
+    const p = S.pos;
+    this.sig({ t: kind, n: this.name(), lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
+  },
+  prune() {
+    const cut = Date.now() - 200000;
+    Object.keys(this.members).forEach(k => { if (this.members[k].seen < cut) { delete this.members[k]; this.drop(k); } });
+    this.syncUI();
+  },
+  async onMsg(m) {
+    if (!m || m.event !== 'message') return;
+    if (m.title === 'dkrsig') {
+      let d = null;
+      try { d = JSON.parse(m.message); } catch (e) {
+        if (m.attachment) { try { d = JSON.parse(await (await fetch(m.attachment.url)).text()); } catch (x) {} }
+      }
+      if (!d || d.k !== 'dkr2' || d.from === this.me()) return;
+      if (d.to && d.to !== this.me()) return;
+      const who = this.members[d.from] || (this.members[d.from] = {});
+      who.seen = Date.now(); if (d.n) who.n = d.n;
+      if (d.lat != null) { this.peers[d.from] = { n: who.n || '؟', lat: d.lat, lon: d.lon, t: Date.now() }; this.drawPeers(); }
+      if (d.t === 'hello') { this.hello('here'); this.maybeCall(d.from); }
+      else if (d.t === 'here') this.maybeCall(d.from);
+      else if (d.t === 'offer') this.answer(d);
+      else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); } catch (e) {} } }
+      else if (d.t === 'bye') this.drop(d.from);
+      this.syncUI();
+      return;
+    }
+    if (m.attachment) {                                                     // fallback clip
+      let meta = {}; try { meta = JSON.parse(decodeURIComponent(m.title || '')); } catch (e) {}
+      if (meta.k !== 'dkr1' || meta.dev === this.me()) return;
+      const x = this.pcs[meta.dev];
+      if (x && this.live().includes(x)) return;                              // already heard it live
+      if (meta.lat != null) { this.peers[meta.dev] = { n: meta.n, lat: meta.lat, lon: meta.lon, t: Date.now() }; this.drawPeers(); }
+      this.q.push({ n: meta.n || '؟', url: m.attachment.url }); this.next();
+    }
+  },
+
+  /* ---------- live connections (WebRTC) ---------- */
+  newPc(id) {
+    this.drop(id);
+    const pc = new RTCPeerConnection({ iceServers: this.ICE });
+    const x = { pc, id, au: null, dc: null };
+    if (this.stream) this.stream.getAudioTracks().forEach(t => pc.addTrack(t, this.stream));
+    else pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = e => {
+      const au = x.au || (x.au = document.createElement('audio'));
+      au.autoplay = true; au.setAttribute('playsinline', ''); au.srcObject = e.streams[0] || new MediaStream([e.track]);
+      if (!au.parentNode) { au.style.display = 'none'; document.body.appendChild(au); }
+      const pr = au.play(); if (pr && pr.catch) pr.catch(() => {});
+    };
+    pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => {
+      const st = pc.connectionState || pc.iceConnectionState;
+      if (st === 'failed' || st === 'closed') this.drop(id);
+      this.syncUI();
+    };
+    pc.ondatachannel = e => this.bindDc(x, e.channel);
+    this.pcs[id] = x;
+    return x;
+  },
+  bindDc(x, dc) {
+    x.dc = dc;
+    dc.onmessage = e => {
+      try {
+        const d = JSON.parse(e.data), who = this.members[x.id] || {};
+        if (d.talk) { this.talker = who.n || '؟'; this.sndIn(); }
+        else { if (this.talker === (who.n || '؟')) this.talker = null; this.sndRoger(); }
+        if (d.lat != null) { this.peers[x.id] = { n: who.n || '؟', lat: d.lat, lon: d.lon, t: Date.now() }; this.drawPeers(); }
+        this.syncUI();
+      } catch (er) {}
+    };
+  },
+  gathered(pc) {
+    return new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const done = () => { if (pc.iceGatheringState === 'complete') res(); };
+      pc.addEventListener('icegatheringstatechange', done);
+      setTimeout(res, 2500);
     });
   },
-  replay(i) { const it = this.log[i]; if (it) { this.q.unshift(it); this.next(); } },
+  async maybeCall(id) {
+    // the device with the smaller id calls, so two devices never call each other at once
+    if (this.me() > id) return;
+    const x = this.pcs[id];
+    if (x && ['connected', 'connecting', 'new'].includes(x.pc.connectionState) && Date.now() - (x.t0 || 0) < 30000) return;
+    if (x && x.pc.connectionState === 'connected') return;
+    const y = this.newPc(id); y.t0 = Date.now();
+    this.bindDc(y, y.pc.createDataChannel('ctl'));
+    try {
+      await y.pc.setLocalDescription(await y.pc.createOffer({ offerToReceiveAudio: true }));
+      await this.gathered(y.pc);
+      this.sig({ t: 'offer', to: id, n: this.name(), sdp: y.pc.localDescription.sdp });
+    } catch (e) { this.drop(id); }
+  },
+  async answer(d) {
+    const y = this.newPc(d.from); y.t0 = Date.now();
+    try {
+      await y.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      await y.pc.setLocalDescription(await y.pc.createAnswer());
+      await this.gathered(y.pc);
+      this.sig({ t: 'answer', to: d.from, sdp: y.pc.localDescription.sdp });
+    } catch (e) { this.drop(d.from); }
+  },
+  drop(id) {
+    const x = this.pcs[id]; if (!x) return;
+    try { x.pc.close(); } catch (e) {}
+    if (x.au) { try { x.au.srcObject = null; x.au.remove(); } catch (e) {} }
+    delete this.pcs[id];
+  },
+  ctl(obj) { this.live().forEach(x => { try { if (x.dc && x.dc.readyState === 'open') x.dc.send(JSON.stringify(obj)); } catch (e) {} }); },
 
   /* ---------- talking ---------- */
   async down() {
     if (this.talking) return;
-    if (!this.topic()) { UI.toast('اكتب التردد أولاً'); return; }
-    if (!this.canTalk()) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد أحدث (3.6) — الاستقبال يعمل' : 'هذا الجهاز لا يسمح بالتسجيل', 6000); return; }
-    if (navigator.onLine === false) { UI.toast('اللاسلكي يحتاج إنترنت'); return; }
-    this.talking = true; this.unlock(); this.syncUI();
-    try {
-      const st = this.stream || (this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
-      if (!this.talking) return;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
-      const src = ac.createMediaStreamSource(st), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
-      pr.onaudioprocess = e => { if (this.talking) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-      src.connect(pr); pr.connect(ac.destination);
-      this.rec = { src, pr, bufs, rate: ac.sampleRate, t0: Date.now() };
-      this.beep(1200, 0.06);
-      this._max = setTimeout(() => this.up(), 30000);                       // 30 s per message
-    } catch (e) {
-      this.talking = false; this.syncUI();
-      UI.toast('لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 6000);
+    if (!this.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
+    if (!this.stream) {
+      if (!this.canTalk() || this.noMic) { UI.toast(window.AndroidApp ? 'الإرسال من السيارة يحتاج نسخة أندرويد 3.6 (إذن الميكروفون) — الاستماع يعمل' : 'لم يُسمح باستخدام الميكروفون — فعّله من إعدادات الجهاز', 6000); return; }
+      await this.start(); if (!this.stream) return;
     }
+    this.talking = true; this.t0 = Date.now(); this.sndTalk();
+    this.stream.getAudioTracks().forEach(t => { t.enabled = true; });        // live to everyone connected
+    const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
+    // anyone on the channel we're not connected to live gets a clip afterwards
+    const liveIds = this.live().map(x => x.id);
+    this.needClip = Object.keys(this.members).some(k => this.members[k].seen > Date.now() - 200000 && !liveIds.includes(k)) || !liveIds.length;
+    if (this.needClip) this.recStart();
+    this._max = setTimeout(() => this.up(), 60000);
+    this.syncUI();
   },
   async up() {
     if (!this.talking) return;
     this.talking = false; clearTimeout(this._max);
-    const r = this.rec; this.rec = null; this.syncUI();
-    if (!r) return;
+    if (this.stream) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
+    this.ctl({ talk: 0 });
+    this.sndRoger();
+    this.syncUI();
+    if (this.needClip) await this.recSend();
+  },
+  recStart() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') ac.resume();
+      const src = ac.createMediaStreamSource(this.stream), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
+      pr.onaudioprocess = e => { if (this.talking) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      src.connect(pr); pr.connect(ac.destination);
+      this.rec = { src, pr, bufs, rate: ac.sampleRate };
+    } catch (e) { this.rec = null; }
+  },
+  async recSend() {
+    const r = this.rec; this.rec = null; if (!r) return;
     try { r.src.disconnect(); r.pr.disconnect(); } catch (e) {}
-    this.beep(800, 0.06);
-    const ms = Date.now() - r.t0;
-    if (ms < 400) { UI.toast('اضغط مطولاً وتكلّم'); return; }
-    const wav = this.wav(r.bufs, r.rate, 8000);
-    const p = S.pos;
-    const meta = { k: 'dkr1', n: this.name(), dev: Share.dev(), d: Math.round(ms / 100) / 10 };
+    const ms = Date.now() - this.t0; if (ms < 400) return;
+    const p = S.pos, meta = { k: 'dkr1', n: this.name(), dev: this.me(), d: Math.round(ms / 100) / 10 };
     if (p) { meta.lat = +p.lat.toFixed(5); meta.lon = +p.lon.toFixed(5); }
     try {
       const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
-      const res = await fetch(url, { method: 'PUT', body: new Blob([wav]) });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      this.log.unshift({ t: Date.now(), n: 'أنا', mine: true, dur: meta.d }); this.renderLog();
-      setTimeout(() => this.next(), 200);
-    } catch (e) { UI.toast('تعذّر إرسال الرسالة الصوتية — تحقق من الإنترنت'); }
+      await fetch(url, { method: 'PUT', body: new Blob([this.wav(r.bufs, r.rate, 8000)]) });
+    } catch (e) {}
+  },
+  next() {
+    if (this.playing || this.talking) return;
+    const it = this.q.shift(); if (!it) return;
+    this.playing = it; this.talker = it.n; this.syncUI(); this.sndIn();
+    const a = this.au || (this.au = new Audio());
+    a.onended = () => { this.sndRoger(); a.onerror(); };
+    a.onerror = () => { this.playing = false; this.talker = null; this.syncUI(); setTimeout(() => this.next(), 400); };
+    setTimeout(() => { a.src = it.url; const pr = a.play(); if (pr && pr.catch) pr.catch(() => { this.playing = false; this.talker = null; this.syncUI(); }); }, 120);
   },
   /** Float32 chunks → mono 16-bit WAV at `out` Hz (small, and plays on every phone). */
   wav(bufs, rate, out) {
@@ -947,7 +1071,11 @@ const Radio = {
     return buf;
   },
 
-  /* ---------- sounds ---------- */
+  /* ---------- sounds (like a real walkie-talkie) ---------- */
+  seq(notes) { let t = 0; notes.forEach(([f, d, gap]) => { setTimeout(() => this.beep(f, d / 1000), t); t += d + (gap || 0); }); },
+  sndTalk() { this.seq([[1500, 70]]); },                                  // your mic opens: «بيب»
+  sndRoger() { this.seq([[1250, 90, 70], [1250, 90]]); },                 // end of a transmission: «بيب بيب»
+  sndIn() { this.seq([[950, 45, 30], [1350, 45]]); },                     // someone starts talking
   unlock() { try { const a = this.au || (this.au = new Audio()); if (!this._ul) { this._ul = 1; a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; const p = a.play(); if (p && p.catch) p.catch(() => {}); } } catch (e) {} },
   beep(f, d) {
     try {
@@ -958,7 +1086,6 @@ const Radio = {
       o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d + 0.02);
     } catch (e) {}
   },
-  squelch(cb) { this.beep(1000, 0.05); setTimeout(cb, 120); },
 
   /* ---------- map & UI ---------- */
   drawPeers() {
@@ -968,39 +1095,38 @@ const Radio = {
     const cut = Date.now() - 3 * 3600e3;
     Object.values(this.peers).filter(p => p.t > cut && p.lat != null).forEach(p => {
       L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'radio-peer', html: '<div><i>📻</i></div>', iconSize: [10, 10], iconAnchor: [5, 5] }) })
-        .on('click', () => Place.openNamed({ lat: p.lat, lon: p.lon, name: '📻 ' + p.n, icon: '📻', label: 'آخر رسالة ' + Share.ago(p.t) }))
+        .on('click', () => Place.openNamed({ lat: p.lat, lon: p.lon, name: '📻 ' + p.n, icon: '📻', label: 'آخر ظهور ' + Share.ago(p.t) }))
         .addTo(this.lay);
     });
-  },
-  renderLog() {
-    const box = $('#radio-log'); if (!box) return;
-    box.innerHTML = this.log.length ? this.log.map((it, i) => `<div class="rl-row${it.mine ? ' mine' : ''}"><b>${escapeHtml(it.n)}</b><small>${Share.ago(it.t)}${it.dur ? ' · ' + it.dur + ' ث' : ''}</small>${it.mine ? '' : `<button type="button" class="rl-play" data-act="radio-replay" data-i="${i}">▶</button>`}</div>`).join('')
-      : '<p class="hint">لا توجد رسائل بعد. من يستخدم نفس التردد يسمعك وتسمعه.</p>';
   },
   syncUI() {
     const on = !!(S.settings.radioOn && this.topic());
     document.body.classList.toggle('radio-on', on);
     document.body.classList.toggle('radio-fab', S.settings.radioFab !== false);
     document.body.classList.toggle('radio-talk', !!this.talking);
-    document.body.classList.toggle('radio-rx', !!this.playing);
+    document.body.classList.toggle('radio-rx', !!this.talker);
+    const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 200000).length, lv = this.live().length;
     const st = $('#radio-state');
-    if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 إرسال…' : this.playing ? '🔊 ' + this.playing.n : this.online ? '🟢 يستمع' : '⏳ يتصل…';
+    if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? '⏳ يتصل…' : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
     const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
     const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
     const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
+    const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
-  open() { UI.closeSheet(); this.unlock(); this.syncUI(); this.renderLog(); UI.openSheet('sheet-radio'); },
+  open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); },
   power() {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
-    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock(); this.start(); try { Quick.render(); } catch (e) {}
-    UI.toast(S.settings.radioOn ? '📻 اللاسلكي يعمل على ' + S.settings.radioFreq : '📻 أُغلق اللاسلكي');
+    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
+    if (!S.settings.radioOn) this.sig({ t: 'bye' });
+    this.start(); try { Quick.render(); } catch (e) {}
+    UI.toast(S.settings.radioOn ? '📻 متصل على التردد ' + S.settings.radioFreq + ' — اضغط وتكلّم' : '📻 أُغلق اللاسلكي');
   },
   bindPTT(el) {
-    // hold to talk (mouse, finger); a quick tap toggles (handy in the car)
+    // hold to talk; a quick tap keeps talking until the next tap (handy in the car)
     let t0 = 0, toggled = false;
-    const dn = e => { e.preventDefault(); if (this.talking && toggled) { toggled = false; this.up(); return; } t0 = Date.now(); this.down(); };
-    const upH = e => { e.preventDefault(); if (!this.talking) return; if (Date.now() - t0 < 350) { toggled = true; UI.toast('🔴 يرسل — اضغط مرة أخرى للإنهاء', 2500); return; } this.up(); };
+    const dn = e => { e.preventDefault(); this.unlock(); if (this.talking && toggled) { toggled = false; this.up(); return; } t0 = Date.now(); this.down(); };
+    const upH = e => { e.preventDefault(); if (!this.talking) return; if (Date.now() - t0 < 350) { toggled = true; UI.toast('🔴 على الهواء — اضغط مرة أخرى للإنهاء', 2500); return; } this.up(); };
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
@@ -7172,7 +7298,6 @@ const Actions = {
   'quick-pick'(el) { Quick.pick(el.dataset.k); },
   'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
-  'radio-replay'(el) { Radio.replay(+el.dataset.i); },
   'sos-sms'() { SOS.sms(); },
   'sos-wa'() { SOS.wa(); },
   'sos-share'() { SOS.share(); },
