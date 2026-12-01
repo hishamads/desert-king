@@ -119,23 +119,30 @@
 
     <!-- 6. Navigation (Google-style): instruction banner on top, summary card at bottom -->
     <div id="guide" class="nav-top" hidden>
-      <div class="nt-arrow">
-        <svg id="guide-arrow" viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,8 82,88 50,70 18,88"/></svg>
+      <div class="nt-row">
+        <div class="nt-arrow">
+          <svg id="guide-arrow" viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,8 82,88 50,70 18,88"/></svg>
+          <svg id="guide-man" class="man-ic" viewBox="0 0 100 100" aria-hidden="true" hidden></svg>
+        </div>
+        <div class="nt-main" data-act="voice-repeat">
+          <div class="nt-next" id="guide-next">--</div>
+          <div class="nt-road" id="guide-road"></div>
+          <div class="nt-sub" id="guide-name">—</div>
+        </div>
+        <button id="guide-voice" class="nt-voice" data-act="voice-toggle" aria-label="الصوت">🔊</button>
       </div>
-      <div class="nt-main" data-act="voice-repeat">
-        <div class="nt-next" id="guide-next">--</div>
-        <div class="nt-sub" id="guide-name">—</div>
-      </div>
-      <button id="guide-voice" class="nt-voice" data-act="voice-toggle" aria-label="الصوت">🔊</button>
+      <div class="nt-then" id="guide-then" hidden><span>ثم</span><svg id="guide-then-ic" class="man-ic" viewBox="0 0 100 100" aria-hidden="true"></svg></div>
     </div>
     <div id="guide-bottom" class="nav-bottom" hidden>
       <button class="nb-x" data-act="guide-stop" aria-label="إنهاء الملاحة">✕</button>
-      <div class="nb-info">
-        <div class="nb-main"><b class="ltr" id="guide-dist">--</b> <span class="nb-eta" id="guide-eta"></span></div>
-        <div class="nb-sub"><span class="ltr" id="guide-brg">--°</span> <span id="guide-card">--</span> <span class="kind-badge" id="guide-kind" hidden></span></div>
+      <div class="nb-info" data-act="nav-overview">
+        <div class="nb-main"><b id="guide-dist">--</b></div>
+        <div class="nb-sub"><span id="guide-eta"></span><span class="nb-dir"> · <span class="ltr" id="guide-brg">--°</span> <span id="guide-card">--</span></span> <span class="kind-badge" id="guide-kind" hidden></span></div>
         <div class="nb-note" id="guide-note"></div>
       </div>
+      <button class="nb-ov" data-act="nav-overview" aria-label="عرض المسار كاملاً">⤢</button>
     </div>
+    <button id="nav-resume" class="nav-resume" data-act="nav-resume">➤ استئناف</button>
     <div id="sl-sign" class="sl-sign" hidden aria-label="السرعة المسموحة"><b class="ltr">--</b></div>
     <div id="nav-spd" class="nav-spd" aria-label="السرعة"><b id="guide-spd" class="ltr">--</b><small>كم/س</small></div>
   </main>
@@ -387,6 +394,7 @@
         <select id="set-tilt"><option value="50">خفيف</option><option value="58">متوسط</option><option value="64">قوي</option></select>
       </label>
       <label class="switch-row"><span>🚗 عرض القيادة عند بدء التوجيه <small class="muted">(الخريطة تتجه معك وتقترب)</small></span><input type="checkbox" id="set-driveview"></label>
+      <label class="switch-row"><span>🏔️ إمالة الخريطة (3D) أثناء التوجيه <small class="muted">(مثل قوقل)</small></span><input type="checkbox" id="set-navtilt"></label>
       <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
       <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
       <label class="fld">هامش التنبيه فوق السرعة المسموحة
@@ -396,7 +404,10 @@
         <span>🔍 تصغير الخريطة على السرعات العالية</span>
         <input type="checkbox" id="set-autozoom">
       </label>
-      <p class="hint">الخريطة تبقى بالتكبير الذي تختاره. من 100 كم/س فأعلى تبتعد درجة واحدة لترى الطريق أبعد، وتعود عند النزول تحت 90.</p>
+      <p class="hint">مثل قوقل: تقترب الخريطة وأنت بطيء وتبتعد كلما زادت السرعة، وتقترب قبل كل منعطف لتتضح التقاطعات. أثناء الوقوف لا تتغيّر.</p>
+      <label class="fld">قرب الخريطة أثناء القيادة
+        <select id="set-zbias"><option value="0.6">أقرب</option><option value="0">عادي (مثل قوقل)</option><option value="-0.6">أبعد</option></select>
+      </label>
       <label class="fld">سرعة استجابة التكبير التلقائي
         <select id="set-zpace"><option value="calm">هادئ (أقل تغيير)</option><option value="normal">عادي</option><option value="fast">سريع</option></select>
       </label>

@@ -165,7 +165,7 @@ body.guiding .fab-right { top: calc(var(--sat) + 160px); }
 body.guiding .fab-br { bottom: calc(var(--sab) + 112px); }
 .nav-top {
   position: absolute; top: 0; left: 0; right: 0; z-index: 950;
-  display: flex; align-items: center; gap: 12px;
+  display: block;
   padding: calc(var(--sat) + 10px) calc(var(--sar) + 14px) 12px calc(var(--sal) + 14px);
   background: var(--nav-green); color: #fff; border-radius: 0 0 16px 16px; box-shadow: var(--shadow);
 }
@@ -737,3 +737,57 @@ body.overspeed .nav-spd b, body.overspeed .nav-spd small { color: #fff; }
 body.overspeed #t-spd { color: #d93025; }
 body.overspeed .sl-sign { animation: slPulse 1.2s ease-in-out infinite; }
 @keyframes slPulse { 50% { transform: translateZ(0) scale(1.08); } }
+
+/* ===================== v3.8 Google-style guidance ===================== */
+/* top card: icon · distance (big) · road; «ثم ↱» chip under it.  (no flex `gap`: the car's
+   Chrome 79 ignores it, so spacing is done with margins) */
+.nt-row { display: flex; align-items: center; }
+.nt-row > * + * { margin-inline-start: 12px; }
+.nav-top.plan .nt-arrow { width: 70px; height: 70px; }
+.man-ic { width: 100%; height: 100%; display: block; }
+.man-ic[hidden] { display: none; }
+.man-ic .mi-s { fill: none; stroke: #fff; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.man-ic .mi-thin { stroke-width: 8; }
+.man-ic .mi-f { fill: #fff; stroke: none; }
+.nav-top.plan .nt-next { font-size: 30px; font-weight: 800; line-height: 1.15; direction: rtl; unicode-bidi: plaintext; }
+.nt-road { font-size: 20px; font-weight: 700; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-road:empty { display: none; }
+.nav-top.plan .nt-sub { display: none; }
+.nt-then { position: absolute; bottom: -38px; height: 38px; padding: 0 14px; display: flex; align-items: center;
+  background: #0b5e3b; color: #fff; border-radius: 0 0 12px 12px; font-size: 16px; font-weight: 700; box-shadow: 0 3px 6px rgba(0,0,0,.25); }
+.nt-then { right: 14px; }
+.nav-top.off .nt-then { background: #8a5a1c; }
+.nt-then[hidden] { display: none; }
+.nt-then svg { width: 26px; height: 26px; margin-inline-start: 8px; }
+
+/* bottom card: time big green, «4.5 كم · 10:42» under it, overview button */
+.nav-bottom { display: flex; align-items: center; }
+.nav-bottom > * + * { margin-inline-start: 12px; }
+.nav-bottom .nb-main { font-size: 26px; line-height: 1.15; }
+.nav-bottom .nb-sub { font-size: 15px; font-weight: 600; }
+.nav-bottom.plan .nb-dir { display: none; }
+.nb-ov { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 22px; color: var(--ink); }
+
+/* speed & limit: bottom-LEFT like Google (driver side); record/centre buttons go right */
+body.guiding .nav-spd { right: auto; left: calc(var(--sal) + 12px); bottom: calc(var(--sab) + 112px); }
+body.guiding .sl-sign { right: auto; left: calc(var(--sal) + 17px); bottom: calc(var(--sab) + 190px); }
+body.guiding .fab-br { left: auto; right: calc(var(--sar) + 12px); }
+
+/* «استئناف» pill when you moved the map away during guidance */
+.nav-resume { display: none; position: absolute; z-index: 945; left: 50%; transform: translateX(-50%) translateZ(0);
+  bottom: calc(var(--sab) + 116px); padding: 10px 22px; border-radius: 24px; background: var(--card); color: var(--blue);
+  font-size: 17px; font-weight: 800; box-shadow: var(--shadow); border: 0; }
+body.guiding.free .nav-resume { display: block; }
+body.sheet-open .nav-resume { display: none; }
+
+/* wide car screen: Google's landscape layout — cards in a column on the driver's (left) side */
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) {
+  body.guiding .nav-top { right: auto; left: calc(var(--sal) + 12px); top: calc(var(--sat) + 12px); width: 34vw; min-width: 360px; max-width: 520px; border-radius: 16px; padding-top: 12px; }
+  body.guiding .nav-bottom { right: auto; left: calc(var(--sal) + 12px); bottom: calc(var(--sab) + 12px); width: 34vw; min-width: 360px; max-width: 520px; border-radius: 16px; padding-bottom: 14px; }
+  body.guiding .nav-spd { bottom: calc(var(--sab) + 124px); }
+  body.guiding .sl-sign { left: calc(var(--sal) + 92px); bottom: calc(var(--sab) + 129px); }
+  body.guiding .fab-right { top: calc(var(--sat) + 12px); left: auto; right: calc(var(--sar) + 12px); }
+  body.guiding .rec-pill { top: calc(var(--sat) + 12px); }
+  body.guiding .nav-resume { left: calc(var(--sal) + 12px + min(max(34vw, 360px), 520px) + 24px); transform: translateZ(0); bottom: calc(var(--sab) + 18px); }
+  body.guiding .toast { bottom: calc(var(--sab) + 24px); left: calc(var(--sal) + 12px + min(max(34vw, 360px), 520px) + 24px); right: calc(var(--sar) + 90px); transform: none; max-width: none; }
+}

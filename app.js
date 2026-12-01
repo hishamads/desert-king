@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.7.5';
+const APP_VERSION = '3.8.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -434,7 +434,7 @@ const Car3D = {
   },
   rebuild() { this.el = null; this.build(); this.update(); },
   active() {
-    return !!(S.settings.view3d && S.view === 'map' && S.pos && MapView.map);
+    return !!(View3D.on() && S.view === 'map' && S.pos && MapView.map);
   },
   /** Size follows the zoom (bigger close up, smaller zoomed out), within sensible limits. */
   scale() {
@@ -494,7 +494,7 @@ const Car3D = {
 };
 
 const View3D = {
-  on() { return !!S.settings.view3d; },
+  on() { return !!(S.settings.view3d || S.nav3d); },   // your setting, or the tilted driving camera while guiding
   apply() {
     const st = document.getElementById('stage');
     if (st) st.classList.toggle('v3d', this.on() && S.view === 'map');
@@ -535,7 +535,9 @@ const View3D = {
     });
   },
   toggle() {
-    S.settings.view3d = !this.on(); saveSettings();
+    if (S.nav3d) { S.nav3d = false; S.settings.view3d = false; }       // leave the tilted driving camera
+    else S.settings.view3d = !this.on();
+    saveSettings();
     if (this.on() && S.pos) setFollow(true);
     this.apply();
     UI.toast(this.on() ? '🏔️ عرض ثلاثي الأبعاد' : '🗺️ عرض مسطّح');
@@ -1089,7 +1091,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  driveView: true,
+  driveView: true, navTilt: true,
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -2079,23 +2081,44 @@ const Guide = {
     // Banner text: next turn (planned routes) or a plain direction.
     let text;
     const nx = t.steps && t.steps.find(s => s.along > t.along - 20);   // keep a step visible until ~20 m past it
+    const manEl = $('#guide-man'), arrEl = $('#guide-arrow'), roadEl = $('#guide-road'), thenEl = $('#guide-then');
+    banner.classList.toggle('plan', !!nx);
     if (nx) {
+      // Google: manoeuvre icon + distance (big) + road name; «ثم ↱» when the next one is close
       const d = nx.along - t.along;
-      text = (d < 40 ? X('الآن: ', 'Now: ') : X(`بعد ${fmtDist(d)}: `, `In ${fmtDist(d)}: `)) + stepLabel(nx, LG.ui, false);
+      text = d < 40 ? X('الآن', 'Now') : fmtDist(d);
+      const k = nx.m ? (nx.m.type + '|' + (nx.m.modifier || '')) : (nx.sp || '');
+      if (manEl._k !== k) { manEl.innerHTML = manIcon(nx); manEl._k = k; }
+      manEl.removeAttribute('hidden'); arrEl.style.display = 'none';
+      const nm = nx.nm && nx.m && nx.m.type !== 'arrive' ? nx.nm : '';
+      setTxt(roadEl, nm || stepLabel(nx, LG.ui, false));
+      const i = t.steps.indexOf(nx), n2 = t.steps[i + 1];
+      if (n2 && n2.along - nx.along < 500 && d < 1500) {
+        const k2 = n2.m ? (n2.m.type + '|' + (n2.m.modifier || '')) : (n2.sp || '');
+        const ic = $('#guide-then-ic'); if (ic._k !== k2) { ic.innerHTML = manIcon(n2); ic._k = k2; }
+        thenEl.hidden = false;
+      } else thenEl.hidden = true;
+      setTxt(nextEl, text);
+    } else {
+      manEl.setAttribute('hidden', ''); arrEl.style.display = ''; thenEl.hidden = true; setTxt(roadEl, '');
+    }
+    if (nx) {
+      // (text already set)
     } else if (t.mode === 'track') {
       text = X(`اتبع المسار — اتجه ${cardinal(t.brg)}`, `Follow the track — head ${cardinal(t.brg)}`);
     } else {
       text = X(`اتجه ${cardinal(t.brg)} — ${fmtDist(t.dist)}`, `Head ${cardinal(t.brg)} — ${fmtDist(t.dist)}`);
     }
-    setTxt(nextEl, text);
+    if (!nx) setTxt(nextEl, text);
 
-    // Bottom card: remaining distance, time and arrival clock.
-    setTxt($('#guide-dist'), fmtDist(t.remaining));
+    // Bottom card (Google): time left big and green; distance · arrival time under it.
     const ms = this.etaMs(t);
     if (ms != null) {
       const at = new Date(Date.now() + ms);
-      setTxt($('#guide-eta'), `${fmtDurShort(ms)} · ${X('وصول', 'arrive')} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
-    } else setTxt($('#guide-eta'), '');
+      setTxt($('#guide-dist'), fmtDurShort(ms));
+      setTxt($('#guide-eta'), `${fmtDist(t.remaining)} · ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
+    } else { setTxt($('#guide-dist'), fmtDist(t.remaining)); setTxt($('#guide-eta'), ''); }
+    $('#guide-bottom').classList.toggle('plan', !!t.isPlan);
     setTxt($('#guide-brg'), `${Math.round(t.brg)}°`);
     setTxt($('#guide-card'), X(cardinal(t.brg, 'ar'), cardinal(t.brg, 'en').toUpperCase()));
 
@@ -2125,6 +2148,32 @@ const Guide = {
     } else kindEl.hidden = true;
   }
 };
+
+/** Google-style manoeuvre icon (white, for the green card): a stem from below that bends
+ *  by the turn angle and ends in an arrow; roundabouts get a ring; arrival a flag. */
+function manIcon(st) {
+  const m = (st && st.m) || {}, mod = m.modifier || '', type = m.type || '';
+  if (st && st.sp === 'arrive' || type === 'arrive')
+    return '<path d="M38 90 V14" class="mi-s"/><path d="M38 16 H76 L66 30 L76 44 H38 Z" class="mi-f"/>';
+  const A = { 'straight': 0, 'slight right': 40, 'right': 90, 'sharp right': 135, 'uturn': -180, 'slight left': -40, 'left': -90, 'sharp left': -135 };
+  let a = A[mod] != null ? A[mod] : 0;
+  if (st && (st.sp === 'off' || st.sp === 'direct')) a = 0;
+  const head = (x, y, deg) => {
+    const r = deg * Math.PI / 180, ux = Math.sin(r), uy = -Math.cos(r), nx = -uy, ny = ux;
+    const P = (px, py) => px.toFixed(1) + ',' + py.toFixed(1);
+    return `<polygon class="mi-f" points="${P(x + ux * 14, y + uy * 14)} ${P(x - ux * 6 + nx * 16, y - uy * 6 + ny * 16)} ${P(x - ux * 6 - nx * 16, y - uy * 6 - ny * 16)}"/>`;
+  };
+  if (/roundabout|rotary/.test(type)) {
+    const r = a * Math.PI / 180, ex = 50 + Math.sin(r) * 18, ey = 46 - Math.cos(r) * 18, tx = 50 + Math.sin(r) * 34, ty = 46 - Math.cos(r) * 34;
+    return `<circle cx="50" cy="46" r="18" class="mi-s mi-thin"/><path d="M50 92 V64" class="mi-s"/><path d="M${ex.toFixed(1)} ${ey.toFixed(1)} L${tx.toFixed(1)} ${ty.toFixed(1)}" class="mi-s"/>` + head(tx, ty, a);
+  }
+  if (Math.abs(a) >= 180) {                                       // U-turn (to the left, driving on the right)
+    return '<path d="M62 92 V42 A16 16 0 0 0 30 42 V60" class="mi-s"/>' + head(30, 62, 180);
+  }
+  const r = a * Math.PI / 180, L = Math.abs(a) > 100 ? 26 : 30;
+  const sy = Math.abs(a) > 100 ? 44 : 50, ex = 50 + Math.sin(r) * L, ey = sy - Math.cos(r) * L;
+  return `<path d="M50 92 V${sy} L${ex.toFixed(1)} ${ey.toFixed(1)}" class="mi-s"/>` + head(ex, ey, a);
+}
 
 /** Text of a plan step in 'ar' or 'en' (older saved plans keep their Arabic text). */
 function stepLabel(st, lang, forVoice) {
@@ -3167,7 +3216,7 @@ const MapView = {
       }
     };
     if (window.ResizeObserver) new ResizeObserver(fixSize).observe(mapEl);
-    addEventListener('resize', () => { if (S.settings.view3d) View3D.apply(); });
+    addEventListener('resize', () => { if (View3D.on()) View3D.apply(); });
     addEventListener('resize', fixSize);
     setInterval(fixSize, 2000);
 
@@ -3180,7 +3229,6 @@ const MapView = {
     // Manual zoom (pinch / buttons) pauses the speed-based auto zoom.
     this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) { z.manual = Date.now() + 60000; z.user = true; } });
     // the zoom you pick by hand becomes the zoom the map keeps
-    this.map.on('zoomend', () => { const z = this.zAuto; if (z && z.user && !z.busy) { z.user = false; if (!z.fast) z.base = this.map.getZoom(); else z.base = this.map.getZoom() + 1; } });
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
     // Long-press (iOS/Android) or right-click: drop a pin there.
     // Long-press anywhere (with or without a place there) → card with «الاتجاه إلى هنا»,
@@ -3222,6 +3270,74 @@ const MapView = {
       addEventListener('pointercancel', up, true);
       addEventListener('blur', () => { down.clear(); cancel(); });
       this.map.on('zoomstart', () => { if (down.size > 1) cancel(); });
+    })();
+    // Google Maps gestures on top of Leaflet's pan / pinch:
+    //  • two fingers twisting → rotate the map (leaves the driving view; «استئناف» returns)
+    //  • two fingers sliding up together → tilt to 3D, down → flat
+    //  • double-tap and slide the second tap up/down → one-finger zoom
+    (() => {
+      const el = this.map.getContainer(), P = new Map();
+      let g = null, lastTap = null, oz = null;
+      const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      el.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse') return;
+        P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (P.size === 2) {
+          const [a, b] = [...P.values()];
+          g = { a0: ang(a, b), d0: Math.hypot(b.x - a.x, b.y - a.y), y0: (a.y + b.y) / 2, b0: this.map.getBearing ? this.map.getBearing() : 0, mode: null };
+          oz = null; this.map.dragging.enable();
+        } else if (P.size === 1) {
+          const now = Date.now();
+          if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+            oz = { y0: e.clientY, x: e.clientX, y: e.clientY, z0: this.map.getZoom(), moved: false, id: e.pointerId };
+            this.map.dragging.disable();
+          }
+        }
+      }, true);
+      addEventListener('pointermove', e => {
+        if (!P.has(e.pointerId)) return;
+        P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (oz && e.pointerId === oz.id) {
+          const dy = e.clientY - oz.y0;
+          if (!oz.moved && Math.abs(dy) < 8) return;
+          oz.moved = true;
+          const z = Math.max(3, Math.min(this.map.getMaxZoom(), oz.z0 + dy / 140));
+          try { this.map.setZoomAround(this.screenToLatLng(oz.x, oz.y), z, { animate: false }); } catch (x) {}
+          return;
+        }
+        if (g && P.size === 2) {
+          const [a, b] = [...P.values()];
+          const da = ((ang(a, b) - g.a0) + 540) % 360 - 180, dd = Math.hypot(b.x - a.x, b.y - a.y) / g.d0, dy = (a.y + b.y) / 2 - g.y0;
+          if (!g.mode) {
+            if (Math.abs(da) > 14) g.mode = 'rot';
+            else if (Math.abs(dy) > 55 && Math.abs(dd - 1) < 0.15 && Math.abs(da) < 8) g.mode = 'tilt';
+          }
+          if (g.mode === 'rot' && this.map.setBearing) {
+            if (S.follow || !S.freeBear) { S.freeBear = true; if (S.follow) setFollow(false); }
+            this.map.setBearing(g.b0 + da);
+            updateCompass && updateCompass();
+          } else if (g.mode === 'tilt' && !g.done) {
+            g.done = true;
+            const want = dy < 0;                                   // slide up = tilt (3D)
+            if (want !== View3D.on()) View3D.toggle();
+          }
+        }
+      }, true);
+      const up = e => {
+        if (!P.has(e.pointerId)) return;
+        P.delete(e.pointerId);
+        if (oz && e.pointerId === oz.id) {
+          this.map.dragging.enable();
+          if (oz.moved) { this._ozAt = Date.now(); const zA = this.zAuto; if (zA) zA.manual = Date.now() + 60000; }
+          oz = null; lastTap = null; return;
+        }
+        if (P.size < 2) g = null;
+        if (P.size === 0) lastTap = { t: Date.now(), x: e.clientX, y: e.clientY };
+      };
+      addEventListener('pointerup', up, true);
+      addEventListener('pointercancel', up, true);
+      // after a one-finger zoom the browser's double-tap must not zoom again
+      el.addEventListener('dblclick', e => { if (Date.now() - (this._ozAt || 0) < 600) { e.stopPropagation(); e.preventDefault(); } }, true);
     })();
     // Reset tile counters each time the view changes (for radar fallback).
     this.map.on('movestart zoomstart', () => { this.tileOk = 0; this.tileErr = 0; });
@@ -3414,7 +3530,7 @@ const MapView = {
       this._lastHd = n.hd;
     }
     // map rotation follows its (faster) eased heading
-    if (m.setBearing) {
+    if (m.setBearing && !S.freeBear) {                                 // free: you turned the map by hand
       const want = hup() && n.hdMap != null ? n.hdMap : 0;
       if (Math.abs(angleDiff(want, this.screenRot())) > 0.15) m.setBearing((360 - want) % 360);
     }
@@ -3503,13 +3619,20 @@ const MapView = {
     const left = Math.max(r.left, vx), right = Math.min(r.right, vx + vw), top = Math.max(r.top, vy), bottom = Math.min(r.bottom, vy + vh);
     if (right - left < 50 || bottom - top < 50) return null;
     const moving = S.pos && S.pos.speed > 1.5;
-    const frac = S.settings.view3d ? 0.8 : moving ? 0.68 : 0.56;
-    return { x: (left + right) / 2, y: top + (bottom - top) * frac };
+    const frac = View3D.on() ? 0.8 : moving ? 0.68 : 0.56;
+    // wide car screen while guiding: the cards sit on the left, so you go in the middle
+    // of the free part on the right (Google's landscape layout)
+    let x = (left + right) / 2;
+    if (document.body.classList.contains('guiding') && innerWidth >= 900 && innerWidth / innerHeight >= 4 / 3) {
+      const pw = Math.max(360, Math.min(520, innerWidth * 0.34)) + 24;
+      x = left + pw + (right - left - pw) / 2;
+    }
+    return { x, y: top + (bottom - top) * frac };
   },
   followTo(ll, animate) {
     const m = this.map; if (!m) return;
     const el = m.getContainer(), sz = m.getSize();
-    if (!S.settings.view3d && (Math.abs(sz.x - el.clientWidth) > 1 || Math.abs(sz.y - el.clientHeight) > 1)) m.invalidateSize({ animate: false });
+    if (!View3D.on() && (Math.abs(sz.x - el.clientWidth) > 1 || Math.abs(sz.y - el.clientHeight) > 1)) m.invalidateSize({ animate: false });
     const d = this.followDelta(ll);
     if (!d) {      // fallback: plain centring
       if (animate) m.panTo(ll, { animate: true, duration: .4 }); else m.panTo(ll, { animate: false });
@@ -3533,25 +3656,34 @@ const MapView = {
     z.t = now;
     z.sp = z.sp == null ? kmh : z.sp + (1 - Math.exp(-dt / 8)) * (kmh - z.sp);
     if (now < z.manual || z.busy) return;
-    // The zoom stays as you set it. Only at 100 km/h and above it steps out one level
-    // (more road ahead), and comes back when you slow below 90.
-    if (z.base == null) z.base = this.map.getZoom();
-    if (!z.fast && z.sp >= 100) z.fast = true;
-    else if (z.fast && z.sp < 90) z.fast = false;
-    const pace = { calm: [4000, 0.25], normal: [2500, 0.4], fast: [1500, 0.6] }[S.settings.zoomPace || 'normal'] || [2500, 0.4];
+    // Like Google Maps: the camera comes in close when you're slow and pulls back as speed
+    // rises (more road ahead); it comes in again before each manoeuvre so the junction is
+    // clear, and pulls back a little more on long empty highway stretches.
+    const T = [[0, 17.6], [20, 17.4], [40, 17], [60, 16.6], [80, 16.2], [100, 15.8], [120, 15.4], [140, 15.1]];
+    const sp = Math.min(z.sp, kmh + 15);
+    let tz = T[T.length - 1][1];
+    for (let i = 1; i < T.length; i++) if (sp <= T[i][0]) { const f = (sp - T[i - 1][0]) / (T[i][0] - T[i - 1][0]); tz = T[i - 1][1] + f * (T[i][1] - T[i - 1][1]); break; }
+    const td = this.turnDist();
+    let turnSoon = false;
+    if (td != null) {
+      if (td > 4000 && sp > 80) tz -= 0.4;                                   // long straight: see further
+      const D = Math.max(150, Math.min(450, sp / 3.6 * 12));                 // ≈12 s before the turn
+      if (td < D) { turnSoon = true; tz = Math.max(tz, sp < 40 ? 17.8 : 17.2); }
+    }
+    if (sp < 40 && this.tightTurnAhead()) { turnSoon = true; tz = Math.max(tz, 18.2); }
+    tz += (+S.settings.zoomBias || 0);                                       // your «closer / farther» preference
+    tz = Math.max(13, Math.min(tz, this.map.getMaxZoom()));
+    // standing still (lights, traffic): the camera holds — no zooming in and out
+    if (kmh < 4 && z.sp < 8 && !turnSoon) return;
+    const pace = { calm: [2200, 0.25], normal: [1300, 0.35], fast: [900, 0.5] }[S.settings.zoomPace || 'normal'] || [1300, 0.35];
     if (now - z.last < pace[0]) return;
-    let tz = z.fast ? Math.max(14.5, z.base - 1) : z.base;
-    // Sharp turn ahead (corner of 120° or tighter) or two turns close together, at under
-    // 40 km/h: one level closer until you are through it, then back to your zoom.
-    if (Math.min(z.sp, kmh) < 40 && this.tightTurnAhead()) tz = Math.min(18.5, z.base + 1);
-    tz = Math.min(tz, this.map.getMaxZoom());
     const cur = this.map.getZoom(), diff = tz - cur;
-    if (Math.abs(diff) < 0.2) return;
+    if (Math.abs(diff) < 0.15) return;
     const nz = Math.round((cur + Math.sign(diff) * Math.min(Math.abs(diff), pace[1])) * 20) / 20;
     z.last = now; z.busy = true;
     // zoom around your position so it stays where it is on the screen (low in 3D)
     this.map.setZoomAround(L.latLng(S.pos.lat, S.pos.lon), nz, { animate: true });
-    setTimeout(() => { z.busy = false; }, 1200);
+    setTimeout(() => { z.busy = false; }, 900);
   },
 
   /** Point on the planned path at distance `a` (m) from its start. */
@@ -3599,6 +3731,7 @@ const MapView = {
   applyBearing() {
     if (!this.map || !this.map.setBearing) return;
     if (this.nav && this.nav.fix) { this.navKick(); return; }        // eased by the smooth loop
+    if (S.freeBear) return;                                         // you turned the map by hand
     const want = (hup() && S.heading != null) ? S.heading : 0;   // direction to show at the top
     if (Math.abs(angleDiff(want, this.screenRot())) >= 2) this.map.setBearing((360 - want) % 360);
   },
@@ -6139,7 +6272,7 @@ const Explore = {
 function setTxt(el, v) { v = String(v); if (el && el.textContent !== v) el.textContent = v; }
 
 /** Heading-up: your setting, or the driving view while guidance runs. */
-function hup() { return !!(S.settings.headingUp || S.navHup); }
+function hup() { return !!(S.settings.headingUp || S.navHup) && !S.overview && !S.freeBear; }
 
 /**
  * Driving view (like Google Maps when you press «ابدأ»): the map turns with you, follows
@@ -6149,16 +6282,18 @@ const DriveView = {
   enter() {
     if (S.settings.driveView === false) return;
     if (!S.settings.headingUp) S.navHup = true;
+    // like Google: driving view is tilted (3D), heading-up, following you, close in
+    if (S.settings.navTilt !== false && !S.settings.view3d && !window.SAFE_MODE) { S.nav3d = true; View3D.apply(); }
     if (S.pos) setFollow(true);
     const m = MapView.map;
-    if (m && S.view === 'map' && S.pos && m.getZoom() < 15.5) {
-      const z = Math.min(16.5, m.getMaxZoom());
+    if (m && S.view === 'map' && S.pos && Math.abs(m.getZoom() - 17.2) > 0.6) {
+      const z = Math.min(17.2 + (+S.settings.zoomBias || 0), m.getMaxZoom());
       m.setView([S.pos.lat, S.pos.lon], z, { animate: true });
-      if (MapView.zAuto) MapView.zAuto.base = z;
     }
     MapView.applyBearing(); updateCompass(); syncSettingsForm();
   },
   leave() {
+    if (S.nav3d) { S.nav3d = false; View3D.apply(); }
     if (!S.navHup) return;
     S.navHup = false;
     MapView.applyBearing(); updateCompass(); syncSettingsForm();
@@ -6171,13 +6306,15 @@ function setTabActive(act) {
 
 function setFollow(on) {
   S.follow = on;
+  if (on) { S.overview = false; S.freeBear = false; }
+  document.body.classList.toggle('free', !on);
   $('#btn-center').classList.toggle('on', on);
   if (on && S.pos) {
     // «موقعي»: glide back to your position at the SAME zoom (no zoom out / zoom in)
     if (S.view === 'map' && MapView.map) {
       const np = MapView.navPos || S.pos;
       MapView.followTo(L.latLng(np.lat, np.lon), true);
-      if (MapView.zAuto) MapView.zAuto.manual = Date.now() + 20000;      // speed-zoom waits a little
+      if (MapView.zAuto) MapView.zAuto.manual = Date.now() + 2500;       // then the driving camera takes over again (like Google)
     }
     Radar.center = null;
   }
@@ -6229,6 +6366,7 @@ function syncSettingsForm() {
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
+  $('#set-navtilt').checked = S.settings.navTilt !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
@@ -6419,6 +6557,19 @@ const Actions = {
 
   /* ----- guidance & route planning ----- */
   'guide-stop'() { Guide.stop(); },
+  // Google: «عرض المسار» — the whole remaining route, north up; «استئناف» goes back to driving
+  'nav-overview'() {
+    const t = S.target; if (!t || !MapView.map) return;
+    setFollow(false); S.overview = true;
+    try { MapView.map.setBearing && MapView.map.setBearing(0); } catch (e) {}
+    const pts = t.pts ? t.pts.slice(Math.max(0, (t.idx || 0) - 1)) : [[t.lat, t.lon]];
+    if (S.pos) pts.push([S.pos.lat, S.pos.lon]);
+    const b = L.latLngBounds(pts.map(p => L.latLng(p[0], p[1])));
+    const sm = innerWidth > 900 && innerWidth > innerHeight;
+    MapView.map.fitBounds(b, { paddingTopLeft: [sm ? 460 : 40, sm ? 40 : 170], paddingBottomRight: [40, sm ? 40 : 140], maxZoom: 17, animate: true });
+    updateCompass && updateCompass();
+  },
+  'nav-resume'() { S.overview = false; setFollow(true); try { DriveView.enter(); } catch (e) {} },
   'plan-open'() { Search.open(); },
   'plan-full'() { PlanUI.open(); },
   'srch-pick'(el) { Search.pick(+el.dataset.k); },
@@ -6440,6 +6591,11 @@ const Actions = {
   },
   'view3d-toggle'() { View3D.toggle(); },
   'headingup-toggle'() {
+    if (S.freeBear) {                                             // turned by hand → back to north-up (Google)
+      S.freeBear = false; S.navHup = false; S.settings.headingUp = false;
+      try { MapView.map.setBearing(0); } catch (e) {}
+      saveSettings(); syncSettingsForm(); updateCompass(); UI.toast('🧭 الشمال للأعلى'); return;
+    }
     if (S.navHup) { S.navHup = false; S.settings.headingUp = false; }   // leave the driving view's heading-up
     else S.settings.headingUp = !S.settings.headingUp;
     if (S.settings.headingUp && S.pos) setFollow(true);          // like Google Maps: heading-up follows you
@@ -6608,6 +6764,8 @@ function bindUI() {
   const tl = $('#set-tilt');
   if (tl) { tl.value = String([50, 58, 64].includes(S.settings.tilt) ? S.settings.tilt : 58); tl.addEventListener('change', () => { S.settings.tilt = +tl.value; saveSettings(); View3D.apply(); }); }
   const zp = $('#set-zpace');
+  const zb = $('#set-zbias');
+  if (zb) { zb.value = String(S.settings.zoomBias || 0); zb.addEventListener('change', () => { S.settings.zoomBias = +zb.value; saveSettings(); if (MapView.zAuto) MapView.zAuto.last = 0; }); }
   if (zp) { zp.value = S.settings.zoomPace || 'normal'; zp.addEventListener('change', () => { S.settings.zoomPace = zp.value; saveSettings(); }); }
   const c3 = $('#set-3d'); if (c3) c3.addEventListener('change', () => { if (c3.checked !== View3D.on()) View3D.toggle(); });
   $('#set-headingup').addEventListener('change', e => {
@@ -6620,6 +6778,7 @@ function bindUI() {
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
+  $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   $('#set-driveview').addEventListener('change', e => { S.settings.driveView = e.target.checked; saveSettings(); if (!e.target.checked) DriveView.leave(); else if (S.target) DriveView.enter(); });
   // settings sections fold open/closed (one long list was hard to scan)
   $$('#sheet-menu .menu-group > h3:not(.sub-h)').forEach((h, i) => {
