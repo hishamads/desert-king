@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.10.1';
+const APP_VERSION = '3.10.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -739,7 +739,7 @@ const Overlays = {
         } catch (e) { UI.toast('تعذّر تحميل الطبقة — تحقق من الإنترنت'); }
       } else if (!want && have) { m.removeLayer(have); delete this.layers[k]; }
     }
-    this.syncUI();
+    this.syncUI(); try { Quick.render(); } catch (e) {}
     clearInterval(this._rt);
     if (this.on('rain')) this._rt = setInterval(() => { const ly = this.layers.rain; if (ly) { MapView.map.removeLayer(ly); delete this.layers.rain; this.apply(); } }, 600000);
   },
@@ -993,7 +993,7 @@ const Radio = {
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); this.renderLog(); UI.openSheet('sheet-radio'); },
   power() {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
-    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock(); this.start();
+    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock(); this.start(); try { Quick.render(); } catch (e) {}
     UI.toast(S.settings.radioOn ? '📻 اللاسلكي يعمل على ' + S.settings.radioFreq : '📻 أُغلق اللاسلكي');
   },
   bindPTT(el) {
@@ -1004,6 +1004,35 @@ const Radio = {
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
+};
+
+/* Quick buttons on the map (chosen in «حفظ وأدوات» → «أزرار على الخريطة»). */
+const Quick = {
+  DEF: {
+    sos:    { ic: '🆘', t: 'استغاثة', act: () => SOS.open() },
+    radio:  { ic: '📻', t: 'اللاسلكي', act: () => Radio.open(), on: () => !!S.settings.radioOn },
+    spring: { ic: '🌱', t: 'كشف الربيع', act: () => Overlays.toggle('spring'), on: () => Overlays.on('spring') },
+    water:  { ic: '💧', t: 'كشف المياه', act: () => Overlays.toggle('water'), on: () => Overlays.on('water') },
+    rain:   { ic: '🌧️', t: 'رادار الأمطار', act: () => Overlays.toggle('rain'), on: () => Overlays.on('rain') },
+    shade:  { ic: '⛰️', t: 'تظليل التضاريس', act: () => Overlays.toggle('shade'), on: () => Overlays.on('shade') },
+    fc:     { ic: '🌦️', t: 'توقعات الأمطار', act: () => { Actions['open-layers'](); setTimeout(() => { Overlays.forecast(); const b = $('#rain-fc'); if (b) b.scrollIntoView({ block: 'center' }); }, 250); } }
+  },
+  list() { return Array.isArray(S.settings.quick) ? S.settings.quick : ['sos', 'radio']; },
+  render() {
+    const box = $('#quick-col'); if (!box) return;
+    box.innerHTML = this.list().filter(k => this.DEF[k]).map(k => {
+      const d = this.DEF[k], on = d.on && d.on();
+      return `<button type="button" class="fab qk${on ? ' on' : ''}${k === 'sos' ? ' qk-sos' : ''}" data-act="quick-run" data-k="${k}" aria-label="${d.t}" title="${d.t}">${d.ic}</button>`;
+    }).join('');
+    $$('#quick-pick button').forEach(b => b.classList.toggle('on', this.list().includes(b.dataset.k)));
+  },
+  pick(k) {
+    const l = this.list().slice(), i = l.indexOf(k);
+    if (i >= 0) l.splice(i, 1); else l.push(k);
+    S.settings.quick = l; saveSettings(); this.render();
+    UI.toast(i >= 0 ? `أُخفي زر «${this.DEF[k].t}»` : `ظهر زر «${this.DEF[k].t}» على الخريطة`, 2500);
+  },
+  run(k) { const d = this.DEF[k]; if (d) { d.act(); setTimeout(() => this.render(), 300); } }
 };
 
 const Night = {
@@ -7140,6 +7169,8 @@ const Actions = {
   'rain-forecast'() { Overlays.forecast(); },
   'sos-open'() { SOS.open(); },
   'radio-open'() { Radio.open(); },
+  'quick-pick'(el) { Quick.pick(el.dataset.k); },
+  'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
   'radio-replay'(el) { Radio.replay(+el.dataset.i); },
   'sos-sms'() { SOS.sms(); },
@@ -7209,7 +7240,7 @@ const Actions = {
   },
 
   /* ----- sheets ----- */
-  'open-tools'() { Recorder.refreshUI(); UI.openSheet('sheet-tools'); setTabActive('open-tools'); },
+  'open-tools'() { Recorder.refreshUI(); Quick.render(); UI.openSheet('sheet-tools'); setTabActive('open-tools'); },
   'tool-rec'() {
     if (S.rec.status === 'idle') { UI.closeSheet(); Actions['rec-main'](); }
     else Actions['rec-save']();
@@ -7631,6 +7662,7 @@ async function boot() {
   if (window.AndroidApp) document.body.classList.add('apk');
   Share.start();
   Radio.start();
+  Quick.render();
   Vector.refreshUI();
 
   // First run (or storage was wiped): add the bundled camping sites automatically.

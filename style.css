@@ -448,7 +448,7 @@ html.lang-en .switch-row input:checked::after { left: 23px; right: auto; }
 
 /* ===== UI zoom for big screens (set by UIScale → --uiz). Map is not zoomed. ===== */
 :root { --uiz: 1; }
-html.uiz #topbar, html.uiz #rec-panel, html.uiz .fab-col, html.uiz .bl-col,
+html.uiz #topbar, html.uiz #quick-col, html.uiz .ptt-fab, html.uiz #rec-panel, html.uiz .fab-col, html.uiz .bl-col,
 html.uiz #guide, html.uiz #guide-bottom, html.uiz #nav-spd, html.uiz #toolbar, html.uiz .sheet,
 html.uiz .toast, html.uiz .start-overlay > * { zoom: var(--uiz); }
 html.uiz .sheet { max-height: calc(86vh / var(--uiz)); max-height: calc(86dvh / var(--uiz)); }
@@ -892,3 +892,17 @@ html.night .vmode button.on { background: #1d3557; }
 body.guiding .act-stop { display: flex; }
 .stop-mk { width: 26px; height: 26px; line-height: 22px; text-align: center; border-radius: 50%; background: #5f6368; color: #fff; font-weight: 800; font-size: 13px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .stop-mk.fin { width: 28px; height: 28px; line-height: 24px; background: #fff; font-size: 15px; }
+
+/* Quick buttons column (right side, middle) */
+.quick-col { position: absolute; z-index: 920; right: calc(var(--sar) + 12px); top: 50%; transform: translateY(-50%) translateZ(0); display: flex; flex-direction: column; }
+.quick-col .fab { position: static; width: 48px; height: 48px; font-size: 22px; margin: 5px 0; display: flex; align-items: center; justify-content: center; }
+.quick-col .fab.on { background: #e8f0fe; box-shadow: 0 0 0 2px var(--blue), var(--shadow); }
+.quick-col .qk-sos { background: #fce8e6; }
+body.sheet-open .quick-col { display: none; }
+body.guiding .quick-col { top: 46%; }
+.quick-pick { display: grid; grid-template-columns: repeat(4, 1fr); grid-gap: 8px; }
+.quick-pick button { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 22px; color: var(--ink); }
+.quick-pick button span { font-size: 12px; margin-top: 2px; }
+.quick-pick button.on { background: #e8f0fe; border-color: var(--blue); }
+.quick-pick button.on span { color: var(--blue); font-weight: 700; }
+html.night .quick-pick button.on { background: #1d3557; }

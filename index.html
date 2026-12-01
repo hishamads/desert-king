@@ -155,6 +155,7 @@
     </div>
     <button id="nav-resume" class="nav-resume" data-act="nav-resume">➤ استئناف</button>
     <button type="button" class="ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️</button>
+    <div class="quick-col" id="quick-col"></div>
     <div id="sl-sign" class="sl-sign" hidden aria-label="السرعة المسموحة"><b class="ltr">--</b></div>
     <div id="nav-spd" class="nav-spd" aria-label="السرعة"><b id="guide-spd" class="ltr">--</b><small>كم/س</small></div>
   </main>
@@ -366,6 +367,17 @@
       <button class="tool" data-act="dl-open"><span>⬇</span><b>حفظ المنطقة</b><small>خريطة بدون إنترنت</small></button>
       <button class="tool" data-act="radio-open" style="grid-column: 1 / -1"><span>📻</span><b>اللاسلكي</b><small>تكلّم مع من على نفس التردد (يحتاج إنترنت)</small></button>
       <button class="tool tool-sos" data-act="sos-open" style="grid-column: 1 / -1"><span>🆘</span><b>استغاثة</b><small>أرسل موقعك وحالتك فوراً — تعمل الرسالة النصية بدون إنترنت</small></button>
+    </div>
+    <h3 class="sub-h">أزرار على الخريطة</h3>
+    <p class="hint" style="margin-top:0">اختر ما يظهر كزر سريع على يمين الخريطة. اضغط مرة للإظهار ومرة للإخفاء.</p>
+    <div class="quick-pick" id="quick-pick">
+      <button type="button" data-act="quick-pick" data-k="sos">🆘<span>استغاثة</span></button>
+      <button type="button" data-act="quick-pick" data-k="radio">📻<span>اللاسلكي</span></button>
+      <button type="button" data-act="quick-pick" data-k="spring">🌱<span>الربيع</span></button>
+      <button type="button" data-act="quick-pick" data-k="water">💧<span>المياه</span></button>
+      <button type="button" data-act="quick-pick" data-k="rain">🌧️<span>الأمطار</span></button>
+      <button type="button" data-act="quick-pick" data-k="shade">⛰️<span>التضاريس</span></button>
+      <button type="button" data-act="quick-pick" data-k="fc">🌦️<span>التوقعات</span></button>
     </div>
     <button class="btn btn-block btn-quiet" style="margin-top:14px" data-act="exit">⏻ إنهاء الجلسة والعودة للبداية</button>
   </section>
