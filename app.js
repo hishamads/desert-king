@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.5';
+const APP_VERSION = '3.12.6';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -6532,28 +6532,39 @@ const Search = {
   ],
 
   /** «مطعم» etc.: the nearest ones around you from OpenStreetMap (online), nearest first. */
-  async fetchNearbyCat(q, cat, here) {
+  /** Nearest places of a kind around you (OpenStreetMap / Overpass). Both servers are asked
+   *  at once (first answer wins, 9 s each), the circle widens 5 → 25 → 80 km only when too
+   *  few are found, every step shows its results at once, and answers are kept 15 min. */
+  async fetchNearbyCat(q, cat, here, onPart) {
     const [, tags, icon, label] = cat;
-    const sel = tags.map(t => `nwr[${t}](around:R,${here.lat},${here.lon});`).join('');
-    for (const R of [4000, 15000, 50000]) {
-      const query = `[out:json][timeout:25];(${sel.replace(/R/g, R)});out center tags 80;`;
-      for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
-        try {
-          const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 15000);
-          const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
-          clearTimeout(to); if (!r.ok) continue;
-          const j = await r.json();
-          const res = (j.elements || []).map(e => {
-            const c = e.lat != null ? e : (e.center || {}); const t = e.tags || {};
-            return { name: t['name:ar'] || t.name || t['name:en'] || label, en: t['name:ar'] && t.name !== t['name:ar'] ? (t['name:en'] || '') : '', lat: c.lat, lon: c.lon,
-                     icon, label: label + (t.brand && t.brand !== t.name ? ' · ' + t.brand : ''), type: 'net', d: haversine(here.lat, here.lon, c.lat, c.lon) };
-          }).filter(x => x.lat != null).sort((a, b) => a.d - b.d);
-          if (res.length >= 8 || R === 50000) return res.slice(0, 40);
-          break;                                   // too few → widen the circle
-        } catch (e) {}
-      }
+    this._catCache = this._catCache || {};
+    const ck = label + '|' + here.lat.toFixed(2) + ',' + here.lon.toFixed(2), hit = this._catCache[ck];
+    if (hit && Date.now() - hit.t < 900000) return hit.res.map(x => Object.assign({}, x, { d: haversine(here.lat, here.lon, x.lat, x.lon) })).sort((a, b) => a.d - b.d);
+    const sel = tags.map(t => `nwr[${t}](around:R,${here.lat.toFixed(5)},${here.lon.toFixed(5)});`).join('');
+    const ask = async (ep, query) => {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
+      try {
+        const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+      } finally { clearTimeout(to); }
+    };
+    const first = ps => new Promise((ok, no) => { let n = ps.length; ps.forEach(p => p.then(ok, () => { if (--n === 0) no(new Error('none')); })); });
+    let best = [];
+    for (const R of [5000, 25000, 80000]) {
+      const query = `[out:json][timeout:20];(${sel.replace(/R/g, R)});out center tags 80;`;
+      let j = null;
+      try { j = await first(['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'].map(ep => ask(ep, query))); } catch (e) { break; }
+      const res = (j.elements || []).map(e => {
+        const c = e.lat != null ? e : (e.center || {}); const t = e.tags || {};
+        return { name: t['name:ar'] || t.name || t['name:en'] || label, en: t['name:ar'] && t.name !== t['name:ar'] ? (t['name:en'] || '') : '', lat: c.lat, lon: c.lon,
+                 icon, label: label + (t.brand && t.brand !== t.name ? ' · ' + t.brand : ''), type: 'net', d: haversine(here.lat, here.lon, c.lat, c.lon) };
+      }).filter(x => x.lat != null).sort((a, b) => a.d - b.d).slice(0, 40);
+      if (res.length > best.length) { best = res; if (onPart) onPart(best); }
+      if (res.length >= 8) break;                 // enough near you; otherwise widen the circle
     }
-    return [];
+    if (best.length) this._catCache[ck] = { t: Date.now(), res: best };
+    return best;
   },
 
   /** Online search, Google-style: suggestions while you type, typo-tolerant, places near
@@ -6573,7 +6584,7 @@ const Search = {
       this.onlineQ = q; this.onlineBusy = false; this.render(); return;
     }
     if (q.length < 2 || navigator.onLine === false || parsePair(q)) { this.online = []; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
-    if (q === this.onlineQ && this.online.length) return;
+    if (q === this.onlineQ && this.online.length && !this.onlineBusy) { this.render(); return; }
     const seq = (this._seq = (this._seq || 0) + 1);
     this.onlineBusy = true; this.render();
     try {
@@ -6584,7 +6595,8 @@ const Search = {
       const STOP = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'near', 'me', 'nearby', 'around'];
       const rest = cat ? normAr(q.replace(new RegExp(cat[0].source, 'gi'), ' ')).split(/\s+/).filter(w => w && !STOP.includes(w) && w.length > 1).join('') : '';
       if (cat && rest.length <= 2) {
-        const res = await this.fetchNearbyCat(q, cat, here);
+        // results show as soon as each step answers (re-sorted nearest first), the search goes on
+        const res = await this.fetchNearbyCat(q, cat, here, part => { if (seq === this._seq) { this.online = part; this.onlineQ = q; this.render(); } });
         if (seq !== this._seq) return;
         if (res.length) { this.online = res; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
       }
