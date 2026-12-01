@@ -953,3 +953,8 @@ html.night .lm-mk span { color: #ffe0b2; text-shadow: 0 0 2px #000, 0 0 3px #000
 .mt-bar { height: 12px; border-radius: 6px; background: #e0e0e0; overflow: hidden; margin-top: 6px; }
 .mt-bar i { display: block; height: 100%; width: 0; background: #34a853; transition: width .08s; }
 html.night .mictest { background: #2b3139; }
+/* car (landscape): the mic button sits beside the left buttons, never on top of them */
+@media (min-width: 900px) and (orientation: landscape) {
+  .ptt-fab { left: calc(var(--sal) + 88px); top: auto; bottom: calc(var(--sab) + 24px); margin-top: 0; }
+  body.guiding .ptt-fab { bottom: calc(var(--sab) + 130px); }
+}
