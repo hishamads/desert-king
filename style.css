@@ -847,11 +847,14 @@ body.zooming .leaflet-control-scale { opacity: 1; }
 body.radio-talk .ptt-big, body.radio-talk .ptt-fab { background: #d93025; animation: pttPulse 1s ease-in-out infinite; }
 body.radio-rx .ptt-fab { background: #188038; }
 @keyframes pttPulse { 50% { box-shadow: 0 0 0 10px rgba(217,48,37,.25); } }
-/* in the car: just one more round button in the existing column, only while the radio is on */
-.ptt-fab { display: none; font-size: 22px; }
-body.radio-on .ptt-fab { display: flex; }
-body.radio-talk .ptt-fab { color: #fff; }
-body.radio-rx .ptt-fab { color: #fff; }
+/* its own button on the LEFT (driver's side), within reach; shown while the radio is on
+   and «زر اللاسلكي» is enabled in settings */
+.ptt-fab { display: none; position: absolute; z-index: 930; left: calc(var(--sal) + 12px); top: 50%; width: 62px; height: 62px; margin-top: -31px;
+  border-radius: 50%; border: 0; background: #1a73e8; color: #fff; font-size: 27px; box-shadow: var(--shadow);
+  -webkit-transform: translateZ(0); transform: translateZ(0); align-items: center; justify-content: center; }
+body.radio-on.radio-fab .ptt-fab { display: flex; }
+body.sheet-open .ptt-fab { display: none !important; }
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) { body.guiding .ptt-fab { left: calc(var(--sal) + 12px + min(max(34vw, 360px), 520px) + 12px); } }
 .radio-log { max-height: 30vh; overflow: auto; }
 .rl-row { display: flex; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .rl-row > * + * { margin-inline-start: 10px; }

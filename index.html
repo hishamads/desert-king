@@ -101,7 +101,6 @@
       </button>
       <button class="fab fab-3d" id="btn-3d" data-act="view3d-toggle" aria-label="عرض ثلاثي الأبعاد">3D</button>
       <button class="fab fab-compass" id="btn-hup" data-act="headingup-toggle" aria-label="البوصلة: الشمال أو اتجاه الحركة للأعلى"><svg id="cmp-needle" viewBox="0 0 24 24" width="30" height="30"><path d="M12 2 15.2 12H8.8z" fill="#ea4335"/><path d="M12 22 8.8 12h6.4z" fill="#9aa0a6"/><circle cx="12" cy="12" r="1.6" fill="#fff"/></svg></button>
-      <button type="button" class="fab ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️</button>
     </div>
 
     <!-- 4. Bottom-left: speed / heading chip (tap → full telemetry) + record FAB -->
@@ -154,6 +153,7 @@
       <button class="nb-ov" data-act="nav-overview" aria-label="عرض المسار كاملاً">⤢</button>
     </div>
     <button id="nav-resume" class="nav-resume" data-act="nav-resume">➤ استئناف</button>
+    <button type="button" class="ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️</button>
     <div id="sl-sign" class="sl-sign" hidden aria-label="السرعة المسموحة"><b class="ltr">--</b></div>
     <div id="nav-spd" class="nav-spd" aria-label="السرعة"><b id="guide-spd" class="ltr">--</b><small>كم/س</small></div>
   </main>
@@ -449,6 +449,7 @@
       </label>
       <label class="switch-row"><span>🚗 عرض القيادة عند بدء التوجيه <small class="muted">(الخريطة تتجه معك وتقترب)</small></span><input type="checkbox" id="set-driveview"></label>
       <label class="switch-row"><span>🏔️ إمالة الخريطة (3D) أثناء التوجيه <small class="muted">(مثل قوقل)</small></span><input type="checkbox" id="set-navtilt"></label>
+      <label class="switch-row"><span>📻 زر اللاسلكي على يسار الخريطة <small class="muted">(يظهر عند تشغيل اللاسلكي)</small></span><input type="checkbox" id="set-radiofab"></label>
       <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
       <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
       <label class="fld">هامش التنبيه فوق السرعة المسموحة

@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.9.1';
+const APP_VERSION = '3.9.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -980,6 +980,7 @@ const Radio = {
   syncUI() {
     const on = !!(S.settings.radioOn && this.topic());
     document.body.classList.toggle('radio-on', on);
+    document.body.classList.toggle('radio-fab', S.settings.radioFab !== false);
     document.body.classList.toggle('radio-talk', !!this.talking);
     document.body.classList.toggle('radio-rx', !!this.playing);
     const st = $('#radio-state');
@@ -1411,7 +1412,7 @@ const DEFAULT_SETTINGS = {
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
   driveView: true, navTilt: true, overlays: [], ovOpacity: {},
-  radioOn: false, radioFreq: '', radioName: '', radioPin: '',
+  radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true,
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'car',    // position marker: car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -6748,6 +6749,7 @@ function syncSettingsForm() {
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
   $('#set-navtilt').checked = S.settings.navTilt !== false;
+  $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
@@ -7170,6 +7172,7 @@ function bindUI() {
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
+  $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   ['freq', 'name', 'pin'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
   $$('.ptt').forEach(b => Radio.bindPTT(b));
