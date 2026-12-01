@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.11.2';
+const APP_VERSION = '3.11.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -1133,6 +1133,7 @@ const Radio = {
     const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
     const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
+    const ft = $('#radio-fab-t'); if (ft) ft.checked = S.settings.radioFab !== false;
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); },
@@ -7593,6 +7594,7 @@ function bindUI() {
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
+  $('#radio-fab-t').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); syncSettingsForm(); Radio.syncUI(); });
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   ['freq', 'name', 'pin'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
