@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.12.19';
+const APP_VERSION = '3.12.20';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -859,8 +859,8 @@ const Radio = {
   HOST: 'https://ntfy.sh/',
   // STUN finds a direct path; when a phone hotspot or mobile network blocks that, the free
   // public «Open Relay» TURN servers pass the (encrypted) audio along — nothing is stored.
-  ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
-        { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }],
+  // exactly the servers of the version that worked live (the public relay added later was dead and only slowed things)
+  ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
   es: null, stream: null, pcs: {}, fail: {}, members: {}, peers: {}, q: [], playing: false,
   topic() {
     const f = String(S.settings.radioFreq || '').replace(/[^0-9a-z.]/gi, '').replace(/\./g, '_');
@@ -1042,7 +1042,7 @@ const Radio = {
       if (pc.iceGatheringState === 'complete') return res();
       const done = () => { if (pc.iceGatheringState === 'complete') res(); };
       pc.addEventListener('icegatheringstatechange', done);
-      setTimeout(res, 4000);
+      setTimeout(res, 2500);
     });
   },
   async maybeCall(id) {
