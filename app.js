@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.9.0';
+const APP_VERSION = '3.9.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -868,6 +868,7 @@ const Radio = {
     this.log.unshift(it); this.log = this.log.slice(0, 30);
     if (it.lat != null) { this.peers[meta.dev] = it; this.drawPeers(); }
     this.q.push(it); this.next(); this.renderLog();
+    UI.toast('📻 ' + it.n, 2500);
   },
   next() {
     if (this.playing || this.talking) return;
@@ -966,7 +967,7 @@ const Radio = {
     this.lay.clearLayers();
     const cut = Date.now() - 3 * 3600e3;
     Object.values(this.peers).filter(p => p.t > cut && p.lat != null).forEach(p => {
-      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'radio-peer', html: `<div><i>📻</i><b>${escapeHtml(p.n)}</b><small>${Share.ago(p.t)}</small></div>`, iconSize: [10, 10], iconAnchor: [5, 5] }) })
+      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'radio-peer', html: '<div><i>📻</i></div>', iconSize: [10, 10], iconAnchor: [5, 5] }) })
         .on('click', () => Place.openNamed({ lat: p.lat, lon: p.lon, name: '📻 ' + p.n, icon: '📻', label: 'آخر رسالة ' + Share.ago(p.t) }))
         .addTo(this.lay);
     });
