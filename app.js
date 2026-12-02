@@ -29,9 +29,11 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.17.0';
+const APP_VERSION = '3.18.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
+// Google Places key (owner's Google Cloud project, limited to this site and to Places API (New))
+const DEFAULT_GKEY = '';
 
 
 /* Android APK bridge: speech via Android TextToSpeech (WebView has no speechSynthesis) */
@@ -7185,6 +7187,52 @@ const Search = {
     } catch (e) { return []; }
   },
 
+  /* ---- Google results, after ours (Places API New: autocomplete while typing, the
+   *  coordinates fetched only for the result you pick; 10,000 free of each a month) ---- */
+  gkey() { return (S.settings.gkey || '').trim() || (DEFAULT_GKEY ? atob(DEFAULT_GKEY).split('').reverse().join('') : ''); },
+  gres: [], gq: '',
+  async fetchGoogle(q) {
+    q = (q || '').trim();
+    const key = this.gkey();
+    if (!key || q.length < 2 || navigator.onLine === false || parsePair(q) || S.settings.googleSearch === false) { this.gres = []; this.gq = q; return; }
+    if (q === this.gq) return;
+    const seq = (this._gseq = (this._gseq || 0) + 1);
+    if (!this.gTok) this.gTok = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+    const c = MapView.map ? MapView.map.getCenter() : null;
+    const here = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
+    const body = { input: q, languageCode: LG.ui === 'en' ? 'en' : 'ar', sessionToken: this.gTok };
+    if (here) {
+      body.locationBias = { circle: { center: { latitude: here.lat, longitude: here.lon }, radius: 50000 } };
+      body.origin = { latitude: here.lat, longitude: here.lon };
+    }
+    try {
+      const r = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key }, body: JSON.stringify(body)
+      });
+      const j = await r.json();
+      if (seq !== this._gseq) return;
+      if (!r.ok) { this.gres = [{ type: 'gerr', name: X('تعذّر بحث Google', 'Google search failed'), sub: (j.error && j.error.message || ('HTTP ' + r.status)).slice(0, 120), icon: '⚠️', label: 'Google', lat: 0, lon: 0 }]; this.gq = q; this.render(); return; }
+      this.gres = (j.suggestions || []).filter(x => x.placePrediction).map(x => {
+        const p = x.placePrediction, f = p.structuredFormat || {};
+        return { type: 'g', placeId: p.placeId, name: (f.mainText && f.mainText.text) || (p.text && p.text.text) || '', sub: (f.secondaryText && f.secondaryText.text) || '',
+                 icon: '📍', label: 'Google', d: p.distanceMeters || 0, lat: null, lon: null };
+      }).slice(0, 8);
+      this.gq = q;
+      this.render();
+    } catch (e) { if (seq === this._gseq) { this.gres = []; this.gq = q; } }
+  },
+  async googlePlace(r) {
+    const key = this.gkey();
+    try {
+      const u = 'https://places.googleapis.com/v1/places/' + encodeURIComponent(r.placeId) + '?languageCode=' + (LG.ui === 'en' ? 'en' : 'ar') + (this.gTok ? '&sessionToken=' + encodeURIComponent(this.gTok) : '');
+      const res = await fetch(u, { headers: { 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'id,displayName,formattedAddress,location' } });
+      this.gTok = null;                                     // the session ends with the place you picked
+      const j = await res.json();
+      if (!res.ok || !j.location) { UI.toast('⚠️ تعذّر جلب موقع المكان من Google' + (j.error ? ': ' + j.error.message : ''), 4000); return null; }
+      return Object.assign({}, r, { lat: j.location.latitude, lon: j.location.longitude, name: (j.displayName && j.displayName.text) || r.name, sub: j.formattedAddress || r.sub, type: 'net' });
+    } catch (e) { UI.toast('⚠️ تعذّر الاتصال بـ Google'); return null; }
+  },
+
   /* ---- Google-style ranking: how well the name matches, then how close it is,
    *  with cities/towns lifted and the online service's own order respected. ---- */
   score(r, qn) {
@@ -7219,7 +7267,7 @@ const Search = {
       const i = normAr(r.name).indexOf(qn);
       if (i >= 0 && normAr(r.name).length === r.name.length) nm = escapeHtml(r.name.slice(0, i)) + '<mark>' + escapeHtml(r.name.slice(i, i + qn.length)) + '</mark>' + escapeHtml(r.name.slice(i + qn.length));
     }
-    const dir = r.d && S.pos ? ' ' + cardinal(bearing(S.pos.lat, S.pos.lon, r.lat, r.lon)) : '';
+    const dir = r.d && S.pos && r.lat != null ? ' ' + cardinal(bearing(S.pos.lat, S.pos.lon, r.lat, r.lon)) : '';
     return `
       <button class="srch-item" data-act="srch-pick" data-k="${k}">
         <span class="srch-ico">${ico || r.icon}</span>
@@ -7262,14 +7310,20 @@ const Search = {
     const catQ = lmWord || (kindRx && restW.length <= 2) || (this.online.length && this.online[0].type === 'net' && this.online[0].rank == null);
     this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
+    // our results first, then a line, then Google's (places already in ours are left out)
+    const g = this.gq === q.trim() ? this.gres.filter(o => !this.results.some(h => normAr(h.name || '') === normAr(o.name || '') && (!h.d || !o.d || Math.abs(h.d - o.d) < 1500))) : [];
+    const n0 = this.results.length;
+    this.results = this.results.concat(g);
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
-    box.innerHTML = this.results.map((r, k) => this.itemHtml(r, k)).join('') + busy;
+    box.innerHTML = this.results.slice(0, n0).map((r, k) => this.itemHtml(r, k)).join('') + busy +
+      (g.length ? `<div class="srch-gsep"><span>${X('نتائج Google', 'Google results')}</span></div>` + g.map((r, i) => this.itemHtml(r, n0 + i)).join('') + `<p class="srch-gby">Powered by Google</p>` : '');
   },
 
-  pick(k) {
-    const r = this.results && this.results[k];
+  async pick(k) {
+    let r = this.results && this.results[k];
     if (!r) return;
-    if (r.type === 'msg') return;
+    if (r.type === 'msg' || r.type === 'gerr') return;
+    if (r.type === 'g') { r = await this.googlePlace(r); if (!r) return; }
     if (r.type === 'sendlink') { Share.sendLink(r.url); return; }
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
     this.remember(r);
@@ -7849,6 +7903,8 @@ function syncSettingsForm() {
   $('#set-vvol').value = S.settings.voiceVol;
   $('#set-ulang').value = S.settings.uiLang;
   $('#set-natkey').value = S.settings.natKey || '';
+  $('#set-gkey').value = S.settings.gkey || '';
+  $('#set-gsearch').checked = S.settings.googleSearch !== false;
   Voice.refreshUI();
   $('#set-autoradar').checked = !!S.settings.autoRadar;
   $('#set-reroute').checked = !!S.settings.autoReroute;
@@ -8158,8 +8214,8 @@ const Actions = {
     Explore.open();
   },
   'me-style'(el) { setMeStyle(el.dataset.st); },
-  'map-chip'(el) { Search.open(true); setTimeout(() => { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); }, 60); },
-  'srch-chip'(el) { const i = $('#srch-q'); try { i.blur(); } catch (e) {} i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); },
+  'map-chip'(el) { Search.open(true); setTimeout(() => { const i = $('#srch-q'); i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); Search.fetchGoogle(el.dataset.q); }, 60); },
+  'srch-chip'(el) { const i = $('#srch-q'); try { i.blur(); } catch (e) {} i.value = el.dataset.q; Search.render(); Search.fetchOnline(el.dataset.q); Search.fetchGoogle(el.dataset.q); },
   'pack-dl'(el) { Packs.download(el.dataset.cc); },
   'pack-rm'(el) { Packs.remove(el.dataset.cc); },
   'car-color'(el) { setCarColor(el.dataset.c); },
@@ -8220,8 +8276,8 @@ const Actions = {
 };
 
 function bindUI() {
-  let _srchN, _srchT = null;
-  $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); });
+  let _srchN, _srchG, _srchT = null;
+  $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
@@ -8266,6 +8322,8 @@ function bindUI() {
 
   $('#set-wakelock').addEventListener('change', e => WakeLock.set(e.target.checked));
   $('#set-natkey').addEventListener('change', e => { S.settings.natKey = e.target.value.trim(); saveSettings(); UI.toast('✓ تم حفظ المفتاح'); });
+  $('#set-gkey').addEventListener('change', e => { S.settings.gkey = e.target.value.trim(); saveSettings(); Search.gq = ''; UI.toast('✓ تم حفظ مفتاح Google'); });
+  $('#set-gsearch').addEventListener('change', e => { S.settings.googleSearch = e.target.checked; saveSettings(); Search.gq = ''; Search.gres = []; });
   $('#set-vlang').addEventListener('change', e => { S.settings.voiceLang = e.target.value; saveSettings(); Voice.warned = false; Voice.refreshUI(); Voice.test(); });
   $('#set-vvol').addEventListener('change', e => { S.settings.voiceVol = +e.target.value; saveSettings(); Voice.test(); });
   $('#set-ulang').addEventListener('change', e => { S.settings.uiLang = e.target.value; saveSettings(); applyLanguage(); });

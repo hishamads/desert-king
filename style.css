@@ -1033,3 +1033,8 @@ body.chat-rec .chat-mic{background:#d93025;color:#fff;transform:scale(1.15)}
 .chat-play{white-space:nowrap}
 .chat-m{min-width:90px}
 .chat-m{width:-webkit-max-content;width:max-content;max-width:82%;box-sizing:border-box;white-space:normal}
+
+.srch-gsep{display:flex;align-items:center;margin:10px 4px 4px;color:var(--muted,#6c757d);font-size:12px}
+.srch-gsep::before,.srch-gsep::after{content:'';flex:1;height:1px;background:var(--line,#ddd)}
+.srch-gsep span{padding:0 8px}
+.srch-gby{text-align:left;direction:ltr;font-size:11px;color:#5f6368;margin:4px 8px}
