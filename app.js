@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.16.0';
+const APP_VERSION = '3.16.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -919,6 +919,11 @@ const Radio = {
     this._pl = setInterval(() => { if (this.poll) this.pull(); }, 8000);
     this.syncUI();
   },
+  /** Android app speakers: 'duck' (others lowered), 'talk' (others paused), 'off'. */
+  focus(mode) {
+    if (this._focus === mode) return; this._focus = mode;
+    try { if (window.AndroidApp && AndroidApp.radioFocus) AndroidApp.radioFocus(mode); } catch (e) {}
+  },
   /** Android app: keep running behind other apps while the radio is on (notification shown). */
   bg(on) {
     try { if (window.AndroidApp && AndroidApp.radioBg) AndroidApp.radioBg(on, on ? 'التردد ' + (S.settings.radioFreq || '') + ' — تصلك الرسائل حتى في البرامج الأخرى' : ''); } catch (e) {}
@@ -1316,6 +1321,7 @@ const Radio = {
       if (S.settings.radioPtt !== 'toggle' && !this.pressed) { this.releaseMic(); return; }   // let go before it opened
     }
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
+    this.focus('talk');                                   // car: everything else on the speakers pauses
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
     this.stream.getAudioTracks().forEach(t => { t.enabled = true; });          // live to everyone connected
     const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
@@ -1332,6 +1338,7 @@ const Radio = {
     this.sndRoger();
     this.syncUI();
     this.recStop();                                       // the last piece is taken first…
+    this.focus(this.playing || this.q.length ? 'duck' : 'off');
     this.releaseMic();                                    // …then the mic closes completely (no indicator)
   },
   recStart() {
@@ -1376,11 +1383,13 @@ const Radio = {
   },
   next() {
     if (this.playing || this.talking) return;
-    const it = this.q.shift(); if (!it) return;
+    const it = this.q.shift();
+    if (!it) { clearTimeout(this._fo); this._fo = setTimeout(() => { if (!this.playing && !this.talking && !this.q.length) this.focus('off'); }, this._end === false ? 6000 : 900); return; }   // mid-transmission: wait for the next piece
+    this.focus('duck');                                   // car: navigation / music lowered while a message plays
     this.playing = it; this.talker = it.n; this.syncUI();
     if (!it.s) this.sndIn();
     const a = this.au || (this.au = new Audio());
-    const done = () => { this.playing = false; if (it.last) this.talker = null; this.syncUI(); setTimeout(() => this.next(), it.last ? 400 : 30); };
+    const done = () => { this.playing = false; this._end = !!it.last; if (it.last) this.talker = null; this.syncUI(); setTimeout(() => this.next(), it.last ? 400 : 30); };
     a.onended = () => { if (it.last) this.sndRoger(); done(); };
     a.onerror = done;
     setTimeout(() => {
