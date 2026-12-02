@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.15.2';
+const APP_VERSION = '3.15.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -922,7 +922,7 @@ const Radio = {
     const tp = this.topic(); if (!tp || !S.settings.radioOn) return;
     if (this.useSse || !window.WebSocket) return this.connectSse();
     let ws;
-    try { ws = new WebSocket(this.ABLY_WS + '/?key=' + encodeURIComponent(this.akey()) + '&format=json&v=1.2&echo=true&heartbeats=true'); } catch (e) { return this.connectSse(); }
+    try { ws = new WebSocket(this.ABLY_WS + '/?key=' + encodeURIComponent(this.akey()) + '&clientId=' + encodeURIComponent(this.me()) + '&format=json&v=1.2&echo=true&heartbeats=true'); } catch (e) { return this.connectSse(); }
     this.ws = ws; this.wsTp = tp;
     ws.onmessage = e => {
       let p; try { p = JSON.parse(e.data); } catch (x) { return; }
@@ -944,7 +944,7 @@ const Radio = {
   connectSse() {
     const tp = this.topic(); if (!tp) return;
     try {
-      const es = new EventSource(this.ABLY_SSE + '?v=1.2&key=' + encodeURIComponent(this.akey()) + '&channels=' + encodeURIComponent(tp));
+      const es = new EventSource(this.ABLY_SSE + '?v=1.2&key=' + encodeURIComponent(this.akey()) + '&clientId=' + encodeURIComponent(this.me()) + '&channels=' + encodeURIComponent(tp));
       this.es = es;
       es.onopen = () => { this.online = true; this.syncUI(); this.hello('hello'); };
       es.onerror = () => { this.online = false; this.syncUI(); };
@@ -982,7 +982,7 @@ const Radio = {
     try {
       const r = await fetch(this.ABLY_REST + '/channels/' + encodeURIComponent(tp) + '/messages', {
         method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, data })
+        body: JSON.stringify({ name, data, clientId: this.me() })
       });
       let err = '';
       if (!r.ok) { try { const j = await r.json(); err = j && j.error ? (j.error.code + ' ' + j.error.message) : ''; } catch (x) {} this.lastErr = err; }
