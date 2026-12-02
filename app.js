@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.19.1';
+const APP_VERSION = '3.19.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -919,6 +919,7 @@ const Radio = {
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
     this.bg(!!(S.settings.radioOn && tp));
+    this.route('playback');
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
     this.seen = this.seen || {}; this.wsFails = 0; this.useSse = false;
     this.connect();
@@ -1055,6 +1056,7 @@ const Radio = {
     if (this.stream) return true;
     if (!this.canTalk()) return false;
     try {
+      this.route('play-and-record');
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       // standby, like a radio that is switched on: the mic is muted (nothing goes out) until you press
       this.stream.getAudioTracks().forEach(t => { t.enabled = !!this.talking; });
@@ -1096,6 +1098,12 @@ const Radio = {
   releaseMic() {
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc, true));
     if (this.stream) { this.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); this.stream = null; }
+    this.route('playback');
+  },
+  /** iPhone: while the mic is open the sound goes to the earpiece; outside a transmission
+   *  the audio session is set back to «playback» so messages come out of the loudspeaker. */
+  route(type) {
+    try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) {}
   },
   attachMic(pc, none) {
     const tr = none ? null : (this.stream && this.stream.getAudioTracks()[0]);
@@ -1396,6 +1404,7 @@ const Radio = {
     const it = this.q.shift();
     if (!it) { clearTimeout(this._fo); this._fo = setTimeout(() => { if (!this.playing && !this.talking && !this.q.length) this.focus('off'); }, this._end === false ? 6000 : 900); return; }   // mid-transmission: wait for the next piece
     this.focus('duck');                                   // car: navigation / music lowered while a message plays
+    if (!this.stream) this.route('playback');             // iPhone: loudspeaker, not the earpiece
     this.playing = it; this.talker = it.n; this.syncUI();
     if (!it.s) this.sndIn();
     const a = this.au || (this.au = new Audio());
@@ -1722,6 +1731,7 @@ const Chat = {
     if (ok) Push.send('🎤 ' + Radio.name(), 'رسالة صوتية ' + sec + ' ث على التردد ' + (S.settings.radioFreq || ''), 'chat');
   },
   play(u, btn) {
+    if (!Radio.stream) Radio.route('playback');            // iPhone: loudspeaker
     const a = this.au || (this.au = new Audio());
     if (this.btn && this.btn !== btn) this.btn.classList.remove('on');
     if (!a.paused && this.btn === btn) { a.pause(); btn.classList.remove('on'); return; }
