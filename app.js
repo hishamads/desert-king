@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.20.1';
+const APP_VERSION = '3.20.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1527,6 +1527,7 @@ const Radio = {
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     try { Push.sync(); } catch (e) {}
     try { this.syncFloor(); } catch (e) {}
+    try { if (FabFit.go) FabFit.go(); } catch (e) {}
     const lk = $('#radio-links');
     if (lk) {
       const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).map(k => {
@@ -1893,9 +1894,26 @@ const FabFit = {
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     if (!ra.height || !rb.height) return;
     const gap = rb.top - ra.bottom;
-    if (gap >= 10) return;
-    const k = Math.max(0.6, Math.min(1, (rb.bottom - ra.top - 10) / (ra.height + rb.height)));
-    a.style.transform = b.style.transform = `scale(${k.toFixed(3)})`;
+    if (gap < 10) {
+      const k = Math.max(0.6, Math.min(1, (rb.bottom - ra.top - 10) / (ra.height + rb.height)));
+      a.style.transform = b.style.transform = `scale(${k.toFixed(3)})`;
+    }
+    this.mic(a, b);
+  },
+  /** The radio mic sits in the gap between the two button columns, whatever the screen
+   *  height (a phone browser's bars, a short car screen) — never on top of a button. */
+  mic(a, b) {
+    const m = document.querySelector('.ptt-fab'); if (!m) return;
+    m.style.top = m.style.marginTop = m.style.transform = '';
+    const side = document.body.classList.contains('guiding') && innerWidth >= 640 && innerWidth > innerHeight;   // its own place there
+    if (side || getComputedStyle(m).display === 'none' || !m.offsetParent) return;
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    if (!ra.height || !rb.height) return;
+    const h = m.offsetHeight || 62, free = rb.top - ra.bottom, base = m.offsetParent.getBoundingClientRect().top;
+    const k = free >= h + 20 ? 1 : Math.max(0.62, (free - 14) / h);
+    m.style.top = Math.round((ra.bottom + rb.top) / 2 - h / 2 - base) + 'px';
+    m.style.marginTop = '0';
+    if (k < 1) m.style.transform = `scale(${k.toFixed(3)})`;
   },
   init() {
     const go = () => { clearTimeout(this.t); this.t = setTimeout(() => this.run(), 120); };
