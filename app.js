@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.15.4';
+const APP_VERSION = '3.15.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -923,11 +923,17 @@ const Radio = {
     if (this.useSse || !window.WebSocket) return this.connectSse();
     let ws;
     try { ws = new WebSocket(this.ABLY_WS + '/?key=' + encodeURIComponent(this.akey()) + '&clientId=' + encodeURIComponent(this.me()) + '&format=json&v=2&echo=true&heartbeats=true'); } catch (e) { return this.connectSse(); }
-    this.ws = ws; this.wsTp = tp;
+    this.ws = ws; this.wsTp = tp; this.msgSerial = -1;
     ws.onmessage = e => {
       let p; try { p = JSON.parse(e.data); } catch (x) { return; }
       if (p.action === 4) ws.send(JSON.stringify({ action: 10, channel: tp }));                       // connected → attach
       else if (p.action === 11) { this.online = true; this.wsFails = 0; this.lastErr = ''; this.syncUI(); this.hello('hello'); }  // attached
+      else if ((p.action === 1 || p.action === 2) && this.acks) {          // ACK / NACK for what we sent
+        for (let i = 0; i < (p.count || 1); i++) {
+          const k = (p.msgSerial || 0) + i, f = this.acks[k];
+          if (f) { delete this.acks[k]; f(p.action === 1 ? { ok: true, status: 201 } : { ok: false, status: (p.error && p.error.statusCode) || 400, err: p.error ? p.error.code + ' ' + p.error.message : 'NACK' }); }
+        }
+      }
       else if (p.action === 15 && p.messages) p.messages.forEach((m, i) => { m.__i = i; this.fromAbly(m, true, p); });      // messages
       else if (p.action === 9 || p.action === 6 || p.action === 13) {
         if (p.error) { this.lastErr = p.error.code + ' ' + p.error.message; this.syncUI(); }
@@ -979,9 +985,20 @@ const Radio = {
   },
   async pub(name, data) {
     const tp = this.topic(); if (!tp) return { ok: false, status: 0 };
+    // on the open connection (already identified) when there is one — answered by ACK / NACK
+    const ws = this.ws;
+    if (ws && ws.readyState === 1 && this.online) {
+      const serial = this.msgSerial = (this.msgSerial || 0) + 1;
+      const res = await new Promise(done => {
+        (this.acks = this.acks || {})[serial] = done;
+        try { ws.send(JSON.stringify({ action: 15, channel: tp, msgSerial: serial, messages: [{ name, data }] })); } catch (e) { delete this.acks[serial]; done(null); return; }
+        setTimeout(() => { if (this.acks[serial]) { delete this.acks[serial]; done(null); } }, 10000);
+      });
+      if (res) return res;                                                  // no answer: try the other way
+    }
     try {
       const r = await fetch(this.ABLY_REST + '/channels/' + encodeURIComponent(tp) + '/messages', {
-        method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json', 'X-Ably-Version': '2' },
+        method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json', 'X-Ably-Version': '2', 'X-Ably-ClientId': btoa(this.me()) },
         body: JSON.stringify({ name, data, clientId: this.me() })
       });
       let err = '';
