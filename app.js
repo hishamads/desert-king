@@ -29,9 +29,13 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.19.0';
+const APP_VERSION = '3.19.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
+// Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
+// and fewer off-screen tiles kept, so zooming out with a long route can't run the phone out of memory.
+const TILE_DPR = Math.min(window.devicePixelRatio || 1, 2);
+const TILE_BUF = (window.devicePixelRatio || 1) > 2 || /iP(hone|ad|od)/.test(navigator.userAgent) ? 1 : 3;
 // Google Places key (owner's Google Cloud project, limited to this site and to Places API (New))
 const DEFAULT_GKEY = '';
 
@@ -496,7 +500,10 @@ const Car3D = {
 };
 
 const View3D = {
-  on() { return !!(S.settings.view3d || S.nav3d); },   // your setting, or the tilted driving camera while guiding
+  on() { return !!(S.settings.view3d || S.nav3d) && !this.far(); },   // your setting, or the tilted driving camera while guiding
+  /** Zoomed far out the map is shown flat (as Google does): a tilted view of a whole region
+   *  needs a drawing surface several times the screen, which phones can't hold in memory. */
+  far() { const m = MapView.map; return !!(m && m.getZoom && m.getZoom() < 11); },
   apply() {
     const st = document.getElementById('stage');
     if (st) st.classList.toggle('v3d', this.on() && S.view === 'map');
@@ -529,7 +536,7 @@ const View3D = {
     const k = d / (d - v * Math.sin(a));
     let U = Math.min(W0 * 3, (W0 / 2) / k * 1.08 + 24), V = Math.min(H0 * 5, -v * 1.06 + 24);
     // dense phone screens (×3): keep the tilted map's drawing surface within a safe size
-    const dpr = Math.max(1, window.devicePixelRatio || 1), budget = 14e6 / (dpr * dpr), area = 2 * U * V;
+    const dpr = Math.max(1, window.devicePixelRatio || 1), budget = (dpr > 2 ? 9e6 : 14e6) / (dpr * dpr), area = 2 * U * V;
     if (area > budget) { const f = Math.sqrt(budget / area); U = Math.max(W0 * 0.75, U * f); V = Math.max(H0 * 1.4, V * f); }
     els.forEach(e => {
       e.style.left = Math.round(W0 / 2 - U) + 'px'; e.style.width = Math.round(2 * U) + 'px';
@@ -4715,6 +4722,7 @@ const MapView = {
     this.map.on('movestart zoomstart', () => { this.tileOk = 0; this.tileErr = 0; });
     // Markers scale with zoom (small when zoomed out, full size up close).
     this.map.on('zoomend', () => this.scaleMarkers());
+    this.map.on('zoomend', () => { const f = View3D.far(); if (f !== this._far3d) { this._far3d = f; if (S.settings.view3d || S.nav3d) View3D.apply(); } });
     this.scaleMarkers();
     setTimeout(() => Overlays.apply(), 800);
     let lmT = null;
@@ -4746,7 +4754,7 @@ const MapView = {
       maxZoom: 19,
       attribution: cacheOnly ? '' : def.attr,
       errorTileUrl: TRANSPARENT_PX,    // never show broken gray tiles
-      keepBuffer: 4,
+      keepBuffer: TILE_BUF + 1,
       updateWhenIdle: true,
       updateWhenZooming: false,           // keep the old tiles scaled during a zoom → no flashing
       zIndex
@@ -6593,7 +6601,7 @@ const Packs = {
         } };
       }
       const lay = protomapsL.leafletLayer({ url: new pmtiles.PMTiles(source), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
-        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3 });
+        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: TILE_BUF, devicePixelRatio: TILE_DPR });
       if (lay.setZIndex) lay.setZIndex(5);
       out.push(lay);
     }
@@ -6748,7 +6756,7 @@ const Vector = {
       };
       const apkLayer = protomapsL.leafletLayer({
         url: new pmtiles.PMTiles(apkSource), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
-        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3
+        attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: TILE_BUF, devicePixelRatio: TILE_DPR
       });
       if (apkLayer.setZIndex) apkLayer.setZIndex(4);
       return apkLayer;
@@ -6779,7 +6787,7 @@ const Vector = {
     const archive = new pmtiles.PMTiles(source);
     const layer = protomapsL.leafletLayer({
       url: archive, flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: meta.maxzoom || 13,
-      attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: 3
+      attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: TILE_BUF, devicePixelRatio: TILE_DPR
     });
     if (layer.setZIndex) layer.setZIndex(4);
     return layer;
