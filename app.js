@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.20.3';
+const APP_VERSION = '3.20.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1528,7 +1528,7 @@ const Radio = {
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     try { Push.sync(); } catch (e) {}
     try { this.syncFloor(); } catch (e) {}
-    try { if (FabFit.go) FabFit.go(); } catch (e) {}
+    try { const v = document.body.classList.contains('radio-on') && document.body.classList.contains('radio-fab'); if (v !== this._fabVis) { this._fabVis = v; if (FabFit.go) FabFit.go(); } } catch (e) {}
     const lk = $('#radio-links');
     if (lk) {
       const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).map(k => {
@@ -1905,16 +1905,25 @@ const FabFit = {
    *  height (a phone browser's bars, a short car screen) — never on top of a button. */
   mic(a, b) {
     const m = document.querySelector('.ptt-fab'); if (!m) return;
-    m.style.top = m.style.marginTop = m.style.transform = '';
-    const side = document.body.classList.contains('guiding') && innerWidth >= 640 && innerWidth > innerHeight;   // its own place there
-    if (side || getComputedStyle(m).display === 'none' || !m.offsetParent) return;
+    if (typeof Radio !== 'undefined' && (Radio.pressed || Radio.talking)) { clearTimeout(this.t); this.t = setTimeout(() => this.run(), 1500); return; }   // never move under the finger
+    if (getComputedStyle(m).display === 'none' || !m.offsetParent) return;
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     if (!ra.height || !rb.height) return;
-    const h = m.offsetHeight || 62, free = rb.top - ra.bottom, base = m.offsetParent.getBoundingClientRect().top;
+    const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--uiz')) || 1;
+    const uiz = document.documentElement.classList.contains('uiz') ? z : 1;          // big screens: buttons are zoomed
+    // landscape / car layouts put the mic beside the bottom buttons (CSS) — leave those alone
+    const cssTop = m.style.top ? null : getComputedStyle(m).top;
+    if ((document.body.classList.contains('guiding') && innerWidth >= 640 && innerWidth > innerHeight) || (innerWidth >= 900 && innerWidth > innerHeight)) {
+      m.style.top = m.style.marginTop = m.style.transform = ''; return;
+    }
+    const h = (m.offsetHeight || 62) * uiz, free = rb.top - ra.bottom, base = m.offsetParent.getBoundingClientRect().top;
     const k = free >= h + 20 ? 1 : Math.max(0.62, (free - 14) / h);
-    m.style.top = Math.round((ra.bottom + rb.top) / 2 - h / 2 - base) + 'px';
+    const top = Math.round(((ra.bottom + rb.top) / 2 - h / 2 - base) / uiz) + 'px';
+    if (m.style.top !== top) m.style.top = top;                                     // set only when it really changes: no jumping
     m.style.marginTop = '0';
-    if (k < 1) m.style.transform = `scale(${k.toFixed(3)})`;
+    const tr = k < 1 ? `scale(${k.toFixed(3)})` : '';
+    if (m.style.transform !== tr) m.style.transform = tr;
+    void cssTop;
   },
   init() {
     const go = () => { clearTimeout(this.t); this.t = setTimeout(() => this.run(), 120); };
