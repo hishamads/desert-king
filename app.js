@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.15.5';
+const APP_VERSION = '3.16.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -909,6 +909,7 @@ const Radio = {
     this.stop();
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
+    this.bg(!!(S.settings.radioOn && tp));
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
     this.seen = this.seen || {}; this.wsFails = 0; this.useSse = false;
     this.connect();
@@ -917,6 +918,10 @@ const Radio = {
     // last resort when neither live connection delivers: read the channel's recent history
     this._pl = setInterval(() => { if (this.poll) this.pull(); }, 8000);
     this.syncUI();
+  },
+  /** Android app: keep running behind other apps while the radio is on (notification shown). */
+  bg(on) {
+    try { if (window.AndroidApp && AndroidApp.radioBg) AndroidApp.radioBg(on, on ? 'التردد ' + (S.settings.radioFreq || '') + ' — تصلك الرسائل حتى في البرامج الأخرى' : ''); } catch (e) {}
   },
   connect() {
     const tp = this.topic(); if (!tp || !S.settings.radioOn) return;
@@ -1095,6 +1100,7 @@ const Radio = {
     clearInterval(this._hb); clearInterval(this._pl);
     Object.keys(this.pcs).forEach(k => this.drop(k));
     if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
+    if (!S.settings.radioOn) this.bg(false);
   },
   async sig(obj) {
     const tp = this.topic(); if (!tp) return;
