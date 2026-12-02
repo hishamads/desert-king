@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.18.0';
+const APP_VERSION = '3.18.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Google Places key (owner's Google Cloud project, limited to this site and to Places API (New))
@@ -7194,6 +7194,10 @@ const Search = {
   async fetchGoogle(q) {
     q = (q || '').trim();
     const key = this.gkey();
+    if (!key && q.length >= 2 && S.settings.googleSearch !== false) {          // tell why Google is missing
+      this.gres = [{ type: 'gnokey', name: X('نتائج Google Maps تحتاج مفتاحاً', 'Google Maps results need a key'), sub: X('اضغط هنا لإضافته في الإعدادات', 'Tap to add it in settings'), icon: '🔑', label: 'Google', lat: 0, lon: 0 }];
+      this.gq = q; this.render(); return;
+    }
     if (!key || q.length < 2 || navigator.onLine === false || parsePair(q) || S.settings.googleSearch === false) { this.gres = []; this.gq = q; return; }
     if (q === this.gq) return;
     const seq = (this._gseq = (this._gseq || 0) + 1);
@@ -7323,6 +7327,7 @@ const Search = {
     let r = this.results && this.results[k];
     if (!r) return;
     if (r.type === 'msg' || r.type === 'gerr') return;
+    if (r.type === 'gnokey') { UI.closeSheet(); UI.openSheet('sheet-menu'); setTimeout(() => { const k = $('#set-gkey'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 300); return; }
     if (r.type === 'g') { r = await this.googlePlace(r); if (!r) return; }
     if (r.type === 'sendlink') { Share.sendLink(r.url); return; }
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
