@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.14.1';
+const APP_VERSION = '3.15.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -877,6 +877,10 @@ const SOS = {
  * ========================================================================= */
 const Radio = {
   HOST: 'https://ntfy.sh/',
+  // the channel runs on Ably (6 million messages a month on the owner's free account; key limited
+  // to publish / subscribe / history). Voice goes as 4-second pieces of µ-law audio (≈53 KB each).
+  ABLY_REST: 'https://rest.ably.io', ABLY_WS: 'wss://realtime.ably.io', ABLY_SSE: 'https://realtime.ably.io/sse',
+  akey() { return atob('SXBvRjk4VmNGSWRmMGNUSUJpZ1lZOUJEU2dKMkpvbHZqclBKOGtHVDNqLTp3OGd5QU8uQXprcHE5').split('').reverse().join(''); },
   // STUN finds a direct path; when a phone hotspot or mobile network blocks that, the free
   // public «Open Relay» TURN servers pass the (encrypted) audio along — nothing is stored.
   // exactly the servers of the version that worked live (the public relay added later was dead and only slowed things)
@@ -906,21 +910,104 @@ const Radio = {
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
     const tp = this.topic();
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
-    // the mic is not kept open: it opens only while you press (no indicator otherwise)
-    try {
-      this.es = new EventSource(this.HOST + encodeURIComponent(tp) + '/sse');
-      this.es.onopen = () => { this.online = true; this.hello('hello'); this.syncUI(); };
-      this.es.onerror = () => { this.online = false; this.syncUI(); };
-      this.es.onmessage = e => { try { this.rx(JSON.parse(e.data)); } catch (x) {} };
-    } catch (e) {}
-    // some screens (car head units, some networks) send fine but never receive the live stream:
-    // our own «hello» must come back within 8 s, otherwise we fetch the channel every few seconds
-    clearInterval(this._hb); clearInterval(this._pl); this.poll = false; this.seen = this.seen || {};
-    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 600000);   // every 10 min: messages are limited
-    // fetching costs requests (ntfy allows about one per 5 s), so it is the last resort and slow
-    this._pl = setInterval(() => { if ((this.poll && !(this.ws && this.ws.readyState === 1)) || !this.online) this.pull(); }, 12000);
-    setTimeout(() => this.pull(), 1500);
+    this.seen = this.seen || {}; this.wsFails = 0; this.useSse = false;
+    this.connect();
+    clearInterval(this._hb); clearInterval(this._pl);
+    this._hb = setInterval(() => { this.hello('hello'); this.prune(); }, 120000);
+    // last resort when neither live connection delivers: read the channel's recent history
+    this._pl = setInterval(() => { if (this.poll) this.pull(); }, 8000);
     this.syncUI();
+  },
+  connect() {
+    const tp = this.topic(); if (!tp || !S.settings.radioOn) return;
+    if (this.useSse || !window.WebSocket) return this.connectSse();
+    let ws;
+    try { ws = new WebSocket(this.ABLY_WS + '/?key=' + encodeURIComponent(this.akey()) + '&format=json&v=1.2&echo=true&heartbeats=true'); } catch (e) { return this.connectSse(); }
+    this.ws = ws; this.wsTp = tp;
+    ws.onmessage = e => {
+      let p; try { p = JSON.parse(e.data); } catch (x) { return; }
+      if (p.action === 4) ws.send(JSON.stringify({ action: 10, channel: tp }));                       // connected → attach
+      else if (p.action === 11) { this.online = true; this.wsFails = 0; this.syncUI(); this.hello('hello'); }  // attached
+      else if (p.action === 15 && p.messages) p.messages.forEach((m, i) => { m.__i = i; this.fromAbly(m, true, p); });      // messages
+      else if (p.action === 9 || p.action === 6) { try { ws.close(); } catch (x) {} }
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null; this.online = false; this.syncUI();
+      if (++this.wsFails >= 3) this.useSse = true;                                                     // this screen can't keep a WebSocket
+      if (S.settings.radioOn && this.topic() === tp) setTimeout(() => { if (!this.ws && !this.es && S.settings.radioOn) this.connect(); }, 3000);
+    };
+  },
+  connectSse() {
+    const tp = this.topic(); if (!tp) return;
+    try {
+      const es = new EventSource(this.ABLY_SSE + '?v=1.2&key=' + encodeURIComponent(this.akey()) + '&channels=' + encodeURIComponent(tp));
+      this.es = es;
+      es.onopen = () => { this.online = true; this.syncUI(); this.hello('hello'); };
+      es.onerror = () => { this.online = false; this.syncUI(); };
+      es.onmessage = e => { try { const m = JSON.parse(e.data); (m.messages || [m]).forEach(x => this.fromAbly(x, true)); } catch (x) {} };
+    } catch (e) { this.poll = true; }
+  },
+  /** Ably message → the channel's message shape (signals, voice pieces, voice notes). */
+  fromAbly(m, live, env) {
+    if (!m) return;
+    const id = m.id || (env && env.id ? env.id + ':' + (m.__i || 0) : null);
+    const time = (m.timestamp || (env && env.timestamp) || Date.now()) / 1000;
+    let data = m.data; if (typeof data !== 'string') { try { data = JSON.stringify(data); } catch (e) { return; } }
+    const base = { id, time, event: 'message', _live: live ? undefined : false };
+    if (m.name === 'sig') return this.rx(Object.assign(base, { title: 'dkrsig', message: data }));
+    let o; try { o = JSON.parse(data); } catch (e) { return; }
+    if (m.name === 'clip' && o.m && o.a) {
+      if (o.m.dev === this.me()) return;
+      const url = URL.createObjectURL(new Blob([this.wav([this.muDec(o.a)], o.r || 10000, o.r || 10000)], { type: 'audio/wav' }));
+      return this.rx(Object.assign(base, { title: encodeURIComponent(JSON.stringify(o.m)), attachment: { url } }));
+    }
+    if (m.name === 'vn' && o.m && o.a) {                                    // a voice note arrives in parts
+      if (o.m.dev === this.me()) return;
+      const vp = this.vparts || (this.vparts = {}); const k = o.m.id;
+      const e = vp[k] || (vp[k] = { parts: [], got: 0, t: Date.now() });
+      if (e.parts[o.m.i]) return; e.parts[o.m.i] = o.a; e.got++;
+      if (e.got < o.m.of) return;
+      delete vp[k];
+      const url = URL.createObjectURL(new Blob([this.wav(e.parts.map(a => this.muDec(a)), o.r || 10000, o.r || 10000)], { type: 'audio/wav' }));
+      const meta = { k: 'dkr3', n: o.m.n, dev: o.m.dev, d: o.m.d };
+      return this.rx(Object.assign(base, { id: 'vn' + k, title: encodeURIComponent(JSON.stringify(meta)), attachment: { url } }));
+    }
+  },
+  async pub(name, data) {
+    const tp = this.topic(); if (!tp) return { ok: false, status: 0 };
+    try {
+      const r = await fetch(this.ABLY_REST + '/channels/' + encodeURIComponent(tp) + '/messages', {
+        method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, data })
+      });
+      return { ok: r.ok, status: r.status };
+    } catch (e) { return { ok: false, status: 0, err: (e && e.message) || 'network' }; }
+  },
+  /* µ-law (telephone) audio: 1 byte per sample, so 4 s of speech fits in one message */
+  muEnc(bufs, rate, out) {
+    let n = 0; bufs.forEach(b => { n += b.length; });
+    const all = new Float32Array(n); let o = 0; bufs.forEach(b => { all.set(b, o); o += b.length; });
+    const k = rate / out, m = Math.floor(n / k), u = new Uint8Array(m);
+    for (let i = 0; i < m; i++) {
+      const a = Math.floor(i * k), b = Math.min(n, Math.floor((i + 1) * k)); let sum = 0;
+      for (let j = a; j < b; j++) sum += all[j];
+      let v = Math.max(-1, Math.min(1, (sum / Math.max(1, b - a)) * 1.6)) * 32767 | 0;
+      const sign = v < 0 ? 0x80 : 0; if (v < 0) v = -v; if (v > 32635) v = 32635; v += 0x84;
+      let ex = 7; for (let mk = 0x4000; (v & mk) === 0 && ex > 0; ex--, mk >>= 1) {}
+      u[i] = ~(sign | (ex << 4) | ((v >> (ex + 3)) & 0x0f)) & 0xff;
+    }
+    let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+    return btoa(s);
+  },
+  muDec(b64) {
+    const s = atob(b64), f = new Float32Array(s.length);
+    for (let i = 0; i < s.length; i++) {
+      const u = ~s.charCodeAt(i) & 0xff, ex = (u >> 4) & 7;
+      let v = ((((u & 0x0f) << 3) + 0x84) << ex) - 0x84;
+      f[i] = ((u & 0x80) ? -v : v) / 32768 / 1.6;          // wav() adds the 1.6 gain back
+    }
+    return f;
   },
   /** Ask for the microphone (needs a tap on iPhone) and hand it to every open connection. */
   async getMic() {
@@ -981,7 +1068,8 @@ const Radio = {
 
   stop() {
     if (this.es) { try { this.es.close(); } catch (e) {} } this.es = null; this.online = false;
-    if (this.ws) { try { this.ws.close(); } catch (e) {} } this.ws = null;
+    const w = this.ws; this.ws = null; if (w) { try { w.close(); } catch (e) {} }
+    this.poll = false;
     clearInterval(this._hb); clearInterval(this._pl);
     Object.keys(this.pcs).forEach(k => this.drop(k));
     if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
@@ -989,7 +1077,7 @@ const Radio = {
   async sig(obj) {
     const tp = this.topic(); if (!tp) return;
     obj.k = 'dkr2'; obj.from = this.me();
-    try { const r = await fetch(this.HOST + encodeURIComponent(tp) + '?title=dkrsig', { method: 'POST', body: JSON.stringify(obj) }); return r.ok; } catch (e) { return false; }
+    return (await this.pub('sig', JSON.stringify(obj))).ok;
   },
   // every message, from the live stream or a fetch, goes through here once
   rx(m) {
@@ -999,37 +1087,27 @@ const Radio = {
     const ks = Object.keys(this.seen); if (ks.length > 400) ks.slice(0, 200).forEach(k => delete this.seen[k]);
     this.onMsg(m);
   },
-  /** Second way to listen (one connection, no request cost) when the live stream doesn't arrive. */
-  openWs() {
-    const tp = this.topic(); if (!tp || !window.WebSocket) return;
-    if (this.ws && this.ws.readyState <= 1 && this.wsTp === tp) return;
-    try { if (this.ws) this.ws.close(); } catch (e) {}
-    try {
-      const ws = new WebSocket(this.HOST.replace(/^http/, 'ws') + encodeURIComponent(tp) + '/ws');
-      this.ws = ws; this.wsTp = tp;
-      ws.onopen = () => { this.online = true; this.syncUI(); };
-      ws.onmessage = e => { try { this.rx(JSON.parse(e.data)); } catch (x) {} };
-      ws.onclose = () => { if (this.ws === ws) this.ws = null; };
-    } catch (e) {}
-  },
+  /** Read the channel's recent messages (missed chat, or when no live connection works). */
   async pull(since) {
     const tp = this.topic(); if (!tp || !S.settings.radioOn || this._pulling) return;
     this._pulling = true;
     try {
-      const r = await fetch(this.HOST + encodeURIComponent(tp) + '/json?poll=1&since=' + (since || this.since || '45s'), { cache: 'no-store' });
-      const t = await r.text();
-      t.split('\n').forEach(l => { if (l.trim()) { try { const m = JSON.parse(l); m._live = false; this.rx(m); } catch (e) {} } });
-      if (r.ok && !this.online) { this.online = true; this.syncUI(); }
+      let start = Date.now() - 60000;
+      if (typeof since === 'string' && /h$/.test(since)) start = Date.now() - parseFloat(since) * 3600e3;
+      else if (this.lastPull) start = this.lastPull - 2000;
+      const r = await fetch(this.ABLY_REST + '/channels/' + encodeURIComponent(tp) + '/messages?direction=forwards&limit=100&start=' + Math.round(start),
+        { headers: { Authorization: 'Basic ' + btoa(this.akey()) }, cache: 'no-store' });
+      if (r.ok) { if (!since) this.lastPull = Date.now(); (await r.json()).forEach(m => this.fromAbly(m, false)); }
     } catch (e) {}
     this._pulling = false;
   },
   hello(kind) {
     const p = S.pos; const sent = Date.now();
-    if (kind === 'hello') setTimeout(() => { if (!(this.echo > sent)) { this.openWs(); if (!this.poll) { this.poll = true; this.pull(); } } else this.poll = false; }, 8000);
+    if (kind === 'hello') setTimeout(() => { if (!(this.echo > sent)) { if (!this.poll) { this.poll = true; this.lastPull = sent - 5000; this.pull(); } } else this.poll = false; }, 8000);
     this.sig({ t: kind, n: this.name(), lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
   },
   prune() {
-    const cut = Date.now() - 1500000;
+    const cut = Date.now() - 400000;
     Object.keys(this.members).forEach(k => { if (this.members[k].seen < cut) { delete this.members[k]; this.drop(k); } });
     this.syncUI();
   },
@@ -1255,17 +1333,13 @@ const Radio = {
     if (r.s === 0 && sec < 0.4) return;                    // a press too short to say anything
     const p = S.pos, meta = { k: 'dkr1', n: this.name(), dev: this.me(), tx: r.tx, s: r.s++, last: last ? 1 : 0, d: Math.round(sec * 10) / 10 };
     if (p) { meta.lat = +p.lat.toFixed(5); meta.lon = +p.lon.toFixed(5); }
-    const body = new Blob([this.wav(bufs, r.rate, 12000)]);
-    const url = this.HOST + encodeURIComponent(this.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('📻 ' + meta.n);
+    const a = this.muEnc(bufs, r.rate, 10000);
     this._chain = (this._chain || Promise.resolve()).then(async () => {
       let why = '';
       for (let i = 0; i < 3; i++) {
-        try {
-          const res = await fetch(url, { method: 'PUT', body });
-          if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; }
-          why = 'HTTP ' + res.status;
-          if (res.status === 429) { UI.toast('⚠️ خادم الإرسال المجاني وصل حدّه اليومي (250 رسالة لكل إنترنت) — يعود تلقائياً خلال ساعات', 7000); return; }
-        } catch (e) { why = (e && e.message) || 'network'; }
+        const res = await this.pub('clip', JSON.stringify({ m: meta, r: 10000, a }));
+        if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; }
+        why = res.status ? 'HTTP ' + res.status : (res.err || 'network');
         await new Promise(r2 => setTimeout(r2, 1500 * (i + 1)));
       }
       UI.toast('⚠️ تعذّر إرسال جزء من كلامك (' + why + ')', 5000);
@@ -1341,7 +1415,7 @@ const Radio = {
     document.body.classList.toggle('radio-fab', S.settings.radioFab !== false);
     document.body.classList.toggle('radio-talk', !!this.talking);
     document.body.classList.toggle('radio-rx', !!this.talker);
-    const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 1500000).length, lv = this.live().length;
+    const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 400000).length, lv = this.live().length;
     const st = $('#radio-state');
     if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? '⏳ يتصل…' : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
     const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
@@ -1354,7 +1428,7 @@ const Radio = {
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     const lk = $('#radio-links');
     if (lk) {
-      const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 1500000).map(k => {
+      const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).map(k => {
         const x = this.pcs[k], nm = escapeHtml(this.members[k].n || '؟');
         const cs = x ? (x.pc.connectionState || x.pc.iceConnectionState) : '';
         const ok = x && (cs === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed');
@@ -1505,14 +1579,21 @@ const Chat = {
     const sec = Math.round((Date.now() - r.t0) / 100) / 10;
     if (sec < 0.6) { UI.toast('اضغط مطولاً على 🎤 وتكلّم'); return; }
     const blob = new Blob([Radio.wav(r.bufs, r.rate, 12000)]);
-    const meta = { k: 'dkr3', n: Radio.name(), dev: Radio.me(), d: sec };
     const local = URL.createObjectURL(blob);
-    this.add({ me: true, n: meta.n, voice: local, d: sec, at: Date.now() });
-    try {
-      const url = Radio.HOST + encodeURIComponent(Radio.topic()) + '?filename=v.wav&title=' + encodeURIComponent(encodeURIComponent(JSON.stringify(meta))) + '&message=' + encodeURIComponent('🎤 ' + meta.n);
-      const res = await fetch(url, { method: 'PUT', body: blob });
-      UI.toast(res.ok ? '🎤 أُرسلت' : '⚠️ لم تُرسل الرسالة الصوتية (HTTP ' + res.status + ')', 2500);
-    } catch (e) { UI.toast('⚠️ لم تُرسل الرسالة الصوتية — تحقق من الإنترنت', 3000); }
+    this.add({ me: true, n: Radio.name(), voice: local, d: sec, at: Date.now() });
+    // send in parts of ≤4 s (each message holds at most 64 KB)
+    const per = Math.floor(r.rate * 4), all = []; let cur = [], cn = 0;
+    r.bufs.forEach(b => { cur.push(b); cn += b.length; if (cn >= per) { all.push(cur); cur = []; cn = 0; } });
+    if (cur.length) all.push(cur);
+    const id = Math.random().toString(36).slice(2, 10);
+    let ok = true, why = '';
+    for (let i = 0; i < all.length; i++) {
+      const m = { n: Radio.name(), dev: Radio.me(), d: sec, id, i, of: all.length };
+      let res;
+      for (let t = 0; t < 3; t++) { res = await Radio.pub('vn', JSON.stringify({ m, r: 10000, a: Radio.muEnc(all[i], r.rate, 10000) })); if (res.ok) break; await new Promise(z => setTimeout(z, 1200)); }
+      if (!res.ok) { ok = false; why = res.status ? 'HTTP ' + res.status : (res.err || ''); break; }
+    }
+    UI.toast(ok ? '🎤 أُرسلت' : '⚠️ لم تُرسل الرسالة الصوتية (' + why + ')', 2500);
   },
   play(u, btn) {
     const a = this.au || (this.au = new Audio());
@@ -1520,7 +1601,7 @@ const Chat = {
     if (!a.paused && this.btn === btn) { a.pause(); btn.classList.remove('on'); return; }
     this.btn = btn; btn.classList.add('on');
     a.onended = a.onerror = () => btn.classList.remove('on');
-    a.src = u; const pr = a.play(); if (pr && pr.catch) pr.catch(() => { btn.classList.remove('on'); UI.toast('تعذّر تشغيلها — ربما انتهت صلاحيتها (تبقى نحو 3 ساعات)'); });
+    a.src = u; const pr = a.play(); if (pr && pr.catch) pr.catch(() => { btn.classList.remove('on'); UI.toast('تعذّر تشغيلها — الرسائل الصوتية تبقى حتى إغلاق التطبيق'); });
   }
 };
 
