@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.19.2';
+const APP_VERSION = '3.20.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1051,6 +1051,7 @@ const Radio = {
     }
     return f;
   },
+  sndBusy() { try { this.seq([[300, 120, 60], [300, 120]]); } catch (e) {} },
   /** Ask for the microphone (needs a tap on iPhone) and hand it to every open connection. */
   async getMic() {
     if (this.stream) return true;
@@ -1169,6 +1170,7 @@ const Radio = {
         if (m.attachment) { try { d = JSON.parse(await (await fetch(m.attachment.url)).text()); } catch (x) {} }
       }
       if (d && d.from === this.me() && d.t === 'hello' && m._live !== false) this.echo = Date.now();
+      if (d && d.from === this.me() && d.t === 'talk' && d.on && d.tx === this.txId) this.myTalkAt = (m.time || 0) * 1000 || Date.now();
       const age = m.time ? Date.now() - m.time * 1000 : 0;          // fetched history: only chat is replayed
       if (d && d.k === 'dkr2' && d.t === 'chat') { if (d.from !== this.me()) Chat.add(Object.assign({ id: m.id, at: (m.time || 0) * 1000 || Date.now() }, d), age < 120000); return; }
       if (age > 600000) return;
@@ -1188,6 +1190,7 @@ const Radio = {
       else if (d.t === 'answer') { const x = this.pcs[d.from]; if (x && x.pc.signalingState === 'have-local-offer') { try { await x.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); this.flushCands(x); } catch (e) {} } }
       else if (d.t === 'cand') { const x = this.pcs[d.from]; if (x && d.c) { (x.rc = x.rc || []).push(d.c); this.flushCands(x); } }
       else if (d.t === 'bye') this.drop(d.from);
+      else if (d.t === 'talk') this.floorMsg(d, who, (m.time || 0) * 1000 || Date.now());
       else if (d.t === 'sos') SOSRx.show(d, who.n || d.n);
       else if (d.t === 'sosoff') SOSRx.off(d.from, who.n || d.n);
       this.syncUI();
@@ -1202,6 +1205,8 @@ const Radio = {
       if (x && this.live().includes(x)) return;                              // already heard it live
       if (meta.lat != null) { this.peers[meta.dev] = { n: meta.n, lat: meta.lat, lon: meta.lon, t: Date.now() }; this.drawPeers(); }
       this.q.push({ n: meta.n || '؟', url: m.attachment.url, s: meta.s || 0, last: meta.last !== 0 }); this.next();
+      if (meta.last) { if (this.floor && this.floor.from === meta.dev) this.floor.until = Date.now() + 2500; }
+      else this.setFloor(meta.dev, meta.n, 0);
     }
   },
 
@@ -1323,9 +1328,41 @@ const Radio = {
   ctl(obj) { this.live().forEach(x => { try { if (x.dc && x.dc.readyState === 'open') x.dc.send(JSON.stringify(obj)); } catch (e) {} }); },
 
   /* ---------- talking ---------- */
+  /* ---- One talks at a time (like a real radio): whoever started first keeps the channel;
+   *  the others see «هشام يتحدث» and their button stays locked until he lets go. ---- */
+  setFloor(from, n, at) {
+    const f = this.floor;
+    if (!f || f.from !== from) this.floor = { from, n: n || '؟', at: at || Date.now(), until: Date.now() + 9000 };
+    else { f.until = Date.now() + 9000; if (n) f.n = n; }
+    clearTimeout(this._fl); this._fl = setTimeout(() => this.syncFloor(), 9100);
+    this.syncFloor();
+  },
+  floorMsg(d, who, at) {
+    if (d.on) {
+      this.setFloor(d.from, who.n || d.n, at);
+      // both pressed at once: the one the server heard first keeps it
+      if (this.talking && this.myTalkAt && at < this.myTalkAt) { this.up(true); UI.toast('🔴 ' + (who.n || d.n || '') + ' بدأ قبلك — القناة له الآن', 3000); }
+    } else if (this.floor && this.floor.from === d.from) { this.floor.until = Date.now() + (this.playing || this.q.length ? 6000 : 400); clearTimeout(this._fl); this._fl = setTimeout(() => this.syncFloor(), 6100); }
+    this.syncFloor();
+  },
+  busy() {                                                          // someone else has the channel
+    const f = this.floor;
+    if (f && f.until < Date.now() && !(this.playing && this.talker === f.n) && !this.q.length) this.floor = null;
+    return this.floor && this.floor.from !== this.me() ? this.floor : null;
+  },
+  syncFloor() {
+    const f = this.busy(), on = !!(S.settings.radioOn && this.topic());
+    const b = $('#ptt-talker');
+    if (b) { const who = f ? f.n : (this.playing ? this.talker : null); b.textContent = who ? '🎙️ ' + who + ' يتحدث…' : ''; b.hidden = !on || !who; }
+    $$('.ptt').forEach(x => x.classList.toggle('locked', !!f && !this.talking));
+    const now = Date.now(), n = on ? Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).length + 1 : 0;
+    $$('.ptt-count').forEach(c => { c.textContent = n; c.hidden = !on; });
+  },
   async down() {
     if (this.talking) return;
     if (!this.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
+    const f = this.busy();
+    if (f) { this.sndBusy(); UI.toast('🔴 ' + f.n + ' يتحدث الآن — انتظر حتى ينتهي', 2000); return; }
     this.userTap = true; this.kick();
     const hadPermission = this.micOk;
     if (!this.stream) {
@@ -1341,6 +1378,9 @@ const Radio = {
     this.focus('talk');                                   // car: everything else on the speakers pauses
     Push.send('📻 ' + this.name(), 'يتكلم على التردد ' + (S.settings.radioFreq || '') + ' — افتح التطبيق لتسمعه', 'talk');
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
+    this.txId = Math.random().toString(36).slice(2, 8); this.myTalkAt = 0;
+    this.sig({ t: 'talk', on: 1, n: this.name(), tx: this.txId });        // the others' buttons lock at once
+    this.syncFloor();
     this.stream.getAudioTracks().forEach(t => { t.enabled = true; });          // live to everyone connected
     const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
     // what you say is recorded only while you press, and sent in pieces every 4 s so the others hear you
@@ -1349,12 +1389,14 @@ const Radio = {
     this._max = setTimeout(() => this.up(), 60000);
     this.syncUI();
   },
-  async up() {
+  async up(yielded) {
     if (!this.talking) return;
     this.talking = false; clearTimeout(this._max);
     this.ctl({ talk: 0 });
-    this.sndRoger();
-    this.syncUI();
+    this.sig({ t: 'talk', on: 0, n: this.name(), tx: this.txId });
+    if (yielded) { clearInterval(this._segT); const r = this.rec; this.rec = null; try { r && (r.src.disconnect(), r.pr.disconnect()); } catch (e) {} }
+    else this.sndRoger();
+    this.syncUI(); this.syncFloor();
     this.recStop();                                       // the last piece is taken first…
     this.focus(this.playing || this.q.length ? 'duck' : 'off');
     this.releaseMic();                                    // …then the mic closes completely (no indicator)
@@ -1484,6 +1526,7 @@ const Radio = {
     $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     try { Push.sync(); } catch (e) {}
+    try { this.syncFloor(); } catch (e) {}
     const lk = $('#radio-links');
     if (lk) {
       const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).map(k => {

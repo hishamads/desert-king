@@ -1038,3 +1038,11 @@ body.chat-rec .chat-mic{background:#d93025;color:#fff;transform:scale(1.15)}
 .srch-gsep::before,.srch-gsep::after{content:'';flex:1;height:1px;background:var(--line,#ddd)}
 .srch-gsep span{padding:0 8px}
 .srch-gby{text-align:left;direction:ltr;font-size:11px;color:#5f6368;margin:4px 8px}
+
+.ptt-fab{position:relative}
+.ptt-count{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#fff;color:#1a73e8;font:700 13px/22px system-ui,sans-serif;font-style:normal;box-shadow:0 1px 4px rgba(0,0,0,.35);text-align:center;pointer-events:none}
+.ptt-count[hidden]{display:none}
+.ptt.locked{background:#9aa0a6!important;filter:grayscale(.6)}
+.ptt-talker{position:absolute;top:calc(var(--sat,0px) + 132px);left:50%;transform:translateX(-50%);z-index:1150;background:#d93025;color:#fff;border-radius:20px;padding:8px 16px;font-weight:700;box-shadow:0 2px 10px rgba(0,0,0,.3);white-space:nowrap;animation:sosb 1.2s infinite;pointer-events:none}
+.ptt-talker[hidden]{display:none}
+body.guiding .ptt-talker{top:auto;bottom:calc(var(--sab,0px) + 120px)}
