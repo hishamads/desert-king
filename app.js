@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.15.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -927,9 +927,12 @@ const Radio = {
     ws.onmessage = e => {
       let p; try { p = JSON.parse(e.data); } catch (x) { return; }
       if (p.action === 4) ws.send(JSON.stringify({ action: 10, channel: tp }));                       // connected → attach
-      else if (p.action === 11) { this.online = true; this.wsFails = 0; this.syncUI(); this.hello('hello'); }  // attached
+      else if (p.action === 11) { this.online = true; this.wsFails = 0; this.lastErr = ''; this.syncUI(); this.hello('hello'); }  // attached
       else if (p.action === 15 && p.messages) p.messages.forEach((m, i) => { m.__i = i; this.fromAbly(m, true, p); });      // messages
-      else if (p.action === 9 || p.action === 6) { try { ws.close(); } catch (x) {} }
+      else if (p.action === 9 || p.action === 6 || p.action === 13) {
+        if (p.error) { this.lastErr = p.error.code + ' ' + p.error.message; this.syncUI(); }
+        try { ws.close(); } catch (x) {}
+      }
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
@@ -981,7 +984,9 @@ const Radio = {
         method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, data })
       });
-      return { ok: r.ok, status: r.status };
+      let err = '';
+      if (!r.ok) { try { const j = await r.json(); err = j && j.error ? (j.error.code + ' ' + j.error.message) : ''; } catch (x) {} this.lastErr = err; }
+      return { ok: r.ok, status: r.status, err };
     } catch (e) { return { ok: false, status: 0, err: (e && e.message) || 'network' }; }
   },
   /* µ-law (telephone) audio: 1 byte per sample, so 4 s of speech fits in one message */
@@ -1339,7 +1344,8 @@ const Radio = {
       for (let i = 0; i < 3; i++) {
         const res = await this.pub('clip', JSON.stringify({ m: meta, r: 10000, a }));
         if (res.ok) { if (last) UI.toast('📻 أُرسل', 1200); return; }
-        why = res.status ? 'HTTP ' + res.status : (res.err || 'network');
+        why = (res.status ? 'HTTP ' + res.status + ' ' : '') + (res.err || '');
+        if (res.status === 401 || res.status === 403) break;
         await new Promise(r2 => setTimeout(r2, 1500 * (i + 1)));
       }
       UI.toast('⚠️ تعذّر إرسال جزء من كلامك (' + why + ')', 5000);
@@ -1417,7 +1423,7 @@ const Radio = {
     document.body.classList.toggle('radio-rx', !!this.talker);
     const n = Object.keys(this.members).filter(k => this.members[k].seen > Date.now() - 400000).length, lv = this.live().length;
     const st = $('#radio-state');
-    if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? '⏳ يتصل…' : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
+    if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? (this.lastErr ? '⚠️ ' + this.lastErr : '⏳ يتصل…') : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
     const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
     const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
