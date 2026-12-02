@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.14.0';
+const APP_VERSION = '3.14.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -5083,6 +5083,7 @@ const MapView = {
     Radar.draw();
     if (!this.map) return;
     this.regionLayer.clearLayers();
+    if (!S.settings.showRegions) return;                  // hidden unless chosen in settings
     for (const r of S.regions) {
       L.rectangle([[r.b.s, r.b.w], [r.b.n, r.b.e]], {
         color: '#10b981', weight: 1.5, dashArray: '6 6', fill: false, interactive: false
@@ -7657,6 +7658,7 @@ function syncSettingsForm() {
   $('#set-driveview').checked = S.settings.driveView !== false;
   $('#set-navtilt').checked = S.settings.navTilt !== false;
   $('#set-landmarks').checked = S.settings.landmarks !== false;
+  $('#set-showregions').checked = !!S.settings.showRegions;
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
@@ -8109,6 +8111,7 @@ function bindUI() {
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#radio-fab-t').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); syncSettingsForm(); Radio.syncUI(); });
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
+  $('#set-showregions').addEventListener('change', e => { S.settings.showRegions = e.target.checked; saveSettings(); MapView.renderRegions(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
   ['freq', 'name', 'pin', 'turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
