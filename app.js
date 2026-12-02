@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.15.1';
+const APP_VERSION = '3.15.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -880,7 +880,7 @@ const Radio = {
   // the channel runs on Ably (6 million messages a month on the owner's free account; key limited
   // to publish / subscribe / history). Voice goes as 4-second pieces of µ-law audio (≈53 KB each).
   ABLY_REST: 'https://rest.ably.io', ABLY_WS: 'wss://realtime.ably.io', ABLY_SSE: 'https://realtime.ably.io/sse',
-  akey() { return atob('SXBvRjk4VmNGSWRmMGNUSUJpZ1lZOUJEU2dKMkpvbHZqclBKOGtHVDNqLTp3OGd5QU8uQXprcHE5').split('').reverse().join(''); },
+  akey() { return atob('NENNeFRHOU95b000UlZpMHpZN01JbzlMT01OVVRaMEtPdjVuXzNETmZpQjpRcXFBTFcuQXprcHE5').split('').reverse().join(''); },
   // STUN finds a direct path; when a phone hotspot or mobile network blocks that, the free
   // public «Open Relay» TURN servers pass the (encrypted) audio along — nothing is stored.
   // exactly the servers of the version that worked live (the public relay added later was dead and only slowed things)
