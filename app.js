@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.20.4';
+const APP_VERSION = '3.20.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -914,9 +914,12 @@ const Radio = {
   live() { return Object.values(this.pcs).filter(x => x.pc.connectionState === 'connected' || x.pc.iceConnectionState === 'connected' || x.pc.iceConnectionState === 'completed'); },
 
   /* ---------- channel (presence + signalling over ntfy) ---------- */
+  warm() {
+    try { const AC = window.AudioContext || window.webkitAudioContext; if (!this.ac) this.ac = new AC(); if (this.ac.state === 'suspended') this.ac.resume(); } catch (e) {}
+  },
   async start() {
     this.stop();
-    if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => this.kick(), true)); }
+    if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => { this.kick(); this.warm(); }, true)); }
     const tp = this.topic();
     this.bg(!!(S.settings.radioOn && tp));
     this.route('playback');
@@ -1361,6 +1364,7 @@ const Radio = {
   },
   async down() {
     if (this.talking) return;
+    clearTimeout(this._rel);
     if (!this.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
     const f = this.busy();
     if (f) { this.sndBusy(); UI.toast('🔴 ' + f.n + ' يتحدث الآن — انتظر حتى ينتهي', 2000); return; }
@@ -1400,7 +1404,8 @@ const Radio = {
     this.syncUI(); this.syncFloor();
     this.recStop();                                       // the last piece is taken first…
     this.focus(this.playing || this.q.length ? 'duck' : 'off');
-    this.releaseMic();                                    // …then the mic closes completely (no indicator)
+    clearTimeout(this._rel); this._rel = setTimeout(() => { if (!this.talking) this.releaseMic(); }, /iP(hone|ad|od)/.test(navigator.userAgent) ? 0 : 8000);   // iPhone: at once, so replies stay on the loudspeaker   // …the mic closes 8 s later (a quick reply starts instantly)
+    if (this.stream) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
   },
   recStart() {
     this.rec = null; clearInterval(this._segT);
