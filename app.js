@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.20.2';
+const APP_VERSION = '3.20.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1355,6 +1355,7 @@ const Radio = {
     const b = $('#ptt-talker');
     if (b) { const who = f ? f.n : (this.playing ? this.talker : null); b.textContent = who ? '🎙️ ' + who + ' يتحدث…' : ''; b.hidden = !on || !who; }
     $$('.ptt').forEach(x => x.classList.toggle('locked', !!f && !this.talking));
+    $$('.ptt-fab').forEach(x => x.classList.toggle('online', !!(on && this.online)));   // green glow = connected to the frequency
     const now = Date.now(), n = on ? Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).length + 1 : 0;
     $$('.ptt-count').forEach(c => { c.textContent = n; c.hidden = !on; });
   },
