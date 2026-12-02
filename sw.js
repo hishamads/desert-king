@@ -16,7 +16,7 @@
  * app.js, otherwise installed devices keep serving the old cached files.
  * ===================================================================== */
 
-const VERSION = 'v3.16.1';
+const VERSION = 'v3.17.0';
 const SHELL_CACHE = `desertnav-shell-${VERSION}`; // replaced on each release
 const CDN_CACHE = 'desertnav-cdn-v1';             // Leaflet (rarely changes)
 const TILE_CACHE = 'desertnav-tiles-v1';          // map tiles — NEVER auto-deleted on update
@@ -194,6 +194,27 @@ async function tileStrategy(url) {
     return Response.error();
   }
 }
+
+/* 🔔 Radio / chat notifications (Ably push). When the app is open in front, the notification
+ * is shown and closed at once (phones require every push to show one). */
+self.addEventListener('push', event => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { try { d = { notification: { title: event.data.text() } }; } catch (x) {} }
+  const n = d.notification || d || {};
+  const title = n.title || 'ملاحة ملك الصحراء', body = n.body || '';
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    const front = cs.some(c => c.visibilityState === 'visible');
+    return self.registration.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'radio', renotify: !front, silent: front })
+      .then(() => { if (front) return self.registration.getNotifications({ tag: 'radio' }).then(l => l.forEach(x => x.close())); });
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) { if ('focus' in c) return c.focus(); }
+    return self.clients.openWindow('./');
+  }));
+});
 
 /* Allow the page to ask a waiting SW to take over immediately. */
 self.addEventListener('message', event => {

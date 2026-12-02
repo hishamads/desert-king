@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.16.1';
+const APP_VERSION = '3.17.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 
@@ -993,11 +993,11 @@ const Radio = {
       return this.rx(Object.assign(base, { id: 'vn' + k, title: encodeURIComponent(JSON.stringify(meta)), attachment: { url } }));
     }
   },
-  async pub(name, data) {
-    const tp = this.topic(); if (!tp) return { ok: false, status: 0 };
+  async pub(name, data, extras, channel) {
+    const tp = channel || this.topic(); if (!tp) return { ok: false, status: 0 };
     // on the open connection (already identified) when there is one — answered by ACK / NACK
     const ws = this.ws;
-    if (ws && ws.readyState === 1 && this.online) {
+    if (!channel && ws && ws.readyState === 1 && this.online) {
       const serial = this.msgSerial = (this.msgSerial || 0) + 1;
       const res = await new Promise(done => {
         (this.acks = this.acks || {})[serial] = done;
@@ -1009,7 +1009,7 @@ const Radio = {
     try {
       const r = await fetch(this.ABLY_REST + '/channels/' + encodeURIComponent(tp) + '/messages', {
         method: 'POST', headers: { Authorization: 'Basic ' + btoa(this.akey()), 'Content-Type': 'application/json', 'X-Ably-Version': '2', 'X-Ably-ClientId': btoa(this.me()) },
-        body: JSON.stringify({ name, data, clientId: this.me() })
+        body: JSON.stringify(Object.assign({ name, data, clientId: this.me() }, extras ? { extras } : {}))
       });
       let err = '';
       if (!r.ok) { try { const j = await r.json(); err = j && j.error ? (j.error.code + ' ' + j.error.message) : ''; } catch (x) {} this.lastErr = err; }
@@ -1322,6 +1322,7 @@ const Radio = {
     }
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
     this.focus('talk');                                   // car: everything else on the speakers pauses
+    Push.send('📻 ' + this.name(), 'يتكلم على التردد ' + (S.settings.radioFreq || '') + ' — افتح التطبيق لتسمعه', 'talk');
     this.talking = true; this.t0 = Date.now(); this.sndTalk();
     this.stream.getAudioTracks().forEach(t => { t.enabled = true; });          // live to everyone connected
     const p = S.pos; this.ctl({ talk: 1, lat: p ? +p.lat.toFixed(5) : null, lon: p ? +p.lon.toFixed(5) : null });
@@ -1464,6 +1465,7 @@ const Radio = {
     const ft = $('#radio-fab-t'); if (ft) ft.checked = S.settings.radioFab !== false;
     $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
+    try { Push.sync(); } catch (e) {}
     const lk = $('#radio-links');
     if (lk) {
       const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me() && this.members[k].seen > now - 400000).map(k => {
@@ -1548,6 +1550,81 @@ const SOSRx = {
 };
 
 /* =========================================================================
+ * 🔔 Notifications (iPhone home-screen app and phone browsers): when someone talks or
+ * writes on your frequency while the app is closed or behind another app, a notification
+ * comes through Ably's push service. Tapping it opens the app.
+ * ========================================================================= */
+const Push = {
+  ch(t) { t = t || Radio.topic(); return t ? 'push:' + t : ''; },
+  cur() { try { return localStorage.getItem('pushCh') || ''; } catch (e) { return ''; } },
+  supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; },
+  standalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; },
+  loadSdk() {
+    if (window.Ably && Ably.Realtime) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const sc = document.createElement('script'); sc.src = 'https://cdn.ably.com/lib/ably.min-2.js';
+      sc.onload = res; sc.onerror = () => rej(new Error('تعذّر تحميل مكتبة الإشعارات — تحقق من الإنترنت'));
+      document.head.appendChild(sc);
+    });
+  },
+  async enable() {
+    const ch = this.ch();
+    if (!ch) { UI.toast('اكتب التردد أولاً'); return; }
+    if (!this.supported()) {
+      UI.toast(/iP(hone|ad)/.test(navigator.userAgent) && !this.standalone() ? 'على الآيفون: افتح التطبيق من أيقونته على الشاشة الرئيسية (مشاركة ← إضافة إلى الشاشة الرئيسية) ثم فعّل الإشعارات' : 'هذا المتصفح لا يدعم الإشعارات', 6000);
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm !== 'granted') perm = await Notification.requestPermission();
+    if (perm !== 'granted') { UI.toast('لم يُسمح بالإشعارات — فعّلها من إعدادات الجوال لهذا التطبيق', 5000); return; }
+    this.busy = true; this.sync();
+    let c;
+    try {
+      await this.loadSdk();
+      c = new Ably.Realtime({ key: Radio.akey(), clientId: Radio.me(), pushServiceWorkerUrl: 'sw.js', autoConnect: true });
+      await c.push.activate();
+      const old = this.cur();
+      if (old && old !== ch) { try { await c.channels.get(old).push.unsubscribeDevice(); } catch (e) {} }
+      await c.channels.get(ch).push.subscribeDevice();
+      try { localStorage.setItem('pushCh', ch); } catch (e) {}
+      UI.toast('🔔 فُعّلت الإشعارات على التردد ' + (S.settings.radioFreq || ''), 3500);
+    } catch (e) {
+      const m = (e && (e.code ? e.code + ' ' : '') + (e.message || e)) || '';
+      UI.toast('⚠️ تعذّر تفعيل الإشعارات: ' + m, 8000);
+    }
+    try { if (c) c.close(); } catch (e) {}
+    this.busy = false; this.sync();
+  },
+  async disable() {
+    const old = this.cur(); if (!old) return;
+    this.busy = true; this.sync();
+    try {
+      await this.loadSdk();
+      const c = new Ably.Realtime({ key: Radio.akey(), clientId: Radio.me(), pushServiceWorkerUrl: 'sw.js' });
+      try { await c.channels.get(old).push.unsubscribeDevice(); } catch (e) {}
+      try { c.close(); } catch (e) {}
+    } catch (e) {}
+    try { localStorage.removeItem('pushCh'); } catch (e) {}
+    this.busy = false; this.sync(); UI.toast('🔕 أُوقفت الإشعارات');
+  },
+  /** Tell the others on the frequency (at most once a minute for talking; every chat message). */
+  send(title, body, kind) {
+    if (!Radio.topic()) return;
+    const now = Date.now();
+    if (kind === 'talk') { if (now - (this._last || 0) < 60000) return; this._last = now; }
+    Radio.pub('n', '', { push: { notification: { title, body }, data: { kind: kind || '' } } }, this.ch());
+  },
+  sync() {
+    const b = $('#push-btn'); if (!b) return;
+    b.hidden = !!window.AndroidApp;                         // the car app keeps running instead (notification of its own)
+    const cur = this.cur(), ch = this.ch();
+    b.disabled = !!this.busy;
+    b.textContent = this.busy ? '⏳ جارٍ ضبط الإشعارات…' : cur && cur === ch ? '🔔 الإشعارات مفعّلة — اضغط لإيقافها' : cur ? '🔔 الإشعارات على تردد آخر — اضغط للتحويل لهذا التردد' : '🔔 إشعار عند وصول رسالة والتطبيق مغلق';
+    b.dataset.on = cur && cur === ch ? '1' : '';
+  }
+};
+
+/* =========================================================================
  * 💬 Chat on the frequency — text and voice notes for everyone on the same channel.
  * Kept on this device (last 150); the channel keeps messages ~12 h for those who
  * open the chat later. Voice notes play when you tap them (they don't play by themselves).
@@ -1588,6 +1665,7 @@ const Chat = {
     const inp = $('#chat-in'); const txt = (inp.value || '').trim(); if (!txt) return;
     inp.value = '';
     const msg = { t: 'chat', n: Radio.name(), txt: txt.slice(0, 1000) };
+    Push.send('💬 ' + msg.n, msg.txt.slice(0, 140), 'chat');
     this.add(Object.assign({ me: true, at: Date.now() }, msg));
     const ok = await Radio.sig(msg);
     if (!ok) UI.toast('⚠️ لم تُرسل الرسالة — تحقق من الإنترنت', 3000);
@@ -1632,6 +1710,7 @@ const Chat = {
       if (!res.ok) { ok = false; why = res.status ? 'HTTP ' + res.status : (res.err || ''); break; }
     }
     UI.toast(ok ? '🎤 أُرسلت' : '⚠️ لم تُرسل الرسالة الصوتية (' + why + ')', 2500);
+    if (ok) Push.send('🎤 ' + Radio.name(), 'رسالة صوتية ' + sec + ' ث على التردد ' + (S.settings.radioFreq || ''), 'chat');
   },
   play(u, btn) {
     const a = this.au || (this.au = new Audio());
@@ -7996,6 +8075,7 @@ const Actions = {
   'sos-active'() { SOS.manage(); },
   'sosrx-clear'() { SOSRx.clear(); },
   'chat-open'() { Chat.open(); },
+  'push-toggle'(el) { if (el.dataset.on) Push.disable(); else Push.enable(); },
   'chat-send'() { Chat.send(); },
   'chat-play'(el) { Chat.play(el.dataset.u, el); },
   'sosrx-go'() { SOSRx.go(); },
