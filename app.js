@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.18.2';
+const APP_VERSION = '3.19.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Google Places key (owner's Google Cloud project, limited to this site and to Places API (New))
@@ -7068,6 +7068,7 @@ const Search = {
     [/مخبز|مخابز|bakery/i, ['shop=bakery'], '🥖', 'مخبز'],
     [/ورشه|ورشة|بنشر|كفرات|اطارات|إطارات|repair|tyre/i, ['shop~"^(car_repair|tyres)$"'], '🔧', 'ورشة / بنشر'],
     [/مغسله|مغسلة|car ?wash/i, ['amenity=car_wash'], '🚿', 'مغسلة سيارات'],
+    [/سيارات|معرض سيار|معارض|وكاله|وكالة|car ?dealer|showroom/i, ['shop~"^(car|car_parts)$"'], '🚗', 'سيارات'],
     [/حديقه|حديقة|منتزه|park/i, ['leisure=park'], '🌳', 'حديقة'],
     [/مول|مجمع تجاري|mall/i, ['shop~"^(mall|department_store)$"'], '🛍️', 'مركز تسوق'],
     [/حلاق|صالون|barber/i, ['shop=hairdresser'], '💈', 'حلاق'],
@@ -7143,13 +7144,114 @@ const Search = {
         if (seq !== this._seq) return;
         if (res.length) { this.online = res; this.onlineQ = q; this.onlineBusy = false; this.render(); return; }
       }
-      let res = await this.photon(q, here);
-      if (!res || !res.length) res = await this.nominatim(q, here);
+      // several channels at once, each answer shown as it comes, then merged and ranked
+      const res = await this.channels(q, here, cat, part => { if (seq === this._seq) { this.online = part; this.onlineQ = q; this.render(); } });
       if (seq !== this._seq) return;                                     // user kept typing
-      this.online = (res || []).map((x, i) => Object.assign(x, { rank: i }));
+      this.online = res;
       this.onlineQ = q;
     } catch (e) { if (seq === this._seq) this.online = []; }
     if (seq === this._seq) { this.onlineBusy = false; this.render(); }
+  },
+  /* ---- Search channels (OpenStreetMap) ----------------------------------------
+   *  1 Photon with what you typed   2 Photon with likely variants (without «ال/لل»,
+   *  without the kind word)   3 Nominatim   4 Overpass: the core name, spelling-tolerant
+   *  (ا/أ/إ، ه/ة، ي/ى…), in name / Arabic name / English name / brand, around you —
+   *  catches shops the other services miss. Results are merged (same place once),
+   *  then ranked by how well the name matches (typo-tolerant) and how near it is. */
+  variants(q, cat) {
+    const STOP = ['قريب', 'قريبه', 'اقرب', 'حولي', 'بالقرب', 'مني', 'القريب', 'القريبه', 'هنا', 'في', 'near', 'me', 'nearby'];
+    const strip = w => w.length > 4 ? w.replace(/^(وال|بال|كال|فال|لل|ال)/, '') : w;
+    const words = normAr(q).split(' ').filter(Boolean);
+    const isCat = w => cat && cat[0].test(w);
+    const nameW = words.filter(w => !isCat(w) && !STOP.includes(w));
+    const alt = [nameW.join(' '), words.map(strip).join(' '), nameW.map(strip).join(' ')]
+      .map(v => v.trim()).filter((v, i, a) => v && v.length > 1 && v !== normAr(q) && a.indexOf(v) === i);
+    const core = nameW.map(strip).sort((a, b) => b.length - a.length)[0] || '';
+    return { alt, core, nameW };
+  },
+  arRx(w) {                                                    // spelling-tolerant pattern for Overpass
+    const m = { 'ا': '[اأإآ]', 'ه': '[هة]', 'ي': '[يىئ]', 'و': '[وؤ]' };
+    return w.split('').map(c => m[c] || c.replace(/[.*+?^${}()|[\]\\"]/g, '')).join('');
+  },
+  async overName(core, here, cat) {
+    const rx = this.arRx(core), R = 60000, at = `(around:${R},${here.lat.toFixed(4)},${here.lon.toFixed(4)})`;
+    const keys = ['name', 'name:ar', 'name:en', 'brand', 'brand:ar', 'operator'];
+    const query = `[out:json][timeout:9];(${keys.map(k => `nwr["${k}"~"${rx}",i]${at};`).join('')});out center tags 60;`;
+    const ask = async ep => {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
+      try { const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal }); if (!r.ok) throw new Error(); return await r.json(); }
+      finally { clearTimeout(to); }
+    };
+    const eps = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+    let j;
+    try { j = await new Promise((ok, no) => { let n = eps.length; eps.forEach(e => ask(e).then(ok, () => { if (--n === 0) no(); })); }); } catch (e) { return []; }
+    return (j.elements || []).map(e => {
+      const c = e.lat != null ? e : (e.center || {}), t = e.tags || {};
+      const k = Object.keys(t).map(x => KIND_AR[t[x]]).find(Boolean);
+      const name = t['name:ar'] || t.name || t['name:en'] || t.brand || core;
+      const where = [t['addr:district'] || t['addr:suburb'], t['addr:city']].filter(Boolean).join('، ');
+      return { name, en: t['name:en'] && t['name:en'] !== name ? t['name:en'] : '', sub: where, lat: c.lat, lon: c.lon,
+               icon: k ? k[1] : (cat ? cat[2] : '📍'), label: k ? k[0] : (cat ? cat[3] : 'مكان'), type: 'net', via: 'ovp',
+               catHit: !!(cat && cat[1].some(tag => { const m = tag.match(/^(\w+)[=~]"?\^?\(?([^"$)]*)/); return m && t[m[1]] && new RegExp('^(' + m[2] + ')$').test(t[m[1]]); })),
+               d: haversine(here.lat, here.lon, c.lat, c.lon) };
+    }).filter(x => x.lat != null);
+  },
+  async channels(q, here, cat, onPart) {
+    const v = this.variants(q, cat);
+    const jobs = [this.photon(q, here), this.nominatim(q, here)].concat(v.alt.slice(0, 2).map(a => this.photon(a, here)));
+    if (here && v.core.length >= 3) jobs.push(this.overName(v.core, here, cat));
+    let all = [];
+    const merge = list => {
+      (list || []).forEach((x, i) => {
+        if (x.rank == null) x.rank = i;
+        const dup = all.find(y => haversine(x.lat, x.lon, y.lat, y.lon) < (normAr(x.name) === normAr(y.name) ? 250 : 25));
+        if (dup) { dup.rank = Math.min(dup.rank, x.rank); dup.hits = (dup.hits || 1) + 1; if (!dup.sub && x.sub) dup.sub = x.sub; if (x.catHit) dup.catHit = true; }
+        else all.push(Object.assign({ hits: 1 }, x));
+      });
+      onPart && onPart(all.slice());
+    };
+    await Promise.all(jobs.map(p => Promise.resolve(p).then(merge, () => {})));
+    this.lastCore = v.core;
+    return all;
+  },
+  lev(x, y) {
+    const d = Array.from({ length: y.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= x.length; i++) { let p = d[0]; d[0] = i; for (let k = 1; k <= y.length; k++) { const t = d[k]; d[k] = Math.min(d[k] + 1, d[k - 1] + 1, p + (x[i - 1] === y[k - 1] ? 0 : 1)); p = t; } }
+    return d[y.length];
+  },
+  /** Typo-tolerant likeness of two names, 0..1 (word by word). */
+  like(a, b) {
+    const lev = (x, y) => {
+      if (Math.abs(x.length - y.length) > 3) return 9;
+      const d = Array.from({ length: y.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= x.length; i++) { let p = d[0]; d[0] = i; for (let k = 1; k <= y.length; k++) { const t = d[k]; d[k] = Math.min(d[k] + 1, d[k - 1] + 1, p + (x[i - 1] === y[k - 1] ? 0 : 1)); p = t; } }
+      return d[y.length];
+    };
+    const st = w => w.length > 4 ? w.replace(/^(وال|بال|لل|ال)/, '') : w;
+    const A = normAr(a).split(' ').map(st), B = normAr(b).split(' ').map(st);
+    if (!A.length || !B.length) return 0;
+    let tot = 0;
+    A.forEach(w => { let best = 0; B.forEach(u => { const m = Math.max(w.length, u.length); best = Math.max(best, u.includes(w) || w.includes(u) ? 0.9 : m ? 1 - lev(w, u) / m : 0); }); tot += best; });
+    return tot / A.length;
+  },
+  /** «هل تقصد…؟»: close spellings from the offline index when little was found. */
+  didYouMean(q) {
+    if (!this.idx || !this.idx.d) return [];
+    const qn = normAr(q); if (qn.length < 3) return [];
+    const seen = new Set(), out = [];
+    const j = this.idx, q0 = qn.replace(/^ال/, '');
+    for (let i = 0; i < j.d.length; i++) {
+      const n = j.norm[i]; if (!n || Math.abs(n.length - qn.length) > 3) continue;
+      const n0 = n.replace(/^ال/, ''); if (n0[0] !== q0[0] && n0[1] !== q0[1]) continue;
+      const nm = j.d[i][0]; if (seen.has(nm) || n0.length < q0.length - 1) continue;
+      const L = Math.max(n0.length, q0.length), l = 1 - this.lev(q0, n0) / L;
+      if (l >= 0.7 && n0 !== q0) {
+        seen.add(nm);
+        const big = /city|town/.test(j.kindKey[j.d[i][4]] || '') ? 0.15 : /village|suburb|quarter/.test(j.kindKey[j.d[i][4]] || '') ? 0.05 : 0;   // towns first
+        out.push([l + big, nm]);
+      }
+    }
+    return out.sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[1]);
   },
   async photon(q, here) {
     try {
@@ -7194,11 +7296,11 @@ const Search = {
   async fetchGoogle(q) {
     q = (q || '').trim();
     const key = this.gkey();
-    if (!key && q.length >= 2 && S.settings.googleSearch !== false) {          // tell why Google is missing
+    if (!key && q.length >= 2 && S.settings.googleSearch === true) {          // tell why Google is missing
       this.gres = [{ type: 'gnokey', name: X('نتائج Google Maps تحتاج مفتاحاً', 'Google Maps results need a key'), sub: X('اضغط هنا لإضافته في الإعدادات', 'Tap to add it in settings'), icon: '🔑', label: 'Google', lat: 0, lon: 0 }];
       this.gq = q; this.render(); return;
     }
-    if (!key || q.length < 2 || navigator.onLine === false || parsePair(q) || S.settings.googleSearch === false) { this.gres = []; this.gq = q; return; }
+    if (!key || q.length < 2 || navigator.onLine === false || parsePair(q) || S.settings.googleSearch !== true) { this.gres = []; this.gq = q; return; }
     if (q === this.gq) return;
     const seq = (this._gseq = (this._gseq || 0) + 1);
     if (!this.gTok) this.gTok = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
@@ -7272,6 +7374,10 @@ const Search = {
     if (r.type === 'nokey' || r.type === 'msg' || r.type === 'sendlink') return -1e8;
     const n = normAr(r.name || '');
     let rel = n === qn ? 0 : n.startsWith(qn) ? 1 : (' ' + n).includes(' ' + qn) ? 2 : qn.split(' ').every(t => n.includes(t)) ? 3 : 5;
+    if (rel >= 3) { const l = this.like(qn, n); if (l >= 0.85) rel = Math.min(rel, 2.5); else if (l >= 0.7) rel = Math.min(rel, 3.5); }   // spelling slips
+    if (rel >= 3 && this.lastCore && n.includes(this.lastCore)) rel = Math.min(rel, 2.8);                                               // the name without «ال/لل» or the kind word
+    if (r.catHit) rel -= 0.8;                       // the right kind of place (e.g. a car showroom for «… للسيارات»)
+    if (r.hits > 1) rel -= 0.3 * Math.min(2, r.hits - 1);   // several channels agree
     if (r.type === 'wp' || r.type === 'trk') rel -= 1.5;                        // your own places first
     const km = (r.d || 0) / 1000;
     const big = { city: 3, town: 2, village: 1 }[r.place || (r.label === 'مدينة' ? 'city' : r.label === 'بلدة' ? 'town' : '')] || 0;
@@ -7344,6 +7450,12 @@ const Search = {
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     // our results first, then a line, then Google's (places already in ours are left out)
     const g = this.gq === q.trim() ? this.gres.filter(o => o.type !== 'g' && o.type !== 'net' || !this.results.some(h => normAr(h.name || '') === normAr(o.name || '') && (!h.d || !o.d || Math.abs(h.d - o.d) < 1500))) : [];
+    // few results: suggest close spellings and the kind of place, like «هل تقصد…؟»
+    if (!this.onlineBusy && this.results.filter(r => r.type !== 'coord').length < 3 && q.trim().length >= 3) {
+      const sug = this.didYouMean(q).map(nm => ({ type: 'sugg', q: nm, name: nm, sub: X('هل تقصد؟', 'Did you mean?'), icon: '🔍', label: '', d: 0, lat: 0, lon: 0 }));
+      if (kindRx && restW.length > 2) sug.push({ type: 'sugg', q: kindRx[3], name: X('كل ', 'All ') + kindRx[3] + X(' القريبة', ' nearby'), sub: X('بحث بالنوع', 'Search by kind'), icon: kindRx[2], label: '', d: 0, lat: 0, lon: 0 });
+      this.results = this.results.concat(sug);
+    }
     const n0 = this.results.length;
     this.results = this.results.concat(g);
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
@@ -7355,6 +7467,7 @@ const Search = {
     let r = this.results && this.results[k];
     if (!r) return;
     if (r.type === 'msg' || r.type === 'gerr') return;
+    if (r.type === 'sugg') { const i = $('#srch-q'); i.value = r.q; this.render(); this.fetchOnline(r.q); return; }
     if (r.type === 'gnokey') { UI.closeSheet(); UI.openSheet('sheet-menu'); setTimeout(() => { const k = $('#set-gkey'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 300); return; }
     if (r.type === 'gq') { this.googleText(r.q); return; }
     if (r.type === 'g') { r = await this.googlePlace(r); if (!r) return; }
@@ -7938,7 +8051,7 @@ function syncSettingsForm() {
   $('#set-ulang').value = S.settings.uiLang;
   $('#set-natkey').value = S.settings.natKey || '';
   $('#set-gkey').value = S.settings.gkey || '';
-  $('#set-gsearch').checked = S.settings.googleSearch !== false;
+  $('#set-gsearch').checked = S.settings.googleSearch === true;
   Voice.refreshUI();
   $('#set-autoradar').checked = !!S.settings.autoRadar;
   $('#set-reroute').checked = !!S.settings.autoReroute;
@@ -8316,7 +8429,7 @@ function bindUI() {
     if (e.key !== 'Enter') return;
     const q = $('#srch-q').value.trim(); if (q.length < 2 || parsePair(q)) return;
     e.preventDefault(); try { e.target.blur(); } catch (x) {}
-    if (Search.gkey() && S.settings.googleSearch !== false) Search.googleText(q);
+    if (Search.gkey() && S.settings.googleSearch === true) Search.googleText(q);
   });
   $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
