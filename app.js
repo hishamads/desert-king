@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.18.1';
+const APP_VERSION = '3.18.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Google Places key (owner's Google Cloud project, limited to this site and to Places API (New))
@@ -7204,7 +7204,7 @@ const Search = {
     if (!this.gTok) this.gTok = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
     const c = MapView.map ? MapView.map.getCenter() : null;
     const here = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
-    const body = { input: q, languageCode: LG.ui === 'en' ? 'en' : 'ar', sessionToken: this.gTok };
+    const body = { input: q, languageCode: LG.ui === 'en' ? 'en' : 'ar', sessionToken: this.gTok, includeQueryPredictions: true };
     if (here) {
       body.locationBias = { circle: { center: { latitude: here.lat, longitude: here.lon }, radius: 50000 } };
       body.origin = { latitude: here.lat, longitude: here.lon };
@@ -7216,14 +7216,42 @@ const Search = {
       const j = await r.json();
       if (seq !== this._gseq) return;
       if (!r.ok) { this.gres = [{ type: 'gerr', name: X('تعذّر بحث Google', 'Google search failed'), sub: (j.error && j.error.message || ('HTTP ' + r.status)).slice(0, 120), icon: '⚠️', label: 'Google', lat: 0, lon: 0 }]; this.gq = q; this.render(); return; }
-      this.gres = (j.suggestions || []).filter(x => x.placePrediction).map(x => {
-        const p = x.placePrediction, f = p.structuredFormat || {};
+      // like Google Maps: «search for …» suggestions (🔍 → all branches / matches) and single places (📍)
+      this.gres = (j.suggestions || []).map(x => {
+        if (x.queryPrediction) {
+          const t = (x.queryPrediction.text && x.queryPrediction.text.text) || '';
+          return { type: 'gq', q: t, name: t, sub: X('ابحث في Google Maps', 'Search Google Maps'), icon: '🔍', label: 'Google', d: 0, lat: null, lon: null };
+        }
+        const p = x.placePrediction; if (!p) return null; const f = p.structuredFormat || {};
         return { type: 'g', placeId: p.placeId, name: (f.mainText && f.mainText.text) || (p.text && p.text.text) || '', sub: (f.secondaryText && f.secondaryText.text) || '',
                  icon: '📍', label: 'Google', d: p.distanceMeters || 0, lat: null, lon: null };
-      }).slice(0, 8);
+      }).filter(Boolean).slice(0, 10);
       this.gq = q;
       this.render();
     } catch (e) { if (seq === this._gseq) { this.gres = []; this.gq = q; } }
+  },
+  /** A «search for …» suggestion: every matching place (Text Search), nearest first. */
+  async googleText(q) {
+    const key = this.gkey();
+    const c = MapView.map ? MapView.map.getCenter() : null;
+    const here = S.pos || (c ? { lat: c.lat, lon: c.lng } : null);
+    const body = { textQuery: q, languageCode: LG.ui === 'en' ? 'en' : 'ar', pageSize: 20 };
+    if (here) body.locationBias = { circle: { center: { latitude: here.lat, longitude: here.lon }, radius: 50000 } };
+    this.gres = [{ type: 'gerr', name: X('جارٍ البحث في Google Maps…', 'Searching Google Maps…'), sub: q, icon: '⏳', label: 'Google', lat: 0, lon: 0 }];
+    this.render();
+    try {
+      const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location' }, body: JSON.stringify(body)
+      });
+      const j = await r.json();
+      if (!r.ok) { this.gres = [{ type: 'gerr', name: X('تعذّر بحث Google', 'Google search failed'), sub: (j.error && j.error.message || ('HTTP ' + r.status)).slice(0, 120), icon: '⚠️', label: 'Google', lat: 0, lon: 0 }]; this.render(); return; }
+      this.gres = (j.places || []).filter(p => p.location).map(p => ({
+        type: 'net', name: (p.displayName && p.displayName.text) || q, sub: p.formattedAddress || '', icon: '📍', label: 'Google',
+        lat: p.location.latitude, lon: p.location.longitude, d: here ? haversine(here.lat, here.lon, p.location.latitude, p.location.longitude) : 0
+      })).sort((a, b) => a.d - b.d);
+      if (!this.gres.length) this.gres = [{ type: 'gerr', name: X('لا نتائج في Google Maps', 'No Google Maps results'), sub: q, icon: '🔍', label: 'Google', lat: 0, lon: 0 }];
+      this.gq = $('#srch-q').value.trim(); this.render();
+    } catch (e) { this.gres = []; this.render(); }
   },
   async googlePlace(r) {
     const key = this.gkey();
@@ -7315,7 +7343,7 @@ const Search = {
     this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     // our results first, then a line, then Google's (places already in ours are left out)
-    const g = this.gq === q.trim() ? this.gres.filter(o => !this.results.some(h => normAr(h.name || '') === normAr(o.name || '') && (!h.d || !o.d || Math.abs(h.d - o.d) < 1500))) : [];
+    const g = this.gq === q.trim() ? this.gres.filter(o => o.type !== 'g' && o.type !== 'net' || !this.results.some(h => normAr(h.name || '') === normAr(o.name || '') && (!h.d || !o.d || Math.abs(h.d - o.d) < 1500))) : [];
     const n0 = this.results.length;
     this.results = this.results.concat(g);
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
@@ -7328,6 +7356,7 @@ const Search = {
     if (!r) return;
     if (r.type === 'msg' || r.type === 'gerr') return;
     if (r.type === 'gnokey') { UI.closeSheet(); UI.openSheet('sheet-menu'); setTimeout(() => { const k = $('#set-gkey'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 300); return; }
+    if (r.type === 'gq') { this.googleText(r.q); return; }
     if (r.type === 'g') { r = await this.googlePlace(r); if (!r) return; }
     if (r.type === 'sendlink') { Share.sendLink(r.url); return; }
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
@@ -8282,6 +8311,13 @@ const Actions = {
 
 function bindUI() {
   let _srchN, _srchG, _srchT = null;
+  // Enter / «بحث» on the keyboard: like Google Maps, show every matching place
+  $('#srch-q').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const q = $('#srch-q').value.trim(); if (q.length < 2 || parsePair(q)) return;
+    e.preventDefault(); try { e.target.blur(); } catch (x) {}
+    if (Search.gkey() && S.settings.googleSearch !== false) Search.googleText(q);
+  });
   $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
   document.addEventListener('click', e => {
