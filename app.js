@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.25.0';
+const APP_VERSION = '3.26.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2507,7 +2507,7 @@ const DEFAULT_SETTINGS = {
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
-  driveView: true, navTilt: true, overlays: [], ovOpacity: {}, landmarks: true,
+  driveView: true, navTilt: false, overlays: [], ovOpacity: {}, landmarks: true,
   radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true, radioPtt: 'hold',
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'arrow',  // position marker (default: Google's arrow): car (sedan) | suv | pickup | arrow | dot | bike | walk
@@ -9185,6 +9185,7 @@ async function boot() {
   try { crashed = /[?&]safe/.test(location.search) || (+localStorage.getItem('bootAt') > 0 && Date.now() - +localStorage.getItem('bootAt') < 120000); localStorage.setItem('bootAt', String(Date.now())); } catch (e) {}
   setTimeout(() => { try { localStorage.removeItem('bootAt'); } catch (e) {} }, 20000);
   window.SAFE_MODE = crashed;
+  if (!S.settings.nav2dSet) { S.settings.navTilt = false; S.settings.view3d = false; S.settings.nav2dSet = 1; saveSettings(); }   // v3.26: guidance in 2D by default
   if (crashed) {
     S.settings.view3d = false;
     setTimeout(() => UI.toast('⚠️ تعطّل التطبيق في المرة السابقة — بدأ الآن بوضع آمن: أُوقف العرض ثلاثي الأبعاد، وأُوقفت خرائط الدول مؤقتاً', 8000), 1500);
