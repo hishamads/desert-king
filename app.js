@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.32.0';
+const APP_VERSION = '3.33.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2894,6 +2894,7 @@ const GPS = {
    * then feed every module that depends on position.
    */
   onPos(p) {
+    if (Sim.on && !p._sim) { S.realPos = p; return; }              // simulating: the real GPS waits aside
     const c = p.coords;
     const t = p.timestamp || Date.now();
     const prev = S.pos;
@@ -3108,7 +3109,7 @@ const Recorder = {
    */
   onPos(p) {
     const r = S.rec;
-    if (!r || r.status !== 'recording') return;
+    if (!r || r.status !== 'recording' || S.sim) return;
     if (p.acc > S.settings.maxAcc) return;
 
     const seg = r.segments[r.segments.length - 1];
@@ -3374,6 +3375,7 @@ const Guide = {
 
   stop() {
     try { Arrive.hide(); } catch (e) {}
+    if (Sim.on && !Sim.ending) setTimeout(() => Sim.end(true), 0);
     S.target = null;
     Store.kvSet('activePlan', null).catch(() => {});
     $('#guide').hidden = true;
@@ -4814,7 +4816,7 @@ const PlanUI = {
     box.querySelectorAll('.stop-coord').forEach(inp => inp.addEventListener('input', () => { this.stops[+inp.dataset.i].coord = inp.value; this.invalidate(); }));
     $('#plan-to-lbl').firstChild.nodeValue = this.stops.length ? 'الوجهة الأخيرة' : 'إلى';
   },
-  invalidate() { this.result = null; $('#plan-go').disabled = true; $('#plan-summary').hidden = true; $('#plan-opts').hidden = true; },
+  invalidate() { this.result = null; $('#plan-go').disabled = true; $('#plan-sim').disabled = true; $('#sheet-plan').classList.remove('has-route'); $('#plan-summary').hidden = true; $('#plan-opts').hidden = true; },
   addStop(key) {
     if (this.stops.length >= 9) { UI.toast('حتى 9 محطات (مثل قوقل)'); return; }
     // like Google: the current destination becomes a stop, the new place the destination
@@ -4857,11 +4859,11 @@ const PlanUI = {
     this.renderStops();
     this.result = null;
     $('#plan-summary').hidden = true;
-    $('#plan-go').disabled = true;
+    $('#plan-go').disabled = true; $('#plan-sim').disabled = true; $('#sheet-plan').classList.remove('has-route');
     $('#plan-favs').innerHTML = Fav.rowHtml();
     $('#plan-favs').hidden = !!toKey;
     $('#plan-last').hidden = !S.lastPlan;
-    if (S.lastPlan) $('#plan-last').textContent = `↺ آخر مسار محسوب: ${S.lastPlan.name} (يعمل دون اتصال)`;
+    if (S.lastPlan) $('#plan-last').title = `آخر مسار محسوب: ${S.lastPlan.name} (يعمل دون اتصال)`;
     UI.openSheet('sheet-plan');
     if (autoCalc) this.calc();
   },
@@ -4968,7 +4970,7 @@ const PlanUI = {
           this.pick(0);
         } else this.setResult(main);
       }
-      $('#plan-go').disabled = false;
+      $('#plan-go').disabled = false; $('#plan-sim').disabled = false; $('#sheet-plan').classList.add('has-route');
     } catch (e) {
       sum.innerHTML = '<div class="warn">تعذّر حساب المسار: ' + escapeHtml(e.message) + '</div>';
     } finally {
@@ -4978,6 +4980,7 @@ const PlanUI = {
 
   go() {
     if (!this.result) return;
+    if (Sim.on) Sim.end(true);
     Guide.setPlan(this.result);
     setFollow(true);
   },
@@ -6349,6 +6352,67 @@ const Fav = {
 
 /** One line of weather on a place card (long-press anywhere): sky, temperature, wind and
  *  rain in the next hours — tap it for that place's full forecast. Online only. */
+/** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
+ *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real
+ *  GPS is set aside meanwhile and nothing is recorded. */
+const Sim = {
+  on: false, paused: false, x: 4, s: 0, timer: null, plan: null, lastT: 0,
+  start(plan) {
+    if (!plan || !plan.pts || plan.pts.length < 2) return;
+    this.end(true);
+    this.plan = plan; this.on = true; this.paused = false; this.s = 0; S.sim = true;
+    const pts = plan.pts, cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    this.cum = cum;
+    // speed of each piece: the router's typical time if known, else by surface
+    this.v = pts.slice(1).map((p, i) => {
+      const len = cum[i + 1] - cum[i], tt = plan.segT && plan.segT[i];
+      let v = tt > 0 ? len / tt : ((plan.segKind && plan.segKind[i] && plan.segKind[i] !== 'road') ? 30 / 3.6 : 60 / 3.6);
+      return Math.max(15 / 3.6, Math.min(v, 130 / 3.6));
+    });
+    this.emit(0);                                       // stand at the start, then start guidance
+    Guide.setPlan(plan); setFollow(true);
+    $('#sim-bar').hidden = false; document.body.classList.add('simulating'); this.paint();
+    this.lastT = performance.now();
+    this.timer = setInterval(() => this.tick(), 250);
+    UI.toast('🎬 بدأت المحاكاة — اختر السرعة من الشريط في الأعلى', 4000);
+  },
+  at(s) {
+    const cum = this.cum, pts = this.plan.pts;
+    let i = 1; while (i < cum.length - 1 && cum[i] < s) i++;
+    const seg = cum[i] - cum[i - 1] || 1, f = Math.max(0, Math.min(1, (s - cum[i - 1]) / seg));
+    const a = pts[i - 1], b = pts[i];
+    return { lat: a[0] + (b[0] - a[0]) * f, lon: a[1] + (b[1] - a[1]) * f, hd: bearing(a[0], a[1], b[0], b[1]), v: this.v[i - 1] };
+  },
+  emit(dt) {
+    const p = this.at(this.s);
+    GPS.onPos({ _sim: true, timestamp: Date.now(), coords: { latitude: p.lat, longitude: p.lon, accuracy: 5, altitude: null, speed: this.paused ? 0 : p.v, heading: p.hd } });
+  },
+  tick() {
+    const now = performance.now(), dt = Math.min((now - this.lastT) / 1000, 1); this.lastT = now;
+    if (!this.on || this.paused) return;
+    const total = this.cum[this.cum.length - 1];
+    this.s = Math.min(total, this.s + this.at(this.s).v * this.x * dt);
+    this.emit(dt);
+    if (this.s >= total) { this.paused = true; this.paint(); }        // at the end: arrival card takes over
+  },
+  paint() {
+    setTxt($('#sim-pp'), this.paused ? '▶' : '⏸');
+    document.querySelectorAll('#sim-sp button').forEach(b => b.classList.toggle('on', +b.dataset.x === this.x));
+  },
+  end(quiet) {
+    if (!this.on) return;
+    this.ending = true;
+    clearInterval(this.timer); this.timer = null; this.on = false; S.sim = false;
+    $('#sim-bar').hidden = true; document.body.classList.remove('simulating');
+    if (S.target) Guide.stop();
+    this.ending = false;
+    S.pos = null;
+    if (S.realPos) GPS.onPos(S.realPos);                // back to where you really are
+    if (!quiet) UI.toast('⏹ انتهت المحاكاة');
+  }
+};
+
 /** Arrival: a card in the middle of the screen, then guidance ends by itself after 10 s
  *  («متابعة التوجيه» keeps it on — e.g. to look for parking). */
 const Arrive = {
@@ -8885,6 +8949,10 @@ const Actions = {
   'plan-stop-del'(el) { PlanUI.delStop(+el.dataset.i); },
   'plan-swap'() { PlanUI.swap(); },
   'plan-go'() { PlanUI.go(); },
+  'plan-sim'() { if (PlanUI.result) { UI.closeSheet(); Sim.start(PlanUI.result); } },
+  'sim-pp'() { Sim.paused = !Sim.paused; Sim.lastT = performance.now(); Sim.paint(); Sim.emit(0); },
+  'sim-x'(el) { Sim.x = +el.dataset.x || 1; Sim.paint(); },
+  'sim-stop'() { Sim.end(false); },
   'plan-last'() { PlanUI.last(); },
   'wp-route'(el) { if (MapView.map) MapView.map.closePopup(); PlanUI.open('wp:' + el.dataset.id, true); },
   'legend-toggle'(el) {
@@ -9145,7 +9213,7 @@ function bindUI() {
   num('#set-maxacc', 'maxAcc', 5, 500);
 
   ['#plan-from', '#plan-to'].forEach(id => $(id).addEventListener('change', () => {
-    PlanUI.syncCoordFields(); PlanUI.result = null; $('#plan-go').disabled = true;
+    PlanUI.syncCoordFields(); PlanUI.result = null; $('#plan-go').disabled = true; $('#plan-sim').disabled = true; $('#sheet-plan').classList.remove('has-route');
   }));
   // Pasting "lat, lon" / DMS pair / Google Maps link into the latitude field fills both fields.
   $('#wp-lat').addEventListener('change', e => {

@@ -165,6 +165,12 @@
     <button id="nav-resume" class="nav-resume" data-act="nav-resume"><svg class="ic" viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor" stroke="none"/></svg> استئناف</button>
     <button type="button" class="ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️<i class="ptt-count" hidden></i></button>
     <div id="ptt-talker" class="ptt-talker" hidden></div>
+    <div id="sim-bar" class="sim-bar" hidden>
+      <span class="sb-l">🎬 محاكاة</span>
+      <button type="button" class="sb-b" id="sim-pp" data-act="sim-pp" aria-label="إيقاف مؤقت">⏸</button>
+      <span class="sb-sp" id="sim-sp"><button type="button" data-act="sim-x" data-x="1">×1</button><button type="button" data-act="sim-x" data-x="2">×2</button><button type="button" data-act="sim-x" data-x="4">×4</button><button type="button" data-act="sim-x" data-x="8">×8</button><button type="button" data-act="sim-x" data-x="16">×16</button></span>
+      <button type="button" class="sb-b sb-stop" data-act="sim-stop" aria-label="إنهاء المحاكاة">⏹</button>
+    </div>
     <div id="arrive-dlg" class="arrive-dlg" hidden role="dialog" aria-live="assertive">
       <div class="ad-card">
         <div class="ad-ic">🎯</div>
@@ -708,33 +714,36 @@
   </section>
 
   <section class="sheet" id="sheet-plan" aria-label="تخطيط المسار">
-    <div class="sheet-head"><h2>🧭 الوجهة والمسار</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <div id="plan-favs"></div>
-    <label class="fld">من
-      <select id="plan-from"></select>
-    </label>
-    <label class="fld" id="plan-from-coord-wrap" hidden>إحداثيات البداية (أو رابط خرائط جوجل)
-      <input id="plan-from-coord" type="text" class="ltr" placeholder="25.979029, 48.798508">
-    </label>
-    <div id="plan-stops"></div>
+    <div class="plan-top">
+      <div class="sheet-head"><h2>🧭 الوجهة والمسار</h2><button class="x" data-act="close-sheet">✕</button></div>
+      <div class="plan-actbar">
+        <button class="pa pa-go" id="plan-go" data-act="plan-go" disabled><i>▶</i><span>ابدأ</span></button>
+        <button class="pa pa-calc" id="plan-calc" data-act="plan-calc"><i>🔄</i><span>احسب</span></button>
+        <button class="pa" id="plan-sim" data-act="plan-sim" disabled><i>🎬</i><span>محاكاة</span></button>
+        <button class="pa" id="plan-last" data-act="plan-last" hidden><i>↺</i><span>آخر مسار</span></button>
+      </div>
+      <div class="plan-summary" id="plan-summary" hidden></div>
+    </div>
+    <div class="plan-opts" id="plan-opts" hidden></div>
     <label class="fld" id="plan-to-lbl">إلى
       <select id="plan-to"></select>
     </label>
+    <label class="fld" id="plan-to-coord-wrap" hidden>إحداثيات الوجهة أو رابط موقع
+      <input id="plan-to-coord" type="text" class="ltr" placeholder="25.979029, 48.798508">
+    </label>
+    <div id="plan-stops"></div>
+    <label class="fld">من
+      <select id="plan-from"></select>
+    </label>
+    <label class="fld" id="plan-from-coord-wrap" hidden>إحداثيات البداية أو رابط موقع
+      <input id="plan-from-coord" type="text" class="ltr" placeholder="25.979029, 48.798508">
+    </label>
     <div class="plan-tools">
-      <button type="button" class="btn btn-small" data-act="plan-add-stop">＋ إضافة محطة</button>
+      <button type="button" class="btn btn-small" data-act="plan-add-stop">＋ محطة</button>
       <button type="button" class="btn btn-small" data-act="plan-swap" aria-label="عكس البداية والوجهة"><svg class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> عكس</button>
     </div>
-    <label class="fld" id="plan-to-coord-wrap" hidden>إحداثيات الوجهة (أو رابط خرائط جوجل)
-      <input id="plan-to-coord" type="text" class="ltr" placeholder="25°58'44.5&quot;N 48°47'54.6&quot;E">
-    </label>
-    <p class="hint">الجزء المعبّد يُحسب عبر الإنترنت ويُحفظ على الجهاز. إن كانت الوجهة نهاية مسار مسجّل (مثل المخيم) يُكمل التطبيق عليه في غير المعبّد.</p>
-    <div class="plan-summary" id="plan-summary" hidden></div>
-    <div class="plan-opts" id="plan-opts" hidden></div>
-    <div class="btn-row">
-      <button class="btn btn-primary" id="plan-calc" data-act="plan-calc">احسب المسار</button>
-      <button class="btn btn-go" id="plan-go" data-act="plan-go" disabled>▶ ابدأ الملاحة</button>
-    </div>
-    <button class="btn btn-block" id="plan-last" data-act="plan-last" style="margin-top:8px" hidden>↺ آخر مسار محسوب (يعمل دون اتصال)</button>
+    <div id="plan-favs"></div>
+    <p class="hint plan-hint">المعبّد يُحسب عبر الإنترنت ويُحفظ على الجهاز، وإن كانت الوجهة نهاية مسار مسجّل يُكمل عليه في غير المعبّد.</p>
   </section>
 
   <!-- 4e. Offline area download -->

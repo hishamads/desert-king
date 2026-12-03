@@ -1175,3 +1175,40 @@ body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
 .ad-end b { margin-inline-start: 10px; min-width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,.25); display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
 .ad-keep { margin-top: 8px; }
 #guide.jv-end .nt-jv { margin-bottom: -12px; border-radius: 0 0 16px 16px; }
+
+/* ===== v3.33 trip simulation bar ===== */
+.sim-bar { position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab, 0px) + 96px);
+  display: flex; align-items: center; background: rgba(20,24,30,.92); color: #fff; border-radius: 28px; padding: 6px 8px; box-shadow: 0 6px 20px rgba(0,0,0,.35); direction: rtl; }
+.sim-bar[hidden] { display: none; }
+.sim-bar > * { margin: 0 4px; }
+.sb-l { font-weight: 700; font-size: 14px; padding: 0 6px; white-space: nowrap; }
+.sb-b { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #1a73e8; color: #fff; font-size: 18px; }
+.sb-stop { background: #d93025; }
+.sb-sp { display: flex; background: rgba(255,255,255,.12); border-radius: 22px; padding: 3px; direction: ltr; }
+.sb-sp button { border: 0; background: transparent; color: #fff; font-weight: 700; font-size: 14px; min-width: 40px; height: 38px; border-radius: 19px; }
+.sb-sp button.on { background: #fff; color: #111; }
+@media (orientation: landscape) and (min-width: 640px) { .sim-bar { left: auto; right: 16px; transform: none; bottom: 16px; } }
+@media (orientation: portrait), (max-width: 639px) {
+  .sim-bar { bottom: auto; top: calc(var(--gh, 112px) + 8px); }
+  body.simulating.guiding .fab-right { top: calc(var(--gh, 112px) + 74px); }
+}
+
+/* ===== v3.33 simpler route sheet: the actions stay at the top ===== */
+#sheet-plan { padding-top: 0; }
+#sheet-plan::before { display: none; }
+.plan-top { position: sticky; top: 0; z-index: 5; background: var(--card); margin: 0 calc(-1 * (var(--sal) + 16px)) 10px calc(-1 * (var(--sar) + 16px));
+  padding: 10px calc(var(--sar) + 16px) 10px calc(var(--sal) + 16px); border-bottom: 1px solid var(--line); }
+.plan-top .sheet-head { margin-bottom: 8px; }
+.plan-actbar { display: flex; }
+.plan-actbar .pa { flex: 1; margin-inline-end: 8px; min-height: 56px; border-radius: 14px; border: 1px solid var(--line); background: var(--card);
+  color: var(--ink); font: inherit; font-weight: 700; font-size: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.plan-actbar .pa:last-child { margin-inline-end: 0; }
+.plan-actbar .pa[hidden] { display: none; }
+.plan-actbar .pa i { font-style: normal; font-size: 20px; line-height: 1.1; }
+.plan-actbar .pa span { font-size: 14px; }
+.plan-actbar .pa:disabled { opacity: .4; }
+.plan-actbar .pa-go { flex: 1.6; }
+#sheet-plan.has-route .pa-go { background: #188038; border-color: #188038; color: #fff; }
+#sheet-plan:not(.has-route) .pa-calc { background: #1a73e8; border-color: #1a73e8; color: #fff; flex: 1.6; }
+.plan-top .plan-summary { margin: 10px 0 0; }
+.plan-hint { font-size: 12px; }
