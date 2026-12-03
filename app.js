@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.33.0';
+const APP_VERSION = '3.33.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5246,6 +5246,7 @@ const MapView = {
     for (const l of [this.base, this.fb, this.bg, this.bgSat, this.vec]) if (l) this.map.removeLayer(l);
     this.base = this.fb = this.bg = this.bgSat = null;
     this.vec = layer.addTo(this.map);
+    this.tileErr = 0; clearTimeout(this._fallbackTimer);
     S.settings.layer = 'vec';
     saveSettings();
     updateLayerCards();
@@ -5258,10 +5259,14 @@ const MapView = {
    */
   scheduleFallbackCheck() {
     clearTimeout(this._fallbackTimer);
-    this._fallbackTimer = setTimeout(() => {
+    this._fallbackTimer = setTimeout(async () => {
+      // the offline vector map is on screen: it never needs the radar (errors of the
+      // background photo layers or of one empty vector square must not throw you out)
+      if (this.vec && this.map && this.map.hasLayer(this.vec)) { this.tileErr = 0; return; }
       if (S.view === 'map' && this.tileErr >= 3 && this.tileOk === 0) {
         // Prefer the offline vector map when it is saved (always); radar otherwise (if enabled).
-        if (S.settings.layer !== 'vec' && Vector.hasData) {
+        let has = Vector.hasData; if (!has) { try { has = !!(await Vector.meta()); } catch (e) {} }
+        if (S.settings.layer !== 'vec' && has) {
           this.setLayer('vec', true);
           UI.toast('🗺️ لا توجد صور محفوظة هنا — تم التحويل للخريطة الرسومية', 4500);
           return;
