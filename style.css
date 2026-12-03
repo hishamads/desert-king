@@ -1049,3 +1049,8 @@ body.guiding .ptt-talker{top:auto;bottom:calc(var(--sab,0px) + 120px)}
 .ptt-fab.online{box-shadow:0 0 0 3px #34a853,0 0 14px 4px rgba(52,168,83,.75);animation:pttGlow 2.4s ease-in-out infinite}
 @keyframes pttGlow{50%{box-shadow:0 0 0 3px #34a853,0 0 22px 8px rgba(52,168,83,.45)}}
 body.radio-talk .ptt-fab.online{animation:pttPulse 1s ease-in-out infinite}
+
+.chat-loc b{display:block}.chat-loc small{display:block;opacity:.7;font-size:12px}
+.chat-locb{display:flex;margin-top:6px}
+.chat-locb button{flex:1;border:0;border-radius:14px;padding:7px 10px;font:inherit;font-size:14px;background:#1a73e8;color:#fff;cursor:pointer}
+.chat-locb button+button{margin-inline-start:6px;background:#fff;color:#1a73e8;border:1px solid #c6dafc}

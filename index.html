@@ -240,6 +240,7 @@
       <button class="act" id="pl-fav" data-act="pl-fav"><i>☆</i><span>مفضلة</span></button>
       <button class="act net-only share-only" data-act="pl-send"><i>📤</i><span>لأجهزتي</span></button>
       <button class="act net-only no-apk" data-act="pl-wa"><i>💬</i><span>واتساب</span></button>
+      <button class="act" data-act="pl-radio"><i>📻</i><span>للتردد</span></button>
       <button class="act" data-act="pl-share"><i>↗</i><span>مشاركة</span></button>
       <button class="act" data-act="pl-copy"><i><svg class="ic" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></i><span>نسخ</span></button>
       <button class="act" id="pl-photo" data-act="pl-photo" hidden><i>📷</i><span>صورة</span></button>
@@ -349,10 +350,19 @@
     </div>
   </section>
 
+  <section class="sheet" id="sheet-locin" aria-label="موقع وصل">
+    <div class="sheet-head"><h2>📍 <span id="locin-who"></span> أرسل موقعاً</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <p style="font-size:18px;font-weight:700;margin:4px 0" id="locin-name"></p>
+    <p class="hint ltr" id="locin-co"></p>
+    <button class="btn btn-block btn-primary" data-act="locin-go">🚗 توجّه إليه الآن</button>
+    <button class="btn btn-block" data-act="locin-show" style="margin-top:8px">🗺️ عرض على الخريطة</button>
+  </section>
+
   <section class="sheet" id="sheet-chat" aria-label="محادثة التردد">
     <div class="sheet-head"><h2>💬 محادثة التردد <span id="chat-freq" class="ltr" style="font-weight:400;opacity:.7"></span></h2><button class="x" data-act="close-sheet">✕</button></div>
     <div id="chat-list" class="chat-list"></div>
     <div class="chat-bar">
+      <button type="button" class="chat-mic" data-act="chat-loc" aria-label="أرسل موقعي">📍</button>
       <button type="button" id="chat-mic" class="chat-mic" aria-label="اضغط مطولاً لرسالة صوتية">🎤</button>
       <input id="chat-in" maxlength="1000" placeholder="اكتب رسالة…" enterkeyhint="send" autocomplete="off">
       <button type="button" class="chat-send" data-act="chat-send" aria-label="إرسال"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 12L4 4l3 8-3 8z" fill="currentColor" stroke="none" transform="rotate(180 12 12)"/></svg></button>

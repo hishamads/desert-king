@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.20.5';
+const APP_VERSION = '3.21.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1487,17 +1487,22 @@ const Radio = {
 
   /* ---------- sounds (like a real walkie-talkie) ---------- */
   seq(notes) { let t = 0; notes.forEach(([f, d, gap]) => { setTimeout(() => this.beep(f, d / 1000), t); t += d + (gap || 0); }); },
-  sndTalk() { this.seq([[1500, 70]]); },                                  // your mic opens: «بيب»
-  sndRoger() { this.seq([[1250, 90, 70], [1250, 90]]); },                 // end of a transmission: «بيب بيب»
-  sndIn() { this.seq([[950, 45, 30], [1350, 45]]); },                     // someone starts talking
+  sndTalk() { this.seq([[1500, 110]]); },                                  // your mic opens: «بيب»
+  sndRoger() { this.seq([[1250, 120, 80], [1250, 120]]); },                 // end of a transmission: «بيب بيب»
+  sndIn() { this.seq([[950, 70, 35], [1350, 70]]); },                     // someone starts talking
   unlock() { try { const a = this.au || (this.au = new Audio()); if (!this._ul) { this._ul = 1; a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; const p = a.play(); if (p && p.catch) p.catch(() => {}); } } catch (e) {} },
   beep(f, d) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC());
       if (ac.state === 'suspended') ac.resume();
-      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = 'sine';
-      g.gain.setValueAtTime(0.15, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d);
-      o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d + 0.02);
+      const t = ac.currentTime, g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.006);
+      g.gain.setValueAtTime(0.9, t + Math.max(0.01, d - 0.03)); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      g.connect(ac.destination);
+      const o = ac.createOscillator(); o.frequency.value = f; o.type = 'sine'; o.connect(g);
+      const o2 = ac.createOscillator(), g2 = ac.createGain(); o2.frequency.value = f; o2.type = 'square'; g2.gain.value = 0.18;   // a radio-like edge
+      o2.connect(g2); g2.connect(g);
+      [o, o2].forEach(x => { x.start(t); x.stop(t + d + 0.02); });
     } catch (e) {}
   },
 
@@ -1705,7 +1710,9 @@ const Chat = {
   add(m, fresh) {
     if (!Radio.topic()) return;
     const l = this.list(); if (m.id && l.some(x => x.id === m.id)) return;
-    l.push({ id: m.id || Math.random().toString(36).slice(2), from: m.from, n: m.n || '؟', txt: m.txt || '', voice: m.voice || '', d: m.d || 0, at: m.at || Date.now(), me: !!m.me });
+    const loc = m.loc && isFinite(m.loc.lat) && isFinite(m.loc.lon) ? { lat: +m.loc.lat, lon: +m.loc.lon, name: String(m.loc.name || '').slice(0, 80) } : null;
+    l.push({ id: m.id || Math.random().toString(36).slice(2), from: m.from, n: m.n || '؟', txt: m.txt || '', voice: m.voice || '', d: m.d || 0, at: m.at || Date.now(), me: !!m.me, loc });
+    if (loc && !m.me && fresh) setTimeout(() => this.offer(Object.assign({ n: m.n || '؟' }, loc)), 50);
     l.sort((a, b) => a.at - b.at); this.save(l);
     const open = UI.current && UI.current() === 'sheet-chat' || ($('#sheet-chat') && $('#sheet-chat').classList.contains('open'));
     if (!m.me && fresh && !open) { this.unread++; Radio.seq([[1100, 60, 40], [1500, 80]]); UI.toast('💬 ' + (m.n || '؟') + ': ' + (m.txt || '🎤 رسالة صوتية'), 4000); }
@@ -1724,15 +1731,48 @@ const Chat = {
     const l = this.list();
     box.innerHTML = l.length ? l.map(m => {
       const t = new Date(m.at).toLocaleTimeString('ar-SA-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
-      const body = m.voice ? `<button type="button" class="chat-play" data-act="chat-play" data-u="${escapeHtml(m.voice)}">▶ رسالة صوتية${m.d ? ' · ' + m.d + ' ث' : ''}</button>` : escapeHtml(m.txt).replace(/\n/g, '<br>');
+      let body = m.voice ? `<button type="button" class="chat-play" data-act="chat-play" data-u="${escapeHtml(m.voice)}">▶ رسالة صوتية${m.d ? ' · ' + m.d + ' ث' : ''}</button>` : escapeHtml(m.txt).replace(/\n/g, '<br>');
+      // a location (sent with 📍, or coordinates / a Google Maps link typed in the text) → buttons to go there
+      const at = m.loc || (m.txt ? parsePair(m.txt) : null);
+      const link = !at && m.txt ? (m.txt.match(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/) || [])[0] : '';
+      if (at) body = (m.loc ? `<div class="chat-loc">📍 <b>${escapeHtml(m.loc.name || 'موقع')}</b><small class="ltr">${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}</small></div>` : body) +
+        `<div class="chat-locb"><button type="button" data-act="chat-go" data-lat="${at.lat}" data-lon="${at.lon}" data-n="${escapeHtml((m.loc && m.loc.name) || '')}">🚗 توجّه</button><button type="button" data-act="chat-show" data-lat="${at.lat}" data-lon="${at.lon}">🗺️ عرض</button></div>`;
+      else if (link) body += `<div class="chat-locb"><button type="button" data-act="chat-go" data-url="${escapeHtml(link)}">🚗 توجّه</button><button type="button" data-act="chat-show" data-url="${escapeHtml(link)}">🗺️ عرض</button></div>`;
       return `<div class="chat-m${m.me ? ' me' : ''}">${m.me ? '' : `<b>${escapeHtml(m.n)}</b>`}<div>${body}</div><small>${t}</small></div>`;
     }).join('') : '<p class="hint" style="text-align:center">لا رسائل بعد. اكتب رسالة أو اضغط 🎤 مطولاً لرسالة صوتية.</p>';
     box.scrollTop = box.scrollHeight;
   },
+  /** Send a place (your position, or the place card you have open) to everyone on the frequency. */
+  async sendLoc(loc) {
+    if (!Radio.topic() || !S.settings.radioOn) { UI.toast('شغّل اللاسلكي واكتب التردد أولاً'); return; }
+    if (!loc) { if (!S.pos) { UI.toast('لا يوجد موقع بعد — انتظر إشارة GPS'); return; } loc = { lat: S.pos.lat, lon: S.pos.lon, name: 'موقع ' + Radio.name() }; }
+    const msg = { t: 'chat', n: Radio.name(), txt: '', loc: { lat: +(+loc.lat).toFixed(6), lon: +(+loc.lon).toFixed(6), name: (loc.name || '').slice(0, 80) } };
+    this.add(Object.assign({ me: true, at: Date.now() }, msg));
+    const ok = await Radio.sig(msg);
+    UI.toast(ok ? '📍 أُرسل الموقع لمن على التردد ' + (S.settings.radioFreq || '') : '⚠️ لم يُرسل الموقع — تحقق من الإنترنت', 2500);
+    if (ok) Push.send('📍 ' + msg.n, 'أرسل موقعاً: ' + (msg.loc.name || ''), 'chat');
+  },
+  /** A place arrived: offer to go there at once (the car too). */
+  offer(o) {
+    this.pending = o;
+    $('#locin-who').textContent = o.n; $('#locin-name').textContent = o.name || 'موقع';
+    $('#locin-co').textContent = `${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` + (S.pos ? ' · ' + fmtDist(haversine(S.pos.lat, S.pos.lon, o.lat, o.lon)) : '');
+    Radio.seq([[1100, 80, 40], [1500, 120]]);
+    if (!document.body.classList.contains('sheet-open') || $('#sheet-chat').classList.contains('open')) { UI.closeSheet(); UI.openSheet('sheet-locin'); }
+    else UI.toast('📍 ' + o.n + ' أرسل موقعاً — افتح المحادثة للتوجّه', 5000);
+  },
+  async target(el) {                                        // button → coordinates (a short link is read first)
+    if (el.dataset.lat) return { lat: +el.dataset.lat, lon: +el.dataset.lon, name: el.dataset.n || '' };
+    if (el.dataset.url) { UI.toast('⏳ قراءة رابط جوجل ماب…', 2000); const p = await Share.resolveShort(el.dataset.url); if (!p) UI.toast('تعذّر قراءة الرابط — انسخ الإحداثيات من جوجل ماب', 4000); return p; }
+    return null;
+  },
+  go(p) { if (!p) return; UI.closeSheet(); PlanUI.open('coord', true, `${(+p.lat).toFixed(6)}, ${(+p.lon).toFixed(6)}`); },
+  show(p) { if (!p) return; UI.closeSheet(); MapView.map.setView([p.lat, p.lon], Math.max(MapView.map.getZoom(), 15)); Place.openPin(+p.lat, +p.lon); },
   async send() {
     const inp = $('#chat-in'); const txt = (inp.value || '').trim(); if (!txt) return;
     inp.value = '';
     const msg = { t: 'chat', n: Radio.name(), txt: txt.slice(0, 1000) };
+    const pp = parsePair(txt); if (pp) msg.loc = { lat: +pp.lat.toFixed(6), lon: +pp.lon.toFixed(6), name: pp.name || txt.replace(/https?:\/\/\S+/g, '').replace(/-?\d+\.\d+\s*[,،]\s*-?\d+\.\d+/, '').trim().slice(0, 60) };
     Push.send('💬 ' + msg.n, msg.txt.slice(0, 140), 'chat');
     this.add(Object.assign({ me: true, at: Date.now() }, msg));
     const ok = await Radio.sig(msg);
@@ -2473,6 +2513,7 @@ function parsePair(str) {
   const ok = (lat, lon) => (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) ? { lat, lon } : null;
   let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ||                 // Google: the place's own pin
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||
+          s.match(/\/(?:place|search|dir)\/\+?(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)/) ||    // …/maps/place/24.7,46.6  …/search/24.7,+46.6
           s.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) ||
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (m) return ok(parseFloat(m[1]), parseFloat(m[2]));
@@ -8372,6 +8413,12 @@ const Actions = {
   'sos-active'() { SOS.manage(); },
   'sosrx-clear'() { SOSRx.clear(); },
   'chat-open'() { Chat.open(); },
+  'chat-loc'() { Chat.sendLoc(); },
+  async 'chat-go'(el) { Chat.go(await Chat.target(el)); },
+  async 'chat-show'(el) { Chat.show(await Chat.target(el)); },
+  'locin-go'() { Chat.go(Chat.pending); },
+  'locin-show'() { Chat.show(Chat.pending); },
+  'pl-radio'() { const i = Place.info(); Chat.sendLoc({ lat: i.lat, lon: i.lon, name: i.name }); },
   'push-toggle'(el) { if (el.dataset.on) Push.disable(); else Push.enable(); },
   'chat-send'() { Chat.send(); },
   'chat-play'(el) { Chat.play(el.dataset.u, el); },
