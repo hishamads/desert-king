@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.5';
+const APP_VERSION = '3.23.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -8254,6 +8254,7 @@ function syncSettingsForm() {
   $('#set-navtilt').checked = S.settings.navTilt !== false;
   $('#set-landmarks').checked = S.settings.landmarks !== false;
   $('#set-showregions').checked = !!S.settings.showRegions;
+  if (window.AndroidApp && AndroidApp.floatSet) { $('#row-float').hidden = false; try { $('#set-float').checked = !!AndroidApp.floatOn(); } catch (e) {} }
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
@@ -8724,6 +8725,11 @@ function bindUI() {
   $('#set-vengine').addEventListener('change', e => { S.settings.voiceEngine = e.target.value; Voice.netFail = 0; saveSettings(); Voice.refreshUI(); Voice.test(); });
   $('#radio-fab-t').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); syncSettingsForm(); Radio.syncUI(); });
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
+  $('#set-float').addEventListener('change', e => {
+    if (!window.AndroidApp || !AndroidApp.floatSet) return;
+    let r = ''; try { r = AndroidApp.floatSet(e.target.checked); } catch (x) { r = 'err'; }
+    UI.toast(r === 'on' ? '🫧 الزر العائم يعمل — اضغط زر الشاشة الرئيسية لتراه' : r === 'perm' ? 'اسمح للتطبيق بـ«الظهور فوق التطبيقات الأخرى» ثم ارجع — يظهر الزر تلقائياً' : r === 'off' ? 'أُخفي الزر العائم' : '⚠️ تعذّر تشغيل الزر العائم على هذه الشاشة', 6000);
+  });
   $('#set-showregions').addEventListener('change', e => { S.settings.showRegions = e.target.checked; saveSettings(); MapView.renderRegions(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
