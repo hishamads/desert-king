@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.27.0';
+const APP_VERSION = '3.28.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -8381,12 +8381,16 @@ const Explore = {
 function floatStatus() {
   const el = $('#float-st'); if (!el || !window.AndroidApp || !AndroidApp.floatState) return;
   let st = ''; try { st = AndroidApp.floatState(); } catch (e) { return; }
-  const [on, perm, shown] = st.split(',');
+  const [on, perm, shown, home, usage] = st.split(',');
   try { $('#set-float').checked = on === 'on'; } catch (e) {}
+  const hr = $('#row-floathome');
+  if (hr && home) { hr.hidden = on !== 'on'; $('#set-floathome').checked = home === 'home'; }
   el.hidden = false;
   el.innerHTML = on !== 'on' ? 'الزر العائم مطفأ' : perm !== 'perm'
     ? '⚠️ ينقصه إذن «الظهور فوق التطبيقات الأخرى» — <button type="button" class="btn btn-sm" data-act="float-perm">منح الإذن</button>'
-    : shown === 'shown' ? '✅ الزر ظاهر — اضغط زر الشاشة الرئيسية في السيارة لتراه' : '⏳ جارٍ إظهار الزر…';
+    : home === 'home' && usage === 'nousage'
+    ? '⚠️ ليظهر في الشاشة الرئيسية فقط يحتاج إذن «الوصول إلى بيانات الاستخدام» (Usage access) لهذا التطبيق — حتى تمنحه يظهر فوق كل التطبيقات. <button type="button" class="btn btn-sm" data-act="float-usage">منح الإذن</button>'
+    : shown === 'shown' ? (home === 'home' ? '✅ الزر يعمل — يظهر في الشاشة الرئيسية فقط' : '✅ الزر يعمل — يظهر فوق كل التطبيقات') : '⏳ جارٍ إظهار الزر…';
 }
 
 function setTxt(el, v) { v = String(v); if (el && el.textContent !== v) el.textContent = v; }
@@ -8717,6 +8721,7 @@ const Actions = {
   async 'chat-show'(el) { Chat.show(await Chat.target(el)); },
   'loc-mark'() { Chat.reoffer(); },
   'float-perm'() { try { AndroidApp.floatPerm(); } catch (e) {} },
+  'float-usage'() { try { AndroidApp.floatUsage(); } catch (e) {} },
   async 'locin-go'() { let p = Chat.pending; Chat.dismiss(); Chat.mark(null); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.go(p); },
   async 'locin-show'() { let p = Chat.pending; Chat.dismiss(); Chat.mark(null); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.show(p); },
   'locin-no'() { Chat.dismiss(); },
@@ -8976,11 +8981,16 @@ function bindUI() {
   $('#radio-fab-t').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); syncSettingsForm(); Radio.syncUI(); });
   $('#set-radiofab').addEventListener('change', e => { S.settings.radioFab = e.target.checked; saveSettings(); Radio.syncUI(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(floatStatus, 600); });
+  const fh = $('#set-floathome'); if (fh) fh.addEventListener('change', e => {
+    try { AndroidApp.floatHome(e.target.checked); } catch (x) {}
+    floatStatus();
+    if (e.target.checked) { let st = ''; try { st = AndroidApp.floatState(); } catch (x) {} if (/nousage/.test(st)) try { AndroidApp.floatUsage(); } catch (x) {} }
+  });
   $('#set-float').addEventListener('change', e => {
     if (!window.AndroidApp || !AndroidApp.floatSet) return;
     let r = ''; try { r = AndroidApp.floatSet(e.target.checked); } catch (x) { r = 'err'; }
     setTimeout(floatStatus, 800);
-    UI.toast(r === 'on' ? '🫧 الزر العائم يعمل — اضغط زر الشاشة الرئيسية لتراه' : r === 'perm' ? 'فعّل «الظهور فوق التطبيقات الأخرى» لهذا التطبيق ثم ارجع — يظهر الزر تلقائياً' : r === 'noperm' ? '⚠️ شاشة السيارة لا تفتح صفحة الإذن — افتحها يدوياً: الإعدادات ← التطبيقات ← ملاحة ملك الصحراء ← الظهور فوق التطبيقات' : r === 'off' ? 'أُخفي الزر العائم' : '⚠️ تعذّر تشغيل الزر العائم على هذه الشاشة', 6000);
+    UI.toast(r === 'on' ? '🫧 الزر العائم يعمل — اضغط زر الشاشة الرئيسية لتراه' : r === 'perm' ? 'فعّل «الظهور فوق التطبيقات الأخرى» لهذا التطبيق ثم ارجع — يظهر الزر تلقائياً' : r === 'usage' ? 'فعّل «الوصول إلى بيانات الاستخدام» لهذا التطبيق ثم ارجع — ليظهر الزر في الشاشة الرئيسية فقط' : r === 'noperm' ? '⚠️ شاشة السيارة لا تفتح صفحة الإذن — افتحها يدوياً: الإعدادات ← التطبيقات ← ملاحة ملك الصحراء ← الظهور فوق التطبيقات' : r === 'off' ? 'أُخفي الزر العائم' : '⚠️ تعذّر تشغيل الزر العائم على هذه الشاشة', 6000);
   });
   $('#set-showregions').addEventListener('change', e => { S.settings.showRegions = e.target.checked; saveSettings(); MapView.renderRegions(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
