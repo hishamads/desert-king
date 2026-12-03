@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.33.1';
+const APP_VERSION = '3.34.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2932,6 +2932,7 @@ const GPS = {
     };
 
     this.setStatus(c.accuracy <= 15 ? 'good' : c.accuracy <= 50 ? 'fair' : 'poor');
+    if (!p._sim) try { Packs.offerHere(S.pos); } catch (e) {}
     Heading.update();
     Recorder.onPos(S.pos);
     try { SpeedLimit.onPos(S.pos); } catch (e) {}
@@ -4512,7 +4513,8 @@ const OfflineRouter = {
     const P = (typeof Packs !== 'undefined' && Packs.installed) || {};
     for (const cc of Object.keys(P)) {
       const bb = P[cc].bbox; if (!bb || !(P[cc].files || []).some(f => f.p === 'roads.bin')) continue;
-      if (this.inBox(bb, a) && this.inBox(bb, b) && (!this.inBox(this.KSA_BOX, a) || !this.inBox(this.KSA_BOX, b))) return cc;
+      const inner = bb[0] >= this.KSA_BOX[0] && bb[2] <= this.KSA_BOX[2] && bb[1] >= this.KSA_BOX[1] && bb[3] <= this.KSA_BOX[3];   // Bahrain: inside KSA's box
+      if (this.inBox(bb, a) && this.inBox(bb, b) && (inner || !this.inBox(this.KSA_BOX, a) || !this.inBox(this.KSA_BOX, b))) return cc;
     }
     return 'ksa';
   },
@@ -7072,6 +7074,20 @@ const GPX = {
  * ========================================================================= */
 const Packs = {
   CAT: './vector/countries/index.json',
+  /** You are in a Gulf country whose pack isn't on this device: offer it once (online only). */
+  async offerHere(p) {
+    if (!p || navigator.onLine === false || S.sim || Date.now() - (this._offT || 0) < 60000) return;
+    this._offT = Date.now();
+    const cat = await this.catalog(); if (!cat) return;
+    const k = cat.find(c => c.bbox && p.lon >= c.bbox[0] && p.lon <= c.bbox[2] && p.lat >= c.bbox[1] && p.lat <= c.bbox[3] && !this.installed[c.cc] && !this.busy[c.cc]);
+    if (!k) return;
+    let asked = {}; try { asked = JSON.parse(localStorage.getItem('packAsked') || '{}'); } catch (e) {}
+    if (asked[k.cc]) return;
+    asked[k.cc] = Date.now(); try { localStorage.setItem('packAsked', JSON.stringify(asked)); } catch (e) {}
+    const mb = Math.max(1, Math.round((k.size || 0) / 1048576));
+    if (confirm(`🌍 أنت الآن في ${k.name}.\nتنزيل خريطتها الرسومية وأسماء الشوارع والأماكن (مستشفيات، صيدليات، فنادق، مقاهٍ، مجمعات، وقود) والمسارات بدون إنترنت؟\nالحجم نحو ${mb} ميجا.`)) this.download(k.cc);
+    else UI.toast('يمكنك تنزيلها لاحقاً من ⚙️ الإعدادات ← 🌍 خرائط الدول', 5000);
+  },
   installed: {},          // cc → catalog entry it was downloaded from (+ t)
   cat: null, busy: {}, prog: {},
   apk() { return !!(window.AndroidApp && AndroidApp.packDownload); },
