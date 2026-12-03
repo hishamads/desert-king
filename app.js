@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.4';
+const APP_VERSION = '3.22.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1099,6 +1099,7 @@ const Radio = {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
       this.stream.getAudioTracks().forEach(t => { t.enabled = true; });
+      this.testing = true;
       const src = ac.createMediaStreamSource(this.stream), an = ac.createAnalyser(); an.fftSize = 512; this.voice(ac, src).connect(an);
       const buf = new Uint8Array(an.fftSize); let peak = 0; const t0 = Date.now();
       box.innerHTML = '🎙️ تكلّم الآن… <div class="mt-bar"><i id="mt-lvl"></i></div>';
@@ -1107,6 +1108,7 @@ const Radio = {
         peak = Math.max(peak, m); const el = $('#mt-lvl'); if (el) el.style.width = Math.min(100, m / 1.28) + '%';
         if (Date.now() - t0 < 4000) requestAnimationFrame(tick); else res(); }; tick(); });
       try { src.disconnect(); } catch (e) {}
+      this.testing = false;
       if (this.stream && !this.talking) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
       box.innerHTML = peak > 6 ? `<b style="color:#137333">✅ الميكروفون يعمل — سُمع صوتك (${Math.round(peak / 1.28)}%)</b>` : `<b class="warn">⚠️ الميكروفون فُتح لكن لم يُسمع صوت — قد يكون ميكروفون السيارة غير موصول بالتطبيقات</b><small>${info}</small>`;
     } catch (e) { box.innerHTML = '<b class="warn">❌ ' + escapeHtml(String(e && e.message || e)) + '</b>'; }
@@ -1124,7 +1126,7 @@ const Radio = {
    *  speakers away from the guidance voice. */
   idleAudio() {
     clearTimeout(this._ia);
-    this._ia = setTimeout(() => { try { if (this.ac && this.ac.state === 'running' && !this.talking && !this.rec && !this.playing) this.ac.suspend(); } catch (e) {} }, 1500);
+    this._ia = setTimeout(() => { try { if (this.ac && this.ac.state === 'running' && !this.talking && !this.rec && !this.playing && !this.testing && !(typeof Chat !== 'undefined' && Chat.rec)) this.ac.suspend(); } catch (e) {} }, 1500);
   },
   /** iPhone: while the mic is open the sound goes to the earpiece; outside a transmission
    *  the audio session is set back to «playback» so messages come out of the loudspeaker. */
