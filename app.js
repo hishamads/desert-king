@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.31.0';
+const APP_VERSION = '3.32.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3602,7 +3602,7 @@ const Guide = {
     if (ms != null) {
       const at = new Date(Date.now() + ms);
       setTxt($('#guide-dist'), fmtDurShort(ms));
-      setTxt($('#guide-eta'), `${fmtDist(t.remaining)} · ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
+      setTxt($('#guide-eta'), `${fmtDist(t.remaining)} · وصول ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
     } else { setTxt($('#guide-dist'), fmtDist(t.remaining)); setTxt($('#guide-eta'), ''); }
     $('#guide-bottom').classList.toggle('plan', !!t.isPlan);
     // next stop (several destinations): «📍 المحطة التالية: X · 12 د · 7 كم»
@@ -4026,6 +4026,18 @@ const Voice = {
     }
     return en ? `your destination is ${side || 'nearby'}` : `ستجد وجهتك ${side || 'قريبة منك'}`;
   },
+  /** Which lanes to keep to, from the map's lane data (left → right), or '' when it isn't clear. */
+  lanePhrase(st, en) {
+    const ln = st && st.x && st.x.ln; if (!ln || ln.length < 2) return '';
+    const n = ln.length, ok = ln.map(l => !!l[1]), c = ok.filter(Boolean).length;
+    if (!c || c === n) return '';
+    const first = ok.indexOf(true), last = ok.lastIndexOf(true);
+    if (last - first + 1 !== c) return '';                                   // not side by side
+    if (last === n - 1) return en ? `Keep to the ${c === 1 ? 'right lane' : c === 2 ? 'two right lanes' : 'right lanes'}` : `التزم ${c === 1 ? 'المسار الأيمن' : c === 2 ? 'المسارين الأيمنين' : 'المسارات اليمنى'}`;
+    if (first === 0) return en ? `Keep to the ${c === 1 ? 'left lane' : c === 2 ? 'two left lanes' : 'left lanes'}` : `التزم ${c === 1 ? 'المسار الأيسر' : c === 2 ? 'المسارين الأيسرين' : 'المسارات اليسرى'}`;
+    return en ? `Keep to the ${c === 1 ? 'middle lane' : 'middle lanes'}` : `التزم ${c === 1 ? 'المسار الأوسط' : 'المسارات الوسطى'}`;
+  },
+
   onArrive(t) {
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang), side = this.arriveSide(t, lang);
     this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `لقد وصلت إلى ${nm}، ${side}.`, { urgent: true, alert: true });
@@ -4090,7 +4102,9 @@ const Voice = {
             UI.toast('📍 وصلت إلى «' + st.to + '» — المتابعة إلى «' + nn + '»', 5000);
             v.after = k;
           } else {
-            const msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
+            let msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
+            const lp = last !== 'w' ? this.lanePhrase(st, en) : '';              // like Google: «التزم المسارين الأيمنين»
+            if (lp) msg += en ? `. ${lp}` : `. ${lp}`;
             this.say(msg, { urgent: last === 'w' });
             if (last === 'w') v.after = k;                                  // speak «استمر…» once it's done
           }
