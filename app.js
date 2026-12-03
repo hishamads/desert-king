@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.28.0';
+const APP_VERSION = '3.29.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -9085,6 +9085,7 @@ const ApkUpdate = {
     if (manual) UI.toast('⏳ جارٍ البحث عن تحديث…', 3000);
     let R = null; try { R = await this.remote(); } catch (e) {}
     if (!R) { if (manual) UI.toast('تعذّر الوصول إلى GitHub — حاول لاحقاً'); return; }
+    if (await this.apkOffer(R, manual)) return;                // a new car app (APK) comes first: it has the newest files too
     if (!this.newer(R.v, APP_VERSION)) { if (manual) UI.toast(`✓ أنت على آخر إصدار (${APP_VERSION})`); return; }
     // only the files that changed (whole files) — the rest stay as they are
     const mine = await this.local();
@@ -9116,6 +9117,47 @@ const ApkUpdate = {
     // one line per file: path [TAB parts joined with |] — version.json last, so a broken download leaves the old one
     const lines = todo.filter(f => f.p !== 'version.json').map(f => f.p + (f.parts ? '\t' + f.parts.join('|') : '')).concat(['version.json']);
     AndroidApp.webUpdate(lines.join('\n'), R.v);
+  },
+  /** New APK on GitHub (version.json → apk {v, url, s}): download it inside the app and open
+   *  Android's installer — no browser, no file manager. Returns true when it was offered. */
+  /** Latest GitHub release that carries an .apk (its version from the file name / tag). */
+  async release() {
+    const r = await Search.natGet('https://api.github.com/repos/hishamads/desert-king/releases?per_page=5&u=' + Date.now(), '');
+    const list = r && r.json; if (!Array.isArray(list)) return null;
+    for (const rel of list) {
+      if (rel.draft) continue;
+      const as = (rel.assets || []).find(x => /\.apk$/i.test(x.name || ''));
+      const m = as && ((as.name.match(/(\d+\.\d+\.\d+)/) || [])[1] || (String(rel.tag_name).match(/(\d+\.\d+\.\d+)/) || [])[1]);
+      if (m) return { v: m, url: as.browser_download_url, s: as.size };
+    }
+    return null;
+  },
+  async apkOffer(R, manual) {
+    let a = R.apk, cur = '';
+    if (!a && window.AndroidApp && AndroidApp.updateApk) { try { a = await this.release(); } catch (e) {} }
+    try { cur = AndroidApp.appVersion ? AndroidApp.appVersion() : ''; } catch (e) {}
+    if (!a || !a.v || !a.url || !AndroidApp.updateApk || !cur || !this.newer(a.v, cur)) return false;
+    const mb = Math.round((a.s || 0) / 1048576);
+    if (!manual) { UI.toast(`📦 يوجد تطبيق سيارة جديد ${a.v} — من ⚙️ الإعدادات «تحديث التطبيق الآن»`, 7000); return true; }
+    if (!confirm(`📦 يوجد إصدار جديد من تطبيق السيارة ${a.v} (المثبّت ${cur}).\nحجمه نحو ${mb || 300} ميجا — يُفضَّل واي فاي.\n\nبعد التنزيل تظهر شاشة التثبيت: اضغط «تثبيت». مواقعك وإعداداتك باقية.\n\nتنزيل الآن؟`)) return true;
+    this.busy = true;
+    window.__updProgress = (pct, done, total) => {
+      const bar = this.bar(); bar.style.display = 'block';
+      bar.firstElementChild.style.width = Math.max(0, pct) + '%';
+      bar.lastElementChild.textContent = `⬇ تطبيق السيارة ${a.v}: ${pct >= 0 ? pct + '% · ' : ''}${done}/${total || mb} ميجا`;
+    };
+    window.__updDone = (ok, msg) => {
+      this.busy = false; this.bar().style.display = 'none';
+      if (!ok) { UI.toast('تعذّر تنزيل التحديث — تأكد من الإنترنت وحاول مرة أخرى', 6000); return; }
+      UI.toast(msg === 'allow' ? 'اسمح للتطبيق بـ«تثبيت التطبيقات» ثم ارجع واضغط «تحديث التطبيق الآن» مرة أخرى — الملف نُزِّل ولن يُعاد تنزيله' : '📦 اضغط «تثبيت» في الشاشة التي ظهرت', 9000);
+    };
+    // already downloaded earlier (e.g. stopped at the «allow» step)? install it straight away
+    try { if (AndroidApp.installDownloaded && localStorage.getItem('apkGot') === a.v && AndroidApp.installDownloaded()) { this.busy = false; return true; } } catch (e) {}
+    const done0 = window.__updDone;
+    window.__updDone = (ok, msg) => { if (ok) try { localStorage.setItem('apkGot', a.v); } catch (e) {} done0(ok, msg); };
+    window.__updProgress(0, 0, mb);
+    AndroidApp.updateApk(a.url);
+    return true;
   },
   bar() {
     let b = document.getElementById('upd-bar');
