@@ -199,14 +199,14 @@
     <div class="ov-grid" id="ov-grid">
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="spring"><i>🌱</i><b>كشف الربيع</b><small>الخضرة من الأقمار الصناعية</small></button>
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="water"><i>💧</i><b>كشف المياه</b><small>الغدران والرطوبة</small></button>
-      <button type="button" class="ov-btn" data-act="ov-toggle" data-k="rain"><i>🌧️</i><b>رادار الأمطار</b><small>آخر ساعتين</small></button>
+      <button type="button" class="ov-btn" data-act="ov-toggle" data-k="rain"><i>🌧️</i><b>الأمطار</b><small>الرادار + توقعات 6 ساعات</small></button>
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="shade"><i>⛰️</i><b>تظليل التضاريس</b><small>الجبال والأودية</small></button>
     </div>
     <label class="fld" id="ov-op-row" hidden>شفافية الطبقة
       <input type="range" id="ov-op" min="0.3" max="1" step="0.05">
     </label>
     <p class="hint" id="ov-hint">كشف الربيع والمياه من صور Sentinel‑2 (دقة 10 م، تُحدَّث كل بضعة أيام). الأخضر = نبات، والأزرق = ماء أو رطوبة.</p>
-    <button type="button" class="btn btn-block" data-act="rain-forecast">🌦️ توقعات الأمطار لهذا المكان (7 أيام)</button>
+    <button type="button" class="btn btn-block" data-act="wx-open">🌦️ الطقس: الحرارة والأمطار والتوقعات (7 أيام)</button>
     <div id="rain-fc" class="rain-fc" hidden></div>
     <h3 class="sub-h">شكل مؤشر موقعي</h3>
     <div class="me-pick" id="me-pick">
@@ -354,6 +354,11 @@
       <button class="tool" data-act="sosrx-close"><span>🔕</span><b>تم الاطلاع</b><small>إيقاف التنبيه</small></button>
       <button class="tool" data-act="sosrx-clear" style="grid-column: 1 / -1"><span>🗑️</span><b>إزالة من خريطتي</b><small>إن انتهى الموقف ولم يلغها المستغيث</small></button>
     </div>
+  </section>
+
+  <section class="sheet" id="sheet-wx" aria-label="الطقس">
+    <div class="sheet-head"><h2>🌦️ الطقس</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div id="wx-box"></div>
   </section>
 
   <section class="sheet" id="sheet-locin" aria-label="موقع وصل">
