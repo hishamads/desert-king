@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.21.0';
+const APP_VERSION = '3.22.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1033,11 +1033,25 @@ const Radio = {
   muEnc(bufs, rate, out) {
     let n = 0; bufs.forEach(b => { n += b.length; });
     const all = new Float32Array(n); let o = 0; bufs.forEach(b => { all.set(b, o); o += b.length; });
+    // noise gate: frames near the background level (between words) are turned right down
+    const F = Math.max(64, Math.round(rate * 0.02)), nf = Math.floor(n / F), rms = new Float32Array(nf);
+    for (let f = 0; f < nf; f++) { let q = 0; for (let j = f * F; j < (f + 1) * F; j++) q += all[j] * all[j]; rms[f] = Math.sqrt(q / F); }
+    if (nf > 4) {
+      const sorted = Array.from(rms).sort((a, b) => a - b), floor = Math.max(0.004, sorted[Math.floor(nf * 0.2)]);
+      let gk = 1;
+      for (let f = 0; f < nf; f++) {
+        const want = rms[f] > floor * 2.2 ? 1 : rms[f] > floor * 1.5 ? 0.45 : 0.12;
+        for (let j = f * F; j < (f + 1) * F; j++) { gk += (want - gk) * 0.004; all[j] *= gk; }          // smooth, no clicks
+      }
+    }
+    // level: the loudest part brought near full scale (at most ×5), so quiet mics are heard well
+    let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(all[i]); if (a > pk) pk = a; }
+    const amp = pk > 0.01 ? Math.min(5, 0.9 / pk) * 1.6 : 1.6;
     const k = rate / out, m = Math.floor(n / k), u = new Uint8Array(m);
     for (let i = 0; i < m; i++) {
       const a = Math.floor(i * k), b = Math.min(n, Math.floor((i + 1) * k)); let sum = 0;
       for (let j = a; j < b; j++) sum += all[j];
-      let v = Math.max(-1, Math.min(1, (sum / Math.max(1, b - a)) * 1.6)) * 32767 | 0;
+      let v = Math.max(-1, Math.min(1, (sum / Math.max(1, b - a)) * amp)) * 32767 | 0;
       const sign = v < 0 ? 0x80 : 0; if (v < 0) v = -v; if (v > 32635) v = 32635; v += 0x84;
       let ex = 7; for (let mk = 0x4000; (v & mk) === 0 && ex > 0; ex--, mk >>= 1) {}
       u[i] = ~(sign | (ex << 4) | ((v >> (ex + 3)) & 0x0f)) & 0xff;
@@ -1061,7 +1075,7 @@ const Radio = {
     if (!this.canTalk()) return false;
     try {
       this.route('play-and-record');
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
       // standby, like a radio that is switched on: the mic is muted (nothing goes out) until you press
       this.stream.getAudioTracks().forEach(t => { t.enabled = !!this.talking; });
       Object.values(this.pcs).forEach(x => this.attachMic(x.pc));
@@ -1085,7 +1099,7 @@ const Radio = {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') await ac.resume();
       this.stream.getAudioTracks().forEach(t => { t.enabled = true; });
-      const src = ac.createMediaStreamSource(this.stream), an = ac.createAnalyser(); an.fftSize = 512; src.connect(an);
+      const src = ac.createMediaStreamSource(this.stream), an = ac.createAnalyser(); an.fftSize = 512; this.voice(ac, src).connect(an);
       const buf = new Uint8Array(an.fftSize); let peak = 0; const t0 = Date.now();
       box.innerHTML = '🎙️ تكلّم الآن… <div class="mt-bar"><i id="mt-lvl"></i></div>';
       await new Promise(res => { const tick = () => {
@@ -1407,6 +1421,18 @@ const Radio = {
     clearTimeout(this._rel); this._rel = setTimeout(() => { if (!this.talking) this.releaseMic(); }, /iP(hone|ad|od)/.test(navigator.userAgent) ? 0 : 8000);   // iPhone: at once, so replies stay on the loudspeaker   // …the mic closes 8 s later (a quick reply starts instantly)
     if (this.stream) this.stream.getAudioTracks().forEach(t => { t.enabled = false; });
   },
+  /** Voice clean-up before recording: cuts road/engine rumble and hiss (only the speech band
+   *  stays), evens out loud and soft speech, then lifts the level (the car mic is quiet). */
+  voice(ac, src) {
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 220; hp.Q.value = 0.7;     // engine, wind rumble
+    const hp2 = ac.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 220; hp2.Q.value = 0.7;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600; lp.Q.value = 0.7;        // hiss, fan noise
+    const cp = ac.createDynamicsCompressor();
+    cp.threshold.value = -42; cp.knee.value = 18; cp.ratio.value = 6; cp.attack.value = 0.004; cp.release.value = 0.25;
+    const g = ac.createGain(); g.gain.value = +(S.settings.radioBoost || 3);
+    src.connect(hp); hp.connect(hp2); hp2.connect(lp); lp.connect(cp); cp.connect(g);
+    return g;
+  },
   recStart() {
     this.rec = null; clearInterval(this._segT);
     try {
@@ -1414,7 +1440,7 @@ const Radio = {
       const ac = this.ac || (this.ac = new AC()); if (ac.state === 'suspended') ac.resume();
       const src = ac.createMediaStreamSource(this.stream), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
       pr.onaudioprocess = e => { if (this.rec && this.rec.pr === pr) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-      src.connect(pr); pr.connect(ac.destination);
+      this.voice(ac, src).connect(pr); pr.connect(ac.destination);
       this.rec = { src, pr, bufs, rate: ac.sampleRate, tx: Math.random().toString(36).slice(2, 8), s: 0 };
       this._segT = setInterval(() => this.recSeg(false), 4000);
     } catch (e) { this.rec = null; UI.toast('تعذّر التسجيل على هذا الجهاز', 3000); }
@@ -1537,6 +1563,7 @@ const Radio = {
     $$('[data-act=radio-ptt]').forEach(b => b.classList.toggle('on', b.dataset.v === (S.settings.radioPtt === 'toggle' ? 'toggle' : 'hold')));
     const pl = $('.ptt-big b'); if (pl) pl.textContent = this.talking ? (S.settings.radioPtt === 'toggle' ? 'على الهواء — اضغط للإنهاء' : 'على الهواء…') : (S.settings.radioPtt === 'toggle' ? 'اضغط مرة وتكلّم' : 'اضغط مطولاً وتكلّم');
     try { Push.sync(); } catch (e) {}
+    $$('[data-act=radio-boost]').forEach(b => b.classList.toggle('on', +b.dataset.v === +(S.settings.radioBoost || 3)));
     try { this.syncFloor(); } catch (e) {}
     try { const v = document.body.classList.contains('radio-on') && document.body.classList.contains('radio-fab'); if (v !== this._fabVis) { this._fabVis = v; if (FabFit.go) FabFit.go(); } } catch (e) {}
     const lk = $('#radio-links');
@@ -1788,7 +1815,7 @@ const Chat = {
       const AC = window.AudioContext || window.webkitAudioContext; const ac = Radio.ac || (Radio.ac = new AC()); if (ac.state === 'suspended') ac.resume();
       const src = ac.createMediaStreamSource(Radio.stream), pr = ac.createScriptProcessor(4096, 1, 1), bufs = [];
       pr.onaudioprocess = e => bufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-      src.connect(pr); pr.connect(ac.destination);
+      Radio.voice(ac, src).connect(pr); pr.connect(ac.destination);
       this.rec = { src, pr, bufs, rate: ac.sampleRate, t0: Date.now() };
       document.body.classList.add('chat-rec'); Radio.sndTalk();
       this._max = setTimeout(() => this.recUp(), 120000);
@@ -8413,6 +8440,7 @@ const Actions = {
   'sos-active'() { SOS.manage(); },
   'sosrx-clear'() { SOSRx.clear(); },
   'chat-open'() { Chat.open(); },
+  'radio-boost'(el) { S.settings.radioBoost = +el.dataset.v; saveSettings(); $$('[data-act=radio-boost]').forEach(b => b.classList.toggle('on', b === el)); UI.toast('🎚️ حساسية الميكروفون: ' + el.textContent.trim()); },
   'chat-loc'() { Chat.sendLoc(); },
   async 'chat-go'(el) { Chat.go(await Chat.target(el)); },
   async 'chat-show'(el) { Chat.show(await Chat.target(el)); },
