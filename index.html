@@ -72,6 +72,7 @@
           <span class="sp-text">إلى أين؟</span>
           <span id="gps-chip" class="gps-chip" title="حالة GPS"><i id="gps-dot" class="dot dot-off"></i><b id="gps-lbl">GPS</b></span>
         </button>
+        <button type="button" id="loc-mark" class="loc-mark" data-act="loc-mark" aria-label="موقع مُستلَم" hidden>📍<i></i></button>
       </div>
       <button type="button" id="sos-active" class="sos-active" data-act="sos-active" hidden>🆘 استغاثتك نشطة — اضغط للإلغاء</button>
       <div class="map-chips" id="map-chips">
@@ -145,6 +146,10 @@
         </div>
         <button id="guide-voice" class="nt-voice" data-act="voice-toggle" aria-label="الصوت">🔊</button>
       </div>
+      <div class="nt-sign" id="guide-sign" hidden><b class="ns-ex" id="guide-ex"></b><b class="ns-ref" id="guide-ref"></b><span class="ns-dst" id="guide-dst"></span></div>
+      <div class="nt-bar" id="guide-bar" hidden><i id="guide-bar-i"></i></div>
+      <div class="nt-jv" id="guide-jv" hidden></div>
+      <div class="nt-lanes" id="guide-lanes" hidden></div>
       <div class="nt-then" id="guide-then" hidden><span>ثم</span><svg id="guide-then-ic" class="man-ic" viewBox="0 0 100 100" aria-hidden="true"></svg></div>
     </div>
     <div id="guide-bottom" class="nav-bottom" hidden>
@@ -567,6 +572,7 @@
 
     <div class="menu-group">
       <h3>🚗 خيارات القيادة</h3>
+      <label class="switch-row"><span>🛣️ منظر التقاطع والمسارات قبل المخارج <small class="muted">(مثل Sygic)</small></span><input type="checkbox" id="set-jview"></label>
       <label class="switch-row"><span>🚦 إظهار السرعة المسموحة للطريق <small class="muted">(من خرائط OSM — تُحفظ للاستخدام بدون إنترنت)</small></span><input type="checkbox" id="set-speedlimit"></label>
       <label class="switch-row"><span>🔔 تنبيه خفيف عند تجاوز السرعة</span><input type="checkbox" id="set-speedwarn"></label>
       <label class="fld">هامش التنبيه فوق السرعة المسموحة
@@ -679,7 +685,10 @@
   <!-- Offline search («إلى أين؟») -->
   <section class="sheet sheet-tall" id="sheet-search" aria-label="البحث">
     <div class="sheet-head"><h2>🔎 إلى أين؟</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <input id="srch-q" class="srch-input" type="search" placeholder="اسم مدينة، قرية، وادي، محطة… أو إحداثيات" autocomplete="off" enterkeyhint="search">
+    <div class="srch-row">
+      <input id="srch-q" class="srch-input" type="search" placeholder="اسم مكان، إحداثيات، أو الصق رابط موقع" autocomplete="off" enterkeyhint="search">
+      <button type="button" class="srch-paste" data-act="srch-paste" aria-label="لصق رابط">📋<small>لصق</small></button>
+    </div>
     <button class="btn btn-block" style="margin-top:8px" data-act="plan-full">🧭 تخطيط مسار (من / إلى)</button>
     <p class="hint" id="srch-hint"></p>
     <div id="srch-res"></div>

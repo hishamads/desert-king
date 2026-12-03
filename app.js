@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.24.0';
+const APP_VERSION = '3.25.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1850,15 +1850,26 @@ const Chat = {
   },
   /** A place arrived: offer to go there at once (the car too). */
   /** A place arrived: a bar at the top of the app — «توجّه» or «إلغاء» (stays until you choose). */
-  offer(o) {
-    this.pending = o;
+  offer(o, quiet) {
+    this.pending = o; this.mark(o);
     const b = $('#loc-banner'); if (!b) return;
     $('#lb-who').textContent = '📍 ' + o.n + ' أرسل موقعاً';
     $('#lb-name').textContent = (o.name || 'موقع') + (S.pos && isFinite(o.lat) ? ' · ' + fmtDist(haversine(S.pos.lat, S.pos.lon, o.lat, o.lon)) : '');
     b.hidden = false;
-    Radio.seq([[1100, 80, 40], [1500, 120]]);
+    if (!quiet) Radio.seq([[1100, 80, 40], [1500, 120]]);
   },
   dismiss() { const b = $('#loc-banner'); if (b) b.hidden = true; this.pending = null; },
+  /** «📍» next to «إلى أين؟»: a received place you haven't gone to yet (kept 12 h). */
+  mark(o) {
+    try { if (o === null) localStorage.removeItem('dk-lastloc'); else if (o) localStorage.setItem('dk-lastloc', JSON.stringify(Object.assign({ at: Date.now() }, o))); } catch (e) {}
+    let l = null; try { l = JSON.parse(localStorage.getItem('dk-lastloc') || 'null'); } catch (e) {}
+    if (l && Date.now() - (l.at || 0) > 12 * 3600e3) { l = null; try { localStorage.removeItem('dk-lastloc'); } catch (e) {} }
+    const b = $('#loc-mark'); if (!b) return l;
+    b.hidden = !l;
+    if (l) b.title = '📍 ' + (l.n || '') + ': ' + (l.name || 'موقع');
+    return l;
+  },
+  reoffer() { const l = this.mark(); if (l) this.offer(l, true); },
   async target(el) {                                        // button → coordinates (a short link is read first)
     if (el.dataset.lat) return { lat: +el.dataset.lat, lon: +el.dataset.lon, name: el.dataset.n || '' };
     if (el.dataset.url) {
@@ -2624,6 +2635,10 @@ function parsePair(str) {
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||
           s.match(/\/(?:place|search|dir)\/\+?(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)/) ||    // …/maps/place/24.7,46.6  …/search/24.7,+46.6
           s.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) ||
+          s.match(/[?&]mlat=(-?\d+\.\d+)&mlon=(-?\d+\.\d+)/) ||                    // openstreetmap.org/?mlat=…&mlon=…
+          s.match(/#map=\d+\/(-?\d+\.\d+)\/(-?\d+\.\d+)/) ||                         // openstreetmap.org/#map=15/24.7/46.6
+          s.match(/geo:(-?\d+\.\d+),\s*(-?\d+\.\d+)/i) ||                            // geo:24.7,46.6
+          s.match(/[?&](?:ll|sll|coordinate)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||    // Apple Maps / Waze
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (m) return ok(parseFloat(m[1]), parseFloat(m[2]));
   const dms = [...s.matchAll(/(\d+)\s*°\s*(\d+)\s*['′]\s*([\d.]+)\s*(?:"|″|'')?\s*([NSEWnsew])/g)];
@@ -3359,7 +3374,7 @@ const Guide = {
     Store.kvSet('activePlan', null).catch(() => {});
     $('#guide').hidden = true;
     $('#guide-bottom').hidden = true;
-    document.body.classList.remove('guiding');
+    document.body.classList.remove('guiding'); try { JView.update(null); } catch (e) {}
     try { DriveView.leave(); } catch (e) {}
     MapView.renderPlan();
     MapView.renderGuide();
@@ -3563,8 +3578,10 @@ const Guide = {
         thenEl.hidden = false;
       } else thenEl.hidden = true;
       setTxt(nextEl, text);
+      JView.update(nx, d, t.steps[i - 1]);
     } else {
       manEl.setAttribute('hidden', ''); arrEl.style.display = ''; thenEl.hidden = true; setTxt(roadEl, '');
+      JView.update(null);
     }
     if (nx) {
       // (text already set)
@@ -3619,6 +3636,135 @@ const Guide = {
       kindEl.classList.toggle('off', kind !== 'road');
       kindEl.hidden = false;
     } else kindEl.hidden = true;
+  }
+};
+
+/* =====================================================================
+ * §10j SYGIC-STYLE GUIDANCE EXTRAS — signpost (exit + destination), a bar that shrinks
+ * to the turn, lane assist and a drawn 3D junction view before exits / forks /
+ * roundabouts / U-turns. All drawn here (SVG) — no images, works offline. The pieces
+ * live inside the guide card, so they follow it: full width on top of a phone, the
+ * top-left panel on a car screen of any size.
+ * ===================================================================== */
+const JView = {
+  LANE_A: { 'straight': 0, 'none': 0, 'slight right': 40, 'right': 90, 'sharp right': 135, 'uturn': -180,
+            'slight left': -40, 'left': -90, 'sharp left': -135, 'merge to right': 30, 'merge to left': -30 },
+  _k: '', _lk: '',
+
+  /** Which picture fits this step (null = none). */
+  scene(st) {
+    const m = st && st.m; if (!m) return null;
+    const mod = m.modifier || '', type = m.type || '';
+    const side = /left/.test(mod) ? 'L' : 'R';
+    if (/roundabout|rotary/.test(type)) return { k: 'round', side, exit: m.exit || 1, mod };
+    if (mod === 'uturn') return { k: 'uturn', side: 'L' };
+    if (type === 'off ramp' || (type === 'turn' && /slight/.test(mod) && st.x && st.x.mw)) return { k: 'exit', side };
+    if (type === 'fork') return { k: 'fork', side };
+    if (type === 'on ramp' && /slight|right|left/.test(mod)) return { k: 'exit', side };
+    if ((type === 'turn' || type === 'end of road') && /right|left/.test(mod) && !/slight/.test(mod) && st.x && st.x.ln) return { k: 'turn', side };
+    return null;
+  },
+
+  /** Lanes: from OSM, or a likely guess for exits / forks («أقصى اليمين»). */
+  lanes(st, sc) {
+    if (st.x && st.x.ln) return st.x.ln;
+    if (!sc || (sc.k !== 'exit' && sc.k !== 'fork')) return null;
+    const turn = sc.side === 'R' ? 'slight right' : 'slight left';
+    const l = [['straight', 0], ['straight', 0], ['straight', 0]];
+    if (sc.k === 'fork') { l[sc.side === 'R' ? 2 : 0] = [turn, 1]; l[1] = ['straight;' + turn, 1]; }
+    else l[sc.side === 'R' ? 2 : 0] = [turn, 1];
+    return l;
+  },
+
+  laneSvg(ind, on) {
+    const arrows = ind.split(';').map(x => this.LANE_A[x] != null ? this.LANE_A[x] : 0);
+    const c = on ? '#fff' : 'rgba(255,255,255,.38)';
+    let g = '';
+    for (const a of arrows) {
+      if (Math.abs(a) >= 180) { g += `<path d="M30 44 V22 A9 9 0 0 0 12 22 V30" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round"/><polygon points="12,38 5,27 19,27" fill="${c}"/>`; continue; }
+      const r = a * Math.PI / 180, ex = 24 + Math.sin(r) * 16, ey = 24 - Math.cos(r) * 16;
+      const ux = Math.sin(r), uy = -Math.cos(r), nx = -uy, ny = ux, hx = ex + ux * 7, hy = ey + uy * 7;
+      g += `<path d="M24 46 V28 L${ex.toFixed(1)} ${ey.toFixed(1)}" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>` +
+           `<polygon points="${hx.toFixed(1)},${hy.toFixed(1)} ${(ex - ux * 2 + nx * 8).toFixed(1)},${(ey - uy * 2 + ny * 8).toFixed(1)} ${(ex - ux * 2 - nx * 8).toFixed(1)},${(ey - uy * 2 - ny * 8).toFixed(1)}" fill="${c}"/>`;
+    }
+    return `<svg viewBox="0 0 48 48" class="${on ? 'on' : ''}">${g}</svg>`;
+  },
+
+  /** The drawn junction: sky, ground, the road in perspective, the way to take in blue
+   *  with a white arrow, a green sign with the destination, a distance chip. */
+  jvSvg(sc, st, night) {
+    const sky = night ? '#0d1b2e' : '#8ec1ea', sky2 = night ? '#1b2f4a' : '#cfe6f7', gnd = night ? '#2a2a24' : '#d9c79c';
+    const road = night ? '#3a3f47' : '#5a6068', blue = '#1a73e8', W = '#fff';
+    let body = '';
+    if (sc.k === 'exit' || sc.k === 'fork') {
+      const main = sc.k === 'fork' ? `<polygon points="30,170 128,62 150,62 168,170" fill="${road}"/>` : `<polygon points="10,170 124,62 168,62 206,170" fill="${road}"/>`;
+      const br = sc.k === 'fork' ? `<polygon points="182,170 160,62 182,62 300,150 300,170" fill="${blue}"/>`
+                                 : `<polygon points="214,170 172,62 186,62 300,128 300,170" fill="${road}"/><polygon points="226,170 178,72 210,84 290,170" fill="${blue}"/>`;
+      body = main + br +
+        (sc.k === 'fork' ? '' : `<line x1="72" y1="170" x2="138" y2="62" stroke="${W}" stroke-width="2" stroke-dasharray="12 10"/><line x1="140" y1="170" x2="150" y2="62" stroke="${W}" stroke-width="2" stroke-dasharray="12 10"/>`) +
+        `<line x1="207" y1="170" x2="170" y2="62" stroke="${W}" stroke-width="3"/>` +
+        `<path d="M${sc.k === 'fork' ? 232 : 250} 160 L${sc.k === 'fork' ? 214 : 226} 116 L${sc.k === 'fork' ? 238 : 252} 104" fill="none" stroke="${W}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<polygon points="${sc.k === 'fork' ? '250,98 230,96 240,114' : '264,98 244,96 254,114'}" fill="${W}"/>`;
+    } else if (sc.k === 'turn') {
+      body = `<polygon points="60,170 136,74 164,74 240,170" fill="${road}"/><polygon points="0,96 300,96 300,74 0,74" fill="${road}"/>` +
+        `<line x1="150" y1="170" x2="150" y2="100" stroke="${W}" stroke-width="2" stroke-dasharray="12 10"/>` +
+        `<path d="M176 170 L170 102 Q168 86 186 85 L300 85" fill="none" stroke="${blue}" stroke-width="22" stroke-linejoin="round"/>` +
+        `<path d="M176 160 L171 104 Q170 90 186 89 L262 89" fill="none" stroke="${W}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><polygon points="280,89 260,78 260,100" fill="${W}"/>`;
+    } else if (sc.k === 'round') {
+      const n = Math.min(Math.max(+sc.exit || 1, 1), 4);
+      body = `<polygon points="100,170 136,112 164,112 200,170" fill="${road}"/><ellipse cx="150" cy="92" rx="96" ry="28" fill="${road}"/><ellipse cx="150" cy="92" rx="52" ry="13" fill="${night ? '#2f5a2a' : '#7cb35c'}"/>` +
+        `<polygon points="30,96 0,104 0,88 40,84" fill="${road}"/><polygon points="270,96 300,104 300,88 260,84" fill="${road}"/><polygon points="140,66 136,40 164,40 160,66" fill="${road}"/>`;
+      const ex = n === 1 ? 'M164 150 Q190 110 232 104 L300 98' : n === 2 ? 'M162 150 Q176 112 200 100 Q190 76 156 66 L152 42' : 'M160 150 Q186 112 230 96 Q240 74 150 68 Q70 70 60 88 L0 96';
+      body += `<path d="${ex}" fill="none" stroke="${blue}" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><path d="${ex}" fill="none" stroke="${W}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 9"/>` +
+        `<circle cx="${n === 1 ? 292 : n === 2 ? 152 : 6}" cy="${n === 1 ? 98 : n === 2 ? 44 : 96}" r="7" fill="${W}"/>` +
+        `<rect x="132" y="80" width="36" height="24" rx="12" fill="${W}"/><text x="150" y="97" text-anchor="middle" font-size="15" font-weight="800" fill="${blue}">${n}</text>`;
+    } else if (sc.k === 'uturn') {
+      body = `<polygon points="20,170 128,62 172,62 280,170" fill="${road}"/><polygon points="146,170 149,62 151,62 154,170" fill="${night ? '#bbb' : '#e8e8e8'}"/>` +
+        `<path d="M200 170 L170 88 Q150 62 132 88 L100 170" fill="none" stroke="${blue}" stroke-width="24" stroke-linejoin="round"/>` +
+        `<path d="M196 158 L170 92 Q150 70 134 92 L112 148" fill="none" stroke="${W}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><polygon points="106,164 100,140 122,146" fill="${W}"/>`;
+    }
+    const dst = (st.x && st.x.dst) || (st.m && st.m.type !== 'arrive' ? st.nm : '') || '';
+    const sx = sc.side === 'R' ? 178 : 8;
+    const sign = dst ? `<g><rect x="${sx}" y="18" width="114" height="32" rx="5" fill="#0b6e3d" stroke="#fff" stroke-width="2"/><text x="${sx + 57}" y="39" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${escapeHtml(dst.length > 16 ? dst.slice(0, 15) + '…' : dst)}</text></g>` : '';
+    const mirror = sc.side === 'L' && sc.k !== 'round' && sc.k !== 'uturn' ? ' transform="translate(300 0) scale(-1 1)"' : '';
+    return `<svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="jvs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>` +
+      `<rect width="300" height="62" fill="url(#jvs)"/><rect y="62" width="300" height="108" fill="${gnd}"/><g${mirror}>${body}</g>${sign}<g class="jv-d"><rect x="${sc.side === 'R' ? 8 : 222}" y="122" width="70" height="26" rx="13" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="${sc.side === 'R' ? 43 : 257}" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#fff"></text></g></svg>`;
+  },
+
+  update(st, d, prev) {
+    const sign = $('#guide-sign'), bar = $('#guide-bar'), jv = $('#guide-jv'), ln = $('#guide-lanes');
+    if (!sign) return;
+    if (!st) { sign.hidden = bar.hidden = jv.hidden = ln.hidden = true; document.body.classList.remove('jv-on'); this._k = this._lk = ''; return; }
+    const x = st.x || {};
+    // 1. signpost: exit number (yellow) · road number · destination
+    const ex = x.ex || ((/roundabout|rotary/.test(st.m && st.m.type || '') && st.m.exit) ? X('مخرج ', 'Exit ') + st.m.exit : '');
+    setTxt($('#guide-ex'), x.ex ? X('مخرج ', 'Exit ') + x.ex : ex);
+    setTxt($('#guide-ref'), x.ref || '');
+    setTxt($('#guide-dst'), x.dst ? '➜ ' + x.dst : '');
+    $('#guide-ex').hidden = !(x.ex || ex); $('#guide-ref').hidden = !x.ref;
+    sign.hidden = !(x.ex || ex || x.ref || x.dst);
+    // 2. the bar that shrinks to the turn (last 800 m)
+    const span = Math.min(800, prev ? Math.max(150, st.along - prev.along) : 800);
+    if (d <= span && d > 0) { bar.hidden = false; $('#guide-bar-i').style.width = Math.max(0, Math.min(100, d / span * 100)).toFixed(1) + '%'; }
+    else bar.hidden = true;
+    // 3. lanes + junction view, only when close (≤ 900 m) and not past it
+    const on = S.settings.jview !== false && d < 900 && d > -15;
+    const sc = this.scene(st), lanes = on ? this.lanes(st, sc) : null;
+    const lk = lanes ? lanes.map(l => l.join('')).join('|') : '';
+    if (lk !== this._lk) { ln.innerHTML = lanes ? lanes.map(l => this.laneSvg(l[0], l[1])).join('') : ''; this._lk = lk; }
+    ln.hidden = !lanes;
+    const night = document.documentElement.classList.contains('night');
+    const showJv = on && sc && d < 750 && window.innerHeight >= 330;
+    const k = showJv ? JSON.stringify([sc, st.along, night, x.dst]) : '';
+    if (k !== this._k) { jv.innerHTML = showJv ? this.jvSvg(sc, st, night) : ''; this._k = k; }
+    jv.hidden = !showJv;
+    document.body.classList.toggle('jv-on', !!showJv);
+    if (showJv) {                                              // very short screen: never cover the bottom card
+      const gb = $('#guide').getBoundingClientRect(), bb = $('#guide-bottom').getBoundingClientRect();
+      if (bb.height && gb.bottom > bb.top - 6 && gb.left < bb.right && bb.left < gb.right) { jv.hidden = true; document.body.classList.remove('jv-on'); }
+    }
+    const gh = $('#guide').offsetHeight; if (gh && gh !== this._gh) { this._gh = gh; document.body.style.setProperty('--gh', gh + 'px'); }
+    if (showJv) { const t = $('#jv-dist'); if (t) setTxt(t, d < 40 ? X('الآن', 'Now') : fmtDist(d)); }
   }
 };
 
@@ -4059,6 +4205,21 @@ const Router = {
     }
   },
 
+  /** Sygic-style extras of an OSRM step: signpost destinations, exit number, road ref,
+   *  lanes at the manoeuvre (left → right, with the valid ones) and the road class. */
+  extra(st) {
+    const x = {};
+    if (st.destinations) x.dst = String(st.destinations).split(':').pop().split(',').slice(0, 2).join('، ').trim();
+    if (st.exits) x.ex = String(st.exits).split(';')[0].trim();
+    if (st.ref) x.ref = String(st.ref).split(';')[0].trim();
+    const it = st.intersections && st.intersections[0];
+    if (it && it.lanes && it.lanes.length > 1 && it.lanes.length <= 8 && it.lanes.some(l => l.valid) && it.lanes.some(l => !l.valid))
+      x.ln = it.lanes.map(l => [(l.indications || ['straight']).join(';'), l.valid ? 1 : 0]);
+    const cl = (st.intersections || []).map(i => (i.classes || []).join(',')).join(',');
+    if (/motorway/.test(cl)) x.mw = 1;
+    return Object.keys(x).length ? x : undefined;
+  },
+
   /** Ask OSRM for a driving route a → b. Throws when offline / no route. */
   async osrm(a, b) {
     const url = `${ROUTER_URL}${a.lon.toFixed(6)},${a.lat.toFixed(6)};${b.lon.toFixed(6)},${b.lat.toFixed(6)}` +
@@ -4076,7 +4237,7 @@ const Router = {
         for (const st of (rt.legs[0] && rt.legs[0].steps) || []) {
           const mv = st.maneuver || {};
           steps.push({ rel: acc, text: this.stepText(st), type: mv.type,
-                       m: { type: mv.type, modifier: mv.modifier, exit: mv.exit }, nm: st.name || '' });
+                       m: { type: mv.type, modifier: mv.modifier, exit: mv.exit }, nm: st.name || '', x: Router.extra(st) });
           acc += st.distance;
         }
         return {
@@ -4248,7 +4409,7 @@ const Router = {
       if (part.kind === 'road' && part.steps) {
         for (const s of part.steps) {
           if (s.type === 'arrive' && pi < parts.length - 1) continue;   // replaced below
-          steps.push({ along: startAlong + s.rel, text: s.text, kind: 'road', m: s.m, nm: s.nm });
+          steps.push({ along: startAlong + s.rel, text: s.text, kind: 'road', m: s.m, nm: s.nm, x: s.x });
         }
       } else if (part.kind === 'offroad') {
         steps.push({ along: startAlong, text: 'ادخل غير المعبّد — اتبع المسار المحفوظ', kind: 'offroad', sp: 'off' });
@@ -7149,8 +7310,8 @@ const Search = {
     const pair = parsePair(q);
     if (pair) {
       let pn = ''; try { const m = q.match(/\/maps\/place\/([^/@?]+)/); if (m) pn = decodeURIComponent(m[1]).replace(/\+/g, ' '); } catch (e) {}
-      const isLink = /google\.[a-z.]+\/maps|maps\.google\./i.test(q);
-      out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isLink ? 'رابط جوجل ماب' : 'إحداثيات', type: 'coord' });
+      const isG = /google\.[a-z.]+\/maps|maps\.google\./i.test(q), isLink = isG || /https?:\/\/|geo:/i.test(q);
+      out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isG ? 'رابط جوجل ماب' : isLink ? 'رابط موقع' : 'إحداثيات', type: 'coord' });
     }
 
     // «بير»، «غدير»، «روضة قريبة»، «جبال»… alone → the nearest desert landmarks of that kind
@@ -7705,8 +7866,17 @@ const Search = {
     const n0 = this.results.length;
     this.results = this.results.concat(g);
     if (!this.results.length) { box.innerHTML = busy || `<p class="empty">${X('لا توجد نتائج', 'No results')}${navigator.onLine === false ? X(' — لا يوجد إنترنت للبحث الموسّع', ' — offline, no wider search') : ''}</p>`; return; }
+    if (this._autoPick) setTimeout(() => this.autoPick(), 0);
     box.innerHTML = this.results.slice(0, n0).map((r, k) => this.itemHtml(r, k)).join('') + busy +
       (g.length ? `<div class="srch-gsep"><span>${X('نتائج Google', 'Google results')}</span></div>` + g.map((r, i) => this.itemHtml(r, n0 + i)).join('') + `<p class="srch-gby">Powered by Google</p>` : '');
+  },
+
+  /** After «📋 لصق»: a link/coordinates that resolved → open it at once (no extra tap). */
+  autoPick() {
+    if (!this._autoPick || Date.now() - this._autoPick > 20000) return;
+    const k = (this.results || []).findIndex(r => r.type === 'coord');
+    if (k < 0) return;
+    this._autoPick = 0; this.pick(k);
   },
 
   async pick(k) {
@@ -8311,6 +8481,7 @@ function syncSettingsForm() {
   if (window.AndroidApp && AndroidApp.floatSet) { $('#row-float').hidden = false; try { $('#set-float').checked = !!AndroidApp.floatOn(); } catch (e) {} }
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
+  $('#set-jview').checked = S.settings.jview !== false;
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
@@ -8530,10 +8701,11 @@ const Actions = {
   'chat-open'() { Chat.open(); },
   'radio-boost'(el) { S.settings.radioBoost = +el.dataset.v; saveSettings(); $$('[data-act=radio-boost]').forEach(b => b.classList.toggle('on', b === el)); UI.toast('🎚️ حساسية الميكروفون: ' + el.textContent.trim()); },
   'chat-loc'() { Chat.sendLoc(); },
-  async 'chat-go'(el) { Chat.go(await Chat.target(el)); },
+  async 'chat-go'(el) { const p = await Chat.target(el); if (p) Chat.mark(null); Chat.go(p); },
   async 'chat-show'(el) { Chat.show(await Chat.target(el)); },
-  async 'locin-go'() { let p = Chat.pending; Chat.dismiss(); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.go(p); },
-  async 'locin-show'() { let p = Chat.pending; Chat.dismiss(); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.show(p); },
+  'loc-mark'() { Chat.reoffer(); },
+  async 'locin-go'() { let p = Chat.pending; Chat.dismiss(); Chat.mark(null); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.go(p); },
+  async 'locin-show'() { let p = Chat.pending; Chat.dismiss(); Chat.mark(null); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.show(p); },
   'locin-no'() { Chat.dismiss(); },
   'pl-radio'() { const i = Place.info(); Chat.sendLoc({ lat: i.lat, lon: i.lon, name: i.name }); },
   'push-toggle'(el) { if (el.dataset.on) Push.disable(); else Push.enable(); },
@@ -8557,6 +8729,15 @@ const Actions = {
   },
   'nav-resume'() { S.overview = false; setFollow(true); try { DriveView.enter(); } catch (e) {} },
   'plan-open'() { Search.open(true); },
+  async 'srch-paste'() {
+    const inp = $('#srch-q');
+    let t = '';
+    try { if (navigator.clipboard && navigator.clipboard.readText) t = await navigator.clipboard.readText(); } catch (e) {}
+    if (!t || !t.trim()) { inp.focus(); UI.toast('اضغط مطولاً داخل خانة البحث ثم «لصق»', 3500); return; }
+    inp.value = t.trim().slice(0, 600);
+    Search.render(); Search._autoPick = Date.now();
+    await Search.fetchOnline(inp.value);
+  },
   'plan-full'() { PlanUI.open(); },
   'srch-pick'(el) { Search.pick(+el.dataset.k); },
   'plan-calc'() { PlanUI.calc(); },
@@ -8774,6 +8955,7 @@ function bindUI() {
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
+  $('#set-jview').addEventListener('change', e => { S.settings.jview = e.target.checked; saveSettings(); Guide.render(); });
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
@@ -9056,7 +9238,7 @@ async function boot() {
   if (window.AndroidApp) document.body.classList.add('apk');
   Share.start();
   Radio.start();
-  Quick.render();
+  Quick.render(); try { Chat.mark(); } catch (e) {}
   FabFit.init();
   Vector.refreshUI();
 
