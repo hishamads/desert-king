@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.3';
+const APP_VERSION = '3.22.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -915,14 +915,14 @@ const Radio = {
 
   /* ---------- channel (presence + signalling over ntfy) ---------- */
   warm() {
-    try { const AC = window.AudioContext || window.webkitAudioContext; if (!this.ac) this.ac = new AC(); if (this.ac.state === 'suspended') this.ac.resume(); } catch (e) {}
+    if (!S.settings.radioOn) return;                          // only when the radio is in use
+    try { const AC = window.AudioContext || window.webkitAudioContext; if (!this.ac) { this.ac = new AC(); this.idleAudio(); } } catch (e) {}
   },
   async start() {
     this.stop();
     if (!this._kk) { this._kk = 1; ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => { this.kick(); this.warm(); }, true)); }
     const tp = this.topic();
     this.bg(!!(S.settings.radioOn && tp));
-    this.route('playback');
     if (!S.settings.radioOn || !tp) { this.syncUI(); return; }
     this.seen = this.seen || {}; this.wsFails = 0; this.useSse = false;
     this.connect();
@@ -1117,6 +1117,14 @@ const Radio = {
     Object.values(this.pcs).forEach(x => this.attachMic(x.pc, true));
     if (this.stream) { this.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); this.stream = null; }
     this.route('playback');
+    clearTimeout(this._ra); this._ra = setTimeout(() => { if (!this.stream && !this.playing && !this.q.length) this.route('auto'); }, 2500);
+    this.idleAudio();
+  },
+  /** The radio's sound engine sleeps when nothing is playing, so it never holds the
+   *  speakers away from the guidance voice. */
+  idleAudio() {
+    clearTimeout(this._ia);
+    this._ia = setTimeout(() => { try { if (this.ac && this.ac.state === 'running' && !this.talking && !this.rec && !this.playing) this.ac.suspend(); } catch (e) {} }, 1500);
   },
   /** iPhone: while the mic is open the sound goes to the earpiece; outside a transmission
    *  the audio session is set back to «playback» so messages come out of the loudspeaker. */
@@ -1476,7 +1484,7 @@ const Radio = {
   next() {
     if (this.playing || this.talking) return;
     const it = this.q.shift();
-    if (!it) { clearTimeout(this._fo); this._fo = setTimeout(() => { if (!this.playing && !this.talking && !this.q.length) this.focus('off'); }, this._end === false ? 6000 : 900); return; }   // mid-transmission: wait for the next piece
+    if (!it) { clearTimeout(this._fo); this._fo = setTimeout(() => { if (!this.playing && !this.talking && !this.q.length) { this.focus('off'); if (!this.stream) this.route('auto'); this.idleAudio(); } }, this._end === false ? 6000 : 900); return; }   // mid-transmission: wait for the next piece
     this.focus('duck');                                   // car: navigation / music lowered while a message plays
     if (!this.stream) this.route('playback');             // iPhone: loudspeaker, not the earpiece
     this.playing = it; this.talker = it.n; this.syncUI();
@@ -1512,7 +1520,7 @@ const Radio = {
   },
 
   /* ---------- sounds (like a real walkie-talkie) ---------- */
-  seq(notes) { let t = 0; notes.forEach(([f, d, gap]) => { setTimeout(() => this.beep(f, d / 1000), t); t += d + (gap || 0); }); },
+  seq(notes) { let t = 0; notes.forEach(([f, d, gap]) => { setTimeout(() => this.beep(f, d / 1000), t); t += d + (gap || 0); }); setTimeout(() => this.idleAudio(), t + 50); },
   sndTalk() { this.seq([[1500, 110]]); },                                  // your mic opens: «بيب»
   sndRoger() { this.seq([[1250, 120, 80], [1250, 120]]); },                 // end of a transmission: «بيب بيب»
   sndIn() { this.seq([[950, 70, 35], [1350, 70]]); },                     // someone starts talking
@@ -3750,6 +3758,8 @@ const Voice = {
   /** Announce the start of guidance. */
   onStart(t) {
     t.v = null;
+    const md = this.mode();
+    if (md !== 'on') setTimeout(() => UI.toast(md === 'off' ? '🔇 التوجيه الصوتي مكتوم — اضغط زر الصوت أعلى بطاقة التوجيه لتشغيله' : '🔔 الصوت على «التنبيهات فقط» — اضغط زر الصوت لسماع كل التعليمات', 6000), 1800);
     if (S.settings.voiceOn && !this.startWarned) { const why = this.problem(); if (why) { this.startWarned = true; setTimeout(() => UI.toast('🔇 التوجيه الصوتي لا يعمل: ' + why, 9000), 2500); } }
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang);
     const d = t.remaining != null ? t.remaining : (S.pos ? haversine(S.pos.lat, S.pos.lon, t.lat, t.lon) : null);
