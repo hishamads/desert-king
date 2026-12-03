@@ -1141,3 +1141,21 @@ body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
   body.guiding .fab-right { top: calc(var(--gh, 112px) + 46px); }
   body.guiding .rec-pill { top: calc(var(--gh, 112px) + 46px); }
 }
+
+/* ===== v3.30 weather line on the place card (long-press) ===== */
+.pl-wx { display: flex; flex-wrap: wrap; align-items: center; width: 100%; margin-top: 10px; padding: 8px 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: rgba(26,115,232,.07); color: var(--ink); font: inherit; font-size: 15px; text-align: start; cursor: pointer; }
+.pl-wx[hidden] { display: none; }
+.pl-wx > span { margin-inline-end: 12px; white-space: nowrap; }
+.pl-wx .pw-ic { font-size: 22px; margin-inline-end: 6px; }
+.pl-wx .pw-t b { font-size: 18px; }
+.pl-wx .pw-x { color: var(--muted); font-size: 14px; }
+.pl-wx .pw-go { margin-inline-start: auto; margin-inline-end: 0; font-size: 22px; color: var(--muted); }
+.pl-wx.pw-warn { background: rgba(217,48,37,.08); border-color: rgba(217,48,37,.35); }
+.pl-wx .pw-days { display: flex; width: 100%; margin: 8px 0 0; white-space: normal; justify-content: space-between; }
+.pl-wx .pw-days i { font-style: normal; display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; line-height: 1.25; }
+.pl-wx .pw-days small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.pl-wx .pw-days em { font-style: normal; font-size: 18px; }
+.pl-wx .pw-days b { font-size: 14px; }
+.pl-wx .pw-days .pw-p { color: #1a73e8; }
+.pl-wx .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }

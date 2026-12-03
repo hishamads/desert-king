@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.29.1';
+const APP_VERSION = '3.30.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -780,10 +780,10 @@ const Overlays = {
          80: ['🌦️', 'زخات خفيفة'], 81: ['🌧️', 'زخات'], 82: ['⛈️', 'زخات غزيرة'], 85: ['🌨️', 'زخات ثلج'], 86: ['🌨️', 'زخات ثلج'],
          95: ['⛈️', 'عاصفة رعدية'], 96: ['⛈️', 'عاصفة رعدية وبَرَد'], 99: ['⛈️', 'عاصفة رعدية وبَرَد'] },
   wmo(c) { return this.WMO[c] || this.WMO[Math.floor(c / 10) * 10] || ['🌡️', '']; },
-  async forecast(boxSel) {
+  async forecast(boxSel, at) {
     const box = $(boxSel || '#rain-fc'); if (!box) return; box.hidden = false;
     const mc = MapView.map ? MapView.map.getCenter() : null;
-    const c = S.pos ? { lat: S.pos.lat, lng: S.pos.lon, me: true } : mc ? { lat: mc.lat, lng: mc.lng } : null;
+    const c = at ? { lat: at.lat, lng: at.lon, name: at.name } : S.pos ? { lat: S.pos.lat, lng: S.pos.lon, me: true } : mc ? { lat: mc.lat, lng: mc.lng } : null;
     if (!c) { box.innerHTML = '<p class="hint">لا يوجد موقع بعد.</p>'; return; }
     const show = (d, cached) => {
       const cur = d.current || {}, w = this.wmo(cur.weather_code);
@@ -796,7 +796,7 @@ const Overlays = {
       box.innerHTML = (cached ? `<p class="hint">⚠️ بدون إنترنت — توقعات محفوظة من ${fmtDate(d._at)}</p>` : '') +
         `<div class="wx-now"><span class="wx-ic">${w[0]}</span><div><b class="ltr">${r(cur.temperature_2m)}°</b><span>${w[1]}</span></div>
           <ul><li>🌡️ الإحساس ${r(cur.apparent_temperature)}°</li><li>💨 الرياح ${r(cur.wind_speed_10m)} كم/س</li><li>💧 الرطوبة ${r(cur.relative_humidity_2m)}%</li>${cur.precipitation ? `<li>🌧️ ${cur.precipitation} مم الآن</li>` : ''}</ul></div>
-        <p class="hint">${d._me ? '📍 عند موقعك' : '🗺️ عند مركز الخريطة'}</p>
+        <p class="hint">${d._at2 ? '📌 ' + escapeHtml(d._at2) : d._me ? '📍 عند موقعك' : '🗺️ عند مركز الخريطة'}</p>
         <div class="wx-hours">${hrs.map(h => `<div><small>${new Date(h.t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric' })}</small><span>${this.wmo(h.c)[0]}</span><b class="ltr">${r(h.temp)}°</b>${h.p ? `<small class="wx-p">${h.p}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>` +
         days.map(x => {
           const dn = new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' });
@@ -810,10 +810,12 @@ const Overlays = {
         '&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max' +
         '&forecast_days=7&timezone=auto&wind_speed_unit=kmh';
       const r = await fetch(u); const d = await r.json(); if (!d.daily) throw new Error('bad');
-      d._at = Date.now(); d._me = !!c.me; Store.kvSet('wxFc', d).catch(() => {}); show(d, false);
+      d._at = Date.now(); d._me = !!c.me;
+      if (at) { d._at2 = c.name || 'المكان المحدد'; show(d, false); return; }   // a chosen place: not saved as «my» weather
+      Store.kvSet('wxFc', d).catch(() => {}); show(d, false);
       this.nowTemp = d.current && d.current.temperature_2m; try { Quick.render(); } catch (e) {}
     } catch (e) {
-      const d = await Store.kvGet('wxFc', null).catch(() => null);
+      const d = at ? null : await Store.kvGet('wxFc', null).catch(() => null);
       if (d && d.current) show(d, true); else box.innerHTML = '<p class="hint">تعذّر تحميل الطقس — تحقق من الإنترنت.</p>';
     }
   },
@@ -6298,6 +6300,51 @@ const Fav = {
   }
 };
 
+/** One line of weather on a place card (long-press anywhere): sky, temperature, wind and
+ *  rain in the next hours — tap it for that place's full forecast. Online only. */
+const PlaceWx = {
+  cache: new Map(),
+  dir(deg) { return deg == null ? '' : ['شمالية', 'شمالية شرقية', 'شرقية', 'جنوبية شرقية', 'جنوبية', 'جنوبية غربية', 'غربية', 'شمالية غربية'][Math.round(((deg % 360) + 360) % 360 / 45) % 8]; },
+  async load(lat, lon) {
+    const el = $('#pl-wx'); if (!el) return;
+    if (navigator.onLine === false) { el.hidden = true; return; }
+    const key = lat.toFixed(2) + ',' + lon.toFixed(2);
+    this.at = { lat, lon };
+    let d = this.cache.get(key);
+    if (!d || Date.now() - d._t > 15 * 60e3) {
+      el.hidden = false; el.innerHTML = '<span class="pw-ic">⏳</span><span class="pw-t">جارٍ تحميل الطقس هنا…</span>';
+      try {
+        const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
+          '&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation' +
+          '&hourly=precipitation_probability,precipitation&forecast_hours=6' +
+          '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=7&timezone=auto&wind_speed_unit=kmh';
+        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
+        d = await (await fetch(u, { signal: ctl.signal })).json(); clearTimeout(to);
+        if (!d.current) throw new Error('bad');
+        d._t = Date.now(); this.cache.set(key, d);
+      } catch (e) { if (this.at.lat === lat && this.at.lon === lon) el.hidden = true; return; }
+    }
+    if (this.at.lat !== lat || this.at.lon !== lon) return;       // another place was opened meanwhile
+    const c = d.current, w = Overlays.wmo(c.weather_code), r = v => v == null ? '–' : Math.round(v);
+    const h = d.hourly || {}, pp = Math.max(0, ...(h.precipitation_probability || []).filter(v => v != null));
+    const mm = (h.precipitation || []).reduce((a, v) => a + (v || 0), 0);
+    const wind = c.wind_speed_10m;
+    const windTxt = wind == null ? '' : wind < 2 ? 'هادئ' : `${r(wind)} كم/س ${this.dir(c.wind_direction_10m)}`.trim() + (c.wind_gusts_10m > wind + 15 ? ` (هبّات ${r(c.wind_gusts_10m)})` : '');
+    const rain = c.precipitation > 0 ? `🌧️ ${c.precipitation} مم الآن` : pp >= 20 ? `💧 مطر محتمل ${pp}%${mm >= 0.1 ? ' · ' + mm.toFixed(1) + ' مم' : ''} خلال 6 س` : '';
+    const warn = wind >= 40 || c.wind_gusts_10m >= 55 ? ' pw-warn' : '';
+    el.hidden = false;
+    el.className = 'pl-wx' + warn;
+    el.innerHTML = `<span class="pw-ic">${w[0]}</span><span class="pw-t"><b class="ltr">${r(c.temperature_2m)}°</b> ${w[1]}</span>` +
+      (windTxt ? `<span class="pw-x">💨 ${windTxt}</span>` : '') + (rain ? `<span class="pw-x">${rain}</span>` : '') + '<span class="pw-go">›</span>';
+    const dl = d.daily;                                      // the next 7 days, small
+    if (dl && dl.time) el.innerHTML += '<span class="pw-days">' + dl.time.map((t, k) => {
+      const dn = k === 0 ? 'اليوم' : new Date(t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' });
+      const p = dl.precipitation_probability_max ? dl.precipitation_probability_max[k] : 0, wd = dl.wind_speed_10m_max ? dl.wind_speed_10m_max[k] : 0;
+      return `<i><small>${dn}</small><em>${Overlays.wmo(dl.weather_code[k])[0]}</em><b class="ltr">${r(dl.temperature_2m_max[k])}°</b><small class="ltr">${r(dl.temperature_2m_min[k])}°</small>${p >= 20 ? `<small class="pw-p">💧${p}%</small>` : wd >= 35 ? `<small class="pw-p">💨${r(wd)}</small>` : '<small>&nbsp;</small>'}</i>`;
+    }).join('') + '</span>';
+  }
+};
+
 const Place = {
   cur: null,
 
@@ -6360,6 +6407,7 @@ const Place = {
     if (w && w.note) meta += `<div class="pl-note">${escapeHtml(w.note)}</div>`;
     if (w && Router.findApproachTrack(w)) meta += '<div class="pl-note">〰 لها مسار غير معبّد محفوظ — «الاتجاهات» تستخدمه تلقائياً</div>';
     $('#pl-meta').innerHTML = meta;
+    PlaceWx.load(i.lat, i.lon);
     $('#pl-save').hidden = !!w;
     { const f = w && w.fav, b = $('#pl-fav'); if (b) { b.querySelector('i').textContent = f === 'home' ? '🏠' : f === 'work' ? '💼' : f === 'star' ? '⭐' : '☆'; b.querySelector('span').textContent = f ? FAV_KINDS[f].label : 'مفضلة'; b.classList.toggle('on', !!f); } }
     $('#pl-photo').hidden = !w;
@@ -8698,6 +8746,7 @@ const Actions = {
   'guide-stop'() { Guide.stop(); },
   'ov-toggle'(el) { Overlays.toggle(el.dataset.k); },
   'rain-forecast'() { Overlays.forecast(); },
+  'pl-wx'() { const i = Place.info(); UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box', { lat: i.lat, lon: i.lon, name: i.name }); },
   'wx-open'() { UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box'); },
   'sos-open'() { SOS.open(); },
   'radio-open'() { Radio.open(); },
