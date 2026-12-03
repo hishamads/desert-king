@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.34.1';
+const APP_VERSION = '3.34.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2501,7 +2501,7 @@ const DEFAULT_SETTINGS = {
   interval: 30,      // s   — or after this long, if moved a little (≥3 m)
   maxAcc: 35,        // m   — ignore fixes worse than this (jitter filter)
   wakeLock: true,    // keep screen on
-  autoRadar: true,   // switch to radar automatically when tiles are missing
+  autoRadar: false,  // switch to radar automatically when tiles are missing (off: the vector map is used)
   headingUp: false,  // radar rotates with heading
   layer: 'sat',
   uiLang: 'ar',      // app language: 'ar' | 'en'
@@ -9463,6 +9463,7 @@ async function boot() {
   try { crashed = /[?&]safe/.test(location.search) || (+localStorage.getItem('bootAt') > 0 && Date.now() - +localStorage.getItem('bootAt') < 120000); localStorage.setItem('bootAt', String(Date.now())); } catch (e) {}
   setTimeout(() => { try { localStorage.removeItem('bootAt'); } catch (e) {} }, 20000);
   window.SAFE_MODE = crashed;
+  if (!S.settings.noRadarSet) { S.settings.autoRadar = false; S.settings.noRadarSet = 1; if (S.view === 'radar') S.view = 'map'; saveSettings(); }   // v3.34.2: vector map, never the radar by itself
   if (!S.settings.nav2dSet) { S.settings.navTilt = false; S.settings.view3d = false; S.settings.nav2dSet = 1; saveSettings(); }   // v3.26: guidance in 2D by default
   if (crashed) {
     S.settings.view3d = false;
