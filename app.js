@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.0';
+const APP_VERSION = '3.22.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1596,13 +1596,17 @@ const Radio = {
     // «اضغط مطولاً» (default, like a real walkie-talkie): talk while the finger is down.
     // «ضغطة واحدة»: one tap starts, the next tap ends.
     const dn = e => {
-      e.preventDefault(); this.unlock(); this.pressed = true;
+      e.preventDefault(); e.stopPropagation(); this.unlock(); this.pressed = true;
+      try { el.setPointerCapture(e.pointerId); } catch (x) {}               // the finger may slide a little: the button keeps it
       if (S.settings.radioPtt === 'toggle') { if (this.talking) this.up(); else this.down(); return; }
       this.down();
     };
     const upH = e => { e.preventDefault(); this.pressed = false; if (S.settings.radioPtt === 'toggle') return; if (this.talking) this.up(); };
     el.addEventListener('pointerdown', dn); el.addEventListener('pointerup', upH); el.addEventListener('pointercancel', upH);
     el.addEventListener('contextmenu', e => e.preventDefault());
+    // on the map: the map must not take the touch (it used to start a drag and cut the transmission)
+    ['touchstart', 'touchmove', 'mousedown', 'dblclick', 'wheel'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation(), { passive: ev !== 'touchstart' && ev !== 'touchmove' }));
+    ['touchstart', 'touchmove'].forEach(ev => el.addEventListener(ev, e => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
   }
 };
 

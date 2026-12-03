@@ -1060,3 +1060,6 @@ body.radio-talk .ptt-fab.online{animation:pttPulse 1s ease-in-out infinite}
 .rf-boost .seg button{border:0;background:transparent;padding:7px 12px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
 .rf-boost .seg button+button{border-inline-start:1px solid var(--line,#ddd)}
 .rf-boost .seg button.on{background:#1a73e8;color:#fff}
+
+/* map mic: bigger touch area than it looks (14 px around it) */
+.ptt-fab::before{content:'';position:absolute;inset:-14px;border-radius:50%}
