@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.34.0';
+const APP_VERSION = '3.34.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4513,8 +4513,9 @@ const OfflineRouter = {
     const P = (typeof Packs !== 'undefined' && Packs.installed) || {};
     for (const cc of Object.keys(P)) {
       const bb = P[cc].bbox; if (!bb || !(P[cc].files || []).some(f => f.p === 'roads.bin')) continue;
-      const inner = bb[0] >= this.KSA_BOX[0] && bb[2] <= this.KSA_BOX[2] && bb[1] >= this.KSA_BOX[1] && bb[3] <= this.KSA_BOX[3];   // Bahrain: inside KSA's box
-      if (this.inBox(bb, a) && this.inBox(bb, b) && (inner || !this.inBox(this.KSA_BOX, a) || !this.inBox(this.KSA_BOX, b))) return cc;
+      // both ends inside the country's box → its own roads (KSA's rectangle also covers Kuwait,
+      // Qatar, Bahrain and most of the UAE, so it can't decide this)
+      if (this.inBox(bb, a) && this.inBox(bb, b)) return cc;
     }
     return 'ksa';
   },
