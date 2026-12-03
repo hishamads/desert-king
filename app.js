@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.2';
+const APP_VERSION = '3.22.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1744,6 +1744,8 @@ const Chat = {
     const loc = m.loc && isFinite(m.loc.lat) && isFinite(m.loc.lon) ? { lat: +m.loc.lat, lon: +m.loc.lon, name: String(m.loc.name || '').slice(0, 80) } : null;
     l.push({ id: m.id || Math.random().toString(36).slice(2), from: m.from, n: m.n || '؟', txt: m.txt || '', voice: m.voice || '', d: m.d || 0, at: m.at || Date.now(), me: !!m.me, loc });
     if (loc && !m.me && fresh) setTimeout(() => this.offer(Object.assign({ n: m.n || '؟' }, loc)), 50);
+    const sl = !loc && !m.me && fresh && m.txt ? (m.txt.match(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/) || [])[0] : '';
+    if (sl) setTimeout(() => this.offer({ n: m.n || '؟', name: 'رابط جوجل ماب', url: sl, lat: NaN, lon: NaN }), 50);
     l.sort((a, b) => a.at - b.at); this.save(l);
     const open = UI.current && UI.current() === 'sheet-chat' || ($('#sheet-chat') && $('#sheet-chat').classList.contains('open'));
     if (!m.me && fresh && !open) { this.unread++; Radio.seq([[1100, 60, 40], [1500, 80]]); UI.toast('💬 ' + (m.n || '؟') + ': ' + (m.txt || '🎤 رسالة صوتية'), 4000); }
@@ -1784,14 +1786,16 @@ const Chat = {
     if (ok) Push.send('📍 ' + msg.n, 'أرسل موقعاً: ' + (msg.loc.name || ''), 'chat');
   },
   /** A place arrived: offer to go there at once (the car too). */
+  /** A place arrived: a bar at the top of the app — «توجّه» or «إلغاء» (stays until you choose). */
   offer(o) {
     this.pending = o;
-    $('#locin-who').textContent = o.n; $('#locin-name').textContent = o.name || 'موقع';
-    $('#locin-co').textContent = `${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` + (S.pos ? ' · ' + fmtDist(haversine(S.pos.lat, S.pos.lon, o.lat, o.lon)) : '');
+    const b = $('#loc-banner'); if (!b) return;
+    $('#lb-who').textContent = '📍 ' + o.n + ' أرسل موقعاً';
+    $('#lb-name').textContent = (o.name || 'موقع') + (S.pos && isFinite(o.lat) ? ' · ' + fmtDist(haversine(S.pos.lat, S.pos.lon, o.lat, o.lon)) : '');
+    b.hidden = false;
     Radio.seq([[1100, 80, 40], [1500, 120]]);
-    if (!document.body.classList.contains('sheet-open') || $('#sheet-chat').classList.contains('open')) { UI.closeSheet(); UI.openSheet('sheet-locin'); }
-    else UI.toast('📍 ' + o.n + ' أرسل موقعاً — افتح المحادثة للتوجّه', 5000);
   },
+  dismiss() { const b = $('#loc-banner'); if (b) b.hidden = true; this.pending = null; },
   async target(el) {                                        // button → coordinates (a short link is read first)
     if (el.dataset.lat) return { lat: +el.dataset.lat, lon: +el.dataset.lon, name: el.dataset.n || '' };
     if (el.dataset.url) {
@@ -8460,8 +8464,9 @@ const Actions = {
   'chat-loc'() { Chat.sendLoc(); },
   async 'chat-go'(el) { Chat.go(await Chat.target(el)); },
   async 'chat-show'(el) { Chat.show(await Chat.target(el)); },
-  'locin-go'() { Chat.go(Chat.pending); },
-  'locin-show'() { Chat.show(Chat.pending); },
+  async 'locin-go'() { let p = Chat.pending; Chat.dismiss(); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.go(p); },
+  async 'locin-show'() { let p = Chat.pending; Chat.dismiss(); if (p && p.url) p = await Chat.target({ dataset: { url: p.url } }); Chat.show(p); },
+  'locin-no'() { Chat.dismiss(); },
   'pl-radio'() { const i = Place.info(); Chat.sendLoc({ lat: i.lat, lon: i.lon, name: i.name }); },
   'push-toggle'(el) { if (el.dataset.on) Push.disable(); else Push.enable(); },
   'chat-send'() { Chat.send(); },

@@ -1066,3 +1066,11 @@ body.radio-talk .ptt-fab.online{animation:pttPulse 1s ease-in-out infinite}
 
 .chat-m{overflow-wrap:anywhere;word-break:break-word}
 .chat-m .chat-locb{min-width:200px}
+
+.loc-banner{position:absolute;top:calc(var(--sat,0px) + 10px);left:10px;right:10px;z-index:1300;display:flex;align-items:center;background:#fff;color:#202124;border-radius:16px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.35);border:2px solid #1a73e8}
+.loc-banner[hidden]{display:none}
+.lb-t{flex:1;min-width:0}.lb-t b{display:block;font-size:15px}.lb-t span{display:block;font-size:13px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loc-banner button{border:0;border-radius:20px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;margin-inline-start:6px;flex:none}
+.lb-go{background:#1a73e8;color:#fff}.lb-show{background:#e8f0fe;color:#1a73e8;padding:9px 10px!important}.lb-no{background:#f1f3f4;color:#3c4043}
+html.night .loc-banner{background:#202124;color:#e8eaed}
+body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
