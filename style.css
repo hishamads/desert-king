@@ -1063,3 +1063,6 @@ body.radio-talk .ptt-fab.online{animation:pttPulse 1s ease-in-out infinite}
 
 /* map mic: bigger touch area than it looks (14 px around it) */
 .ptt-fab::before{content:'';position:absolute;inset:-14px;border-radius:50%}
+
+.chat-m{overflow-wrap:anywhere;word-break:break-word}
+.chat-m .chat-locb{min-width:200px}

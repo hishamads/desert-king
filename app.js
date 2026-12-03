@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.22.1';
+const APP_VERSION = '3.22.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1794,7 +1794,14 @@ const Chat = {
   },
   async target(el) {                                        // button → coordinates (a short link is read first)
     if (el.dataset.lat) return { lat: +el.dataset.lat, lon: +el.dataset.lon, name: el.dataset.n || '' };
-    if (el.dataset.url) { UI.toast('⏳ قراءة رابط جوجل ماب…', 2000); const p = await Share.resolveShort(el.dataset.url); if (!p) UI.toast('تعذّر قراءة الرابط — انسخ الإحداثيات من جوجل ماب', 4000); return p; }
+    if (el.dataset.url) {
+      UI.toast('⏳ قراءة رابط جوجل ماب…', 3000);
+      const p = await Share.resolveShort(el.dataset.url);
+      if (!p) { UI.toast('⚠️ تعذّر قراءة الرابط المختصر — من جوجل ماب اضغط على الدبوس وانسخ الإحداثيات وأرسلها', 6000); return null; }
+      const l = this.list(), m = l.find(x => x.txt && x.txt.includes(el.dataset.url));
+      if (m) { m.loc = { lat: p.lat, lon: p.lon, name: p.name || 'موقع من جوجل ماب' }; this.save(l); this.render(); }
+      return p;
+    }
     return null;
   },
   go(p) { if (!p) return; UI.closeSheet(); PlanUI.open('coord', true, `${(+p.lat).toFixed(6)}, ${(+p.lon).toFixed(6)}`); },
@@ -1803,7 +1810,10 @@ const Chat = {
     const inp = $('#chat-in'); const txt = (inp.value || '').trim(); if (!txt) return;
     inp.value = '';
     const msg = { t: 'chat', n: Radio.name(), txt: txt.slice(0, 1000) };
-    const pp = parsePair(txt); if (pp) msg.loc = { lat: +pp.lat.toFixed(6), lon: +pp.lon.toFixed(6), name: pp.name || txt.replace(/https?:\/\/\S+/g, '').replace(/-?\d+\.\d+\s*[,،]\s*-?\d+\.\d+/, '').trim().slice(0, 60) };
+    let pp = parsePair(txt);
+    const short = !pp && (txt.match(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/) || [])[0];
+    if (short) { UI.toast('⏳ قراءة رابط جوجل ماب…', 2500); pp = await Share.resolveShort(short); if (!pp) UI.toast('⚠️ لم يُقرأ الرابط هنا — سيحاول كل جهاز قراءته عند الضغط على «توجّه»', 4000); }
+    if (pp) msg.loc = { lat: +pp.lat.toFixed(6), lon: +pp.lon.toFixed(6), name: pp.name || txt.replace(/https?:\/\/\S+/g, '').replace(/-?\d+\.\d+\s*[,،]\s*-?\d+\.\d+/, '').trim().slice(0, 60) || 'موقع من جوجل ماب' };
     Push.send('💬 ' + msg.n, msg.txt.slice(0, 140), 'chat');
     this.add(Object.assign({ me: true, at: Date.now() }, msg));
     const ok = await Radio.sig(msg);
@@ -8051,7 +8061,9 @@ const Share = {
       get('https://api.allorigins.win/get?url=' + enc, true),
       get('https://api.codetabs.com/v1/proxy/?quest=' + enc, false),
       get('https://corsproxy.io/?url=' + enc, false),
-      get('https://api.allorigins.win/raw?url=' + enc, false)
+      get('https://api.allorigins.win/raw?url=' + enc, false),
+      get('https://r.jina.ai/' + url, false),                          // reader relay: its text carries the final Google Maps address
+      get('https://api.cors.lol/?url=' + enc, false)
     ];
     return new Promise(res => {                                       // first success wins; null if all fail
       let left = tries.length;
