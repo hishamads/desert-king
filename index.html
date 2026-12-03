@@ -165,6 +165,16 @@
     <button id="nav-resume" class="nav-resume" data-act="nav-resume"><svg class="ic" viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor" stroke="none"/></svg> استئناف</button>
     <button type="button" class="ptt ptt-fab" aria-label="اللاسلكي: اضغط مطولاً وتكلّم">🎙️<i class="ptt-count" hidden></i></button>
     <div id="ptt-talker" class="ptt-talker" hidden></div>
+    <div id="arrive-dlg" class="arrive-dlg" hidden role="dialog" aria-live="assertive">
+      <div class="ad-card">
+        <div class="ad-ic">🎯</div>
+        <h2>وصلت إلى وجهتك</h2>
+        <p class="ad-name" id="ad-name"></p>
+        <p class="ad-sum" id="ad-sum"></p>
+        <button type="button" class="btn btn-primary ad-end" data-act="arrive-end"><span>✓ إنهاء التوجيه</span><b id="ad-count" class="ltr">10</b></button>
+        <button type="button" class="btn ad-keep" data-act="arrive-keep">متابعة التوجيه</button>
+      </div>
+    </div>
     <div id="loc-banner" class="loc-banner" hidden>
       <div class="lb-t"><b id="lb-who"></b><span id="lb-name"></span></div>
       <button type="button" class="lb-go" data-act="locin-go">🚗 توجّه</button>

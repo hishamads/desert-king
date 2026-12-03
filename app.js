@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.30.0';
+const APP_VERSION = '3.31.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3353,7 +3353,7 @@ const Guide = {
     // time profile (s from the start) built from each road piece's typical speed → ETA like Google
     const sT = S.target.segT;
     if (sT && sT.length === pts.length - 1) { const tc = [0]; for (let i = 0; i < sT.length; i++) tc.push(tc[i] + sT[i]); S.target.tcum = tc; }
-    this.arrived = false;
+    this.arrived = false; Arrive.kept = false; Arrive.hide();
     this.afterSet(silent);
   },
 
@@ -3368,10 +3368,12 @@ const Guide = {
     MapView.renderGuide();
     UI.frame();
     try { DriveView.enter(); } catch (e) {}
+    if (!S.target.t0) S.target.t0 = Date.now();
     if (!silent) { UI.toast('🧭 بدأ التوجيه إلى: ' + S.target.name); Voice.onStart(S.target); }
   },
 
   stop() {
+    try { Arrive.hide(); } catch (e) {}
     S.target = null;
     Store.kvSet('activePlan', null).catch(() => {});
     $('#guide').hidden = true;
@@ -3502,11 +3504,12 @@ const Guide = {
       this.arrived = true;
       $('#guide').classList.add('arrived');
       navigator.vibrate && navigator.vibrate([250, 120, 250, 120, 400]);
-      UI.toast('🎯 وصلت إلى الهدف: ' + t.name, 6000);
       Voice.onArrive(t);
+      Arrive.show(t);
     } else if (this.arrived && t.finalDist > arriveR * 3) {
       this.arrived = false;
       $('#guide').classList.remove('arrived');
+      Arrive.hide();
     }
     Voice.tick(t);
     MapView.renderGuide();
@@ -3663,7 +3666,8 @@ const JView = {
     if (type === 'off ramp' || (type === 'turn' && /slight/.test(mod) && st.x && st.x.mw)) return { k: 'exit', side };
     if (type === 'fork') return { k: 'fork', side };
     if (type === 'on ramp' && /slight|right|left/.test(mod)) return { k: 'exit', side };
-    if ((type === 'turn' || type === 'end of road') && /right|left/.test(mod) && !/slight/.test(mod) && st.x && st.x.ln) return { k: 'turn', side };
+    if (/^(turn|end of road|new name|continue|merge|on ramp|notification)$/.test(type) && /right|left/.test(mod))
+      return { k: 'turn', side, v: /sharp/.test(mod) ? 'sharp' : /slight/.test(mod) ? 'slight' : 'norm' };
     return null;
   },
 
@@ -3708,10 +3712,38 @@ const JView = {
         `<path d="M${sc.k === 'fork' ? 232 : 250} 160 L${sc.k === 'fork' ? 214 : 226} 116 L${sc.k === 'fork' ? 238 : 252} 104" fill="none" stroke="${W}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<polygon points="${sc.k === 'fork' ? '250,98 230,96 240,114' : '264,98 244,96 254,114'}" fill="${W}"/>`;
     } else if (sc.k === 'turn') {
-      body = `<polygon points="60,170 136,74 164,74 240,170" fill="${road}"/><polygon points="0,96 300,96 300,74 0,74" fill="${road}"/>` +
-        `<line x1="150" y1="170" x2="150" y2="100" stroke="${W}" stroke-width="2" stroke-dasharray="12 10"/>` +
-        `<path d="M176 170 L170 102 Q168 86 186 85 L300 85" fill="none" stroke="${blue}" stroke-width="22" stroke-linejoin="round"/>` +
-        `<path d="M176 160 L171 104 Q170 90 186 89 L262 89" fill="none" stroke="${W}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><polygon points="280,89 260,78 260,100" fill="${W}"/>`;
+      // a city junction in perspective: curbs, lane marks, the cross road, low buildings on
+      // the horizon, and the way to take as a blue ribbon with a white arrow (drawn for a
+      // right turn, mirrored for left)
+      const kerb = night ? '#55595f' : '#c9c3b5', mark = night ? '#d8d8d8' : '#fff', bld = night ? '#1d2a3a' : '#a9bccf', bld2 = night ? '#243447' : '#bccbd9';
+      body = `<rect x="0" y="40" width="34" height="22" fill="${bld}"/><rect x="30" y="30" width="22" height="32" fill="${bld2}"/><rect x="56" y="44" width="40" height="18" fill="${bld}"/>` +
+        `<rect x="204" y="38" width="30" height="24" fill="${bld2}"/><rect x="236" y="28" width="20" height="34" fill="${bld}"/><rect x="260" y="42" width="40" height="20" fill="${bld2}"/>`;
+      const roadA = 'M30 170 L120 104 L180 104 L270 170 Z';                                // the road you are on
+      if (sc.v === 'norm') {
+        body += `<path d="M0 104 L0 76 L300 76 L300 104 Z M30 170 L120 104 L180 104 L270 170 Z" fill="${kerb}" stroke="${kerb}" stroke-width="7" stroke-linejoin="round"/>` +
+          `<path d="M0 101 L0 79 L300 79 L300 101 L184 101 Q178 101 182 106 L266 170 L34 170 L118 106 Q122 101 116 101 Z" fill="${road}"/>` +
+          `<line x1="0" y1="90" x2="104" y2="90" stroke="${mark}" stroke-width="1.6" stroke-dasharray="10 9"/><line x1="196" y1="90" x2="300" y2="90" stroke="${mark}" stroke-width="1.6" stroke-dasharray="10 9"/>` +
+          `<line x1="150" y1="170" x2="150" y2="110" stroke="${mark}" stroke-width="2.4" stroke-dasharray="13 10"/>` +
+          `<line x1="122" y1="108" x2="178" y2="108" stroke="${mark}" stroke-width="3"/>`;
+        const P = 'M208 172 L184 120 Q174 92 206 91 L270 91';
+        body += `<path d="${P}" fill="none" stroke="#0b4fb3" stroke-width="27" stroke-linejoin="round"/><path d="${P}" fill="none" stroke="${blue}" stroke-width="22" stroke-linejoin="round"/>` +
+          `<polygon points="298,91 268,73 268,109" fill="#0b4fb3"/><polygon points="294,91 270,76 270,106" fill="${blue}"/>` +
+          `<path d="M207 165 L185 121 Q176 94 207 93 L268 93" fill="none" stroke="${W}" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><polygon points="287,93 266,81 266,105" fill="${W}"/>`;
+      } else if (sc.v === 'slight') {
+        body += `<path d="${roadA} M150 104 L162 62 L182 62 L196 104 Z M176 112 L262 62 L292 62 L214 122 Z" fill="${kerb}" stroke="${kerb}" stroke-width="7" stroke-linejoin="round"/>` +
+          `<path d="M34 170 L130 100 L158 62 L180 62 L196 100 L266 170 Z M182 110 L264 64 L288 64 L214 124 Z" fill="${road}"/>` +
+          `<line x1="150" y1="170" x2="166" y2="66" stroke="${mark}" stroke-width="2.2" stroke-dasharray="13 10"/>`;
+        const P = 'M212 172 L194 128 Q188 110 210 98 L268 66';
+        body += `<path d="${P}" fill="none" stroke="#0b4fb3" stroke-width="25" stroke-linejoin="round"/><path d="${P}" fill="none" stroke="${blue}" stroke-width="20" stroke-linejoin="round"/>` +
+          `<path d="M210 166 L195 128 Q190 112 211 101 L262 72" fill="none" stroke="${W}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><polygon points="281,62 256,66 268,86" fill="${W}"/>`;
+      } else {                                                                               // sharp: back and to the side
+        body += `<path d="${roadA} M150 104 L160 62 L176 62 L186 104 Z M184 112 L300 126 L300 160 L214 128 Z" fill="${kerb}" stroke="${kerb}" stroke-width="7" stroke-linejoin="round"/>` +
+          `<path d="M34 170 L124 102 L156 62 L178 62 L188 102 L266 170 Z M186 114 L300 129 L300 156 L216 126 Z" fill="${road}"/>` +
+          `<line x1="150" y1="170" x2="164" y2="66" stroke="${mark}" stroke-width="2.2" stroke-dasharray="13 10"/>`;
+        const P = 'M200 172 L180 120 Q170 92 196 100 L286 140';
+        body += `<path d="${P}" fill="none" stroke="#0b4fb3" stroke-width="25" stroke-linejoin="round"/><path d="${P}" fill="none" stroke="${blue}" stroke-width="20" stroke-linejoin="round"/>` +
+          `<path d="M199 165 L181 121 Q174 99 197 106 L272 138" fill="none" stroke="${W}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><polygon points="292,146 266,128 262,150" fill="${W}"/>`;
+      }
     } else if (sc.k === 'round') {
       const n = Math.min(Math.max(+sc.exit || 1, 1), 4);
       body = `<polygon points="100,170 136,112 164,112 200,170" fill="${road}"/><ellipse cx="150" cy="92" rx="96" ry="28" fill="${road}"/><ellipse cx="150" cy="92" rx="52" ry="13" fill="${night ? '#2f5a2a' : '#7cb35c'}"/>` +
@@ -3729,8 +3761,8 @@ const JView = {
     const sx = sc.side === 'R' ? 178 : 8;
     const sign = dst ? `<g><rect x="${sx}" y="18" width="114" height="32" rx="5" fill="#0b6e3d" stroke="#fff" stroke-width="2"/><text x="${sx + 57}" y="39" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${escapeHtml(dst.length > 16 ? dst.slice(0, 15) + '…' : dst)}</text></g>` : '';
     const mirror = sc.side === 'L' && sc.k !== 'round' && sc.k !== 'uturn' ? ' transform="translate(300 0) scale(-1 1)"' : '';
-    return `<svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="jvs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>` +
-      `<rect width="300" height="62" fill="url(#jvs)"/><rect y="62" width="300" height="108" fill="${gnd}"/><g${mirror}>${body}</g>${sign}<g class="jv-d"><rect x="${sc.side === 'R' ? 8 : 222}" y="122" width="70" height="26" rx="13" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="${sc.side === 'R' ? 43 : 257}" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#fff"></text></g></svg>`;
+    return `<svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="jvs${night ? 'n' : 'd'}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>` +
+      `<rect width="300" height="62" fill="url(#jvs${night ? 'n' : 'd'})"/><rect y="62" width="300" height="108" fill="${gnd}"/><g${mirror}>${body}</g>${sign}<g class="jv-d"><rect x="${sc.side === 'R' ? 8 : 222}" y="122" width="70" height="26" rx="13" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="${sc.side === 'R' ? 43 : 257}" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#fff"></text></g></svg>`;
   },
 
   update(st, d, prev) {
@@ -3761,6 +3793,7 @@ const JView = {
     if (k !== this._k) { jv.innerHTML = showJv ? this.jvSvg(sc, st, night) : ''; this._k = k; }
     jv.hidden = !showJv;
     document.body.classList.toggle('jv-on', !!showJv);
+    $('#guide').classList.toggle('jv-end', !!showJv && !lanes);
     if (showJv) {                                              // very short screen: never cover the bottom card
       const gb = $('#guide').getBoundingClientRect(), bb = $('#guide-bottom').getBoundingClientRect();
       if (bb.height && gb.bottom > bb.top - 6 && gb.left < bb.right && bb.left < gb.right) { jv.hidden = true; document.body.classList.remove('jv-on'); }
@@ -6302,6 +6335,29 @@ const Fav = {
 
 /** One line of weather on a place card (long-press anywhere): sky, temperature, wind and
  *  rain in the next hours — tap it for that place's full forecast. Online only. */
+/** Arrival: a card in the middle of the screen, then guidance ends by itself after 10 s
+ *  («متابعة التوجيه» keeps it on — e.g. to look for parking). */
+const Arrive = {
+  timer: null, kept: false,
+  show(t) {
+    if (this.kept) return;
+    const el = $('#arrive-dlg'); if (!el) return;
+    const mins = t.t0 ? Math.max(1, Math.round((Date.now() - t.t0) / 60000)) : 0;
+    const km = t.cum && t.cum.length ? t.cum[t.cum.length - 1] : 0;
+    setTxt($('#ad-name'), t.name || '');
+    setTxt($('#ad-sum'), [mins ? '⏱ ' + (mins >= 60 ? Math.floor(mins / 60) + ' س ' + (mins % 60) + ' د' : mins + ' دقيقة') : '', km ? '🛣️ ' + fmtDist(km) : '',
+      '🕐 ' + new Date().toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })].filter(Boolean).join('   ·   '));
+    el.hidden = false;
+    let n = 10; setTxt($('#ad-count'), String(n));
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      n--; setTxt($('#ad-count'), String(Math.max(0, n)));
+      if (n <= 0) { this.hide(); Guide.stop(); UI.toast('🎯 انتهى التوجيه — وصلت', 4000); }
+    }, 1000);
+  },
+  hide() { clearInterval(this.timer); this.timer = null; const el = $('#arrive-dlg'); if (el) el.hidden = true; }
+};
+
 const PlaceWx = {
   cache: new Map(),
   dir(deg) { return deg == null ? '' : ['شمالية', 'شمالية شرقية', 'شرقية', 'جنوبية شرقية', 'جنوبية', 'جنوبية غربية', 'غربية', 'شمالية غربية'][Math.round(((deg % 360) + 360) % 360 / 45) % 8]; },
@@ -8744,6 +8800,8 @@ const Actions = {
 
   /* ----- guidance & route planning ----- */
   'guide-stop'() { Guide.stop(); },
+  'arrive-end'() { Arrive.hide(); Guide.stop(); },
+  'arrive-keep'() { Arrive.hide(); Arrive.kept = true; },
   'ov-toggle'(el) { Overlays.toggle(el.dataset.k); },
   'rain-forecast'() { Overlays.forecast(); },
   'pl-wx'() { const i = Place.info(); UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box', { lat: i.lat, lon: i.lon, name: i.name }); },

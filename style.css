@@ -1159,3 +1159,19 @@ body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
 .pl-wx .pw-days b { font-size: 14px; }
 .pl-wx .pw-days .pw-p { color: #1a73e8; }
 .pl-wx .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+
+/* ===== v3.31 arrival card (middle of the screen, ends guidance after 10 s) ===== */
+.arrive-dlg { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); padding: 16px; }
+.arrive-dlg[hidden] { display: none; }
+.ad-card { background: var(--card); color: var(--ink); border-radius: 22px; padding: 22px 22px 16px; width: min(420px, 92vw); text-align: center;
+  box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: adIn .25s ease-out; }
+@keyframes adIn { from { transform: scale(.9); opacity: 0; } to { transform: none; opacity: 1; } }
+.ad-ic { font-size: 54px; line-height: 1; }
+.ad-card h2 { margin: 8px 0 2px; font-size: 22px; }
+.ad-name { margin: 0; font-size: 18px; font-weight: 700; color: #188038; }
+.ad-sum { margin: 10px 0 16px; font-size: 14px; color: var(--muted); }
+.ad-card .btn { width: 100%; min-height: 52px; font-size: 17px; }
+.ad-end { display: flex; align-items: center; justify-content: center; }
+.ad-end b { margin-inline-start: 10px; min-width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,.25); display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
+.ad-keep { margin-top: 8px; }
+#guide.jv-end .nt-jv { margin-bottom: -12px; border-radius: 0 0 16px 16px; }
