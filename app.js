@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.39.0';
+const APP_VERSION = '3.40.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3775,6 +3775,81 @@ const JView = {
       `<rect width="300" height="62" fill="url(#jvs${night ? 'n' : 'd'})"/><rect y="62" width="300" height="108" fill="${gnd}"/><g${mirror}>${body}</g>${sign}<g class="jv-d"><rect x="${sc.side === 'R' ? 8 : 222}" y="122" width="70" height="26" rx="13" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="${sc.side === 'R' ? 43 : 257}" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#fff"></text></g></svg>`;
   },
 
+  /* ---- Garmin-style view: an overhead gantry with a sign over each group of lanes, every lane
+   * drawn on the road (the ones to take lit blue, with arrows) and a distance bar. Works from the
+   * lane list (OSM via the router, or the guess above), so it covers exits, splits into 2 or 3,
+   * left exits, signal junctions with a U-turn lane on the far left, tunnels and tolls. ---- */
+  laneDir(ind, want) {
+    const a = ind.split(';'), cls = s => /uturn/.test(s) ? 'U' : /left/.test(s) ? 'L' : /right/.test(s) ? 'R' : 'S';
+    const c = a.map(cls);
+    return want && c.includes(want) ? want : c[0];
+  },
+  gvSvg(st, lanes, night, d) {
+    const W = 360, BY = 210, HY = 88, n = lanes.length, bx0 = 26, bw = 308, w = bw / n;
+    const mod = (st.m && st.m.modifier) || '', want = /uturn/.test(mod) ? 'U' : /left/.test(mod) ? 'L' : /right/.test(mod) ? 'R' : 'S';
+    const x = st.x || {};
+    const merge = st.m && st.m.type === 'merge';
+    const L = lanes.map((l, i) => { const a = this.laneDir(l[0], l[1] ? want : null); return { i, on: !!l[1], ind: l[0], a, g: merge ? 'S' : a, b0: bx0 + i * w, b1: bx0 + (i + 1) * w }; });
+    // groups of neighbouring lanes going the same way
+    const G = []; for (const l of L) { const last = G[G.length - 1]; if (last && last.g === l.g && last.on === l.on) last.ls.push(l); else G.push({ g: l.g, on: l.on, ls: [l] }); }
+    const tops = { S: [180, 94, 7], L: [92, 112, 10], R: [268, 112, 10], U: [40, 150, 14] };
+    const cnt = {}; G.forEach(g => { cnt[g.g] = (cnt[g.g] || 0) + g.ls.length; });
+    const used = {}, bc = {};
+    for (const l of L) { bc[l.g] = bc[l.g] || []; bc[l.g].push((l.b0 + l.b1) / 2); }
+    for (const l of L) {
+      const [cx0, ty, tw] = tops[l.g], k = used[l.g] = (used[l.g] || 0) + 1, m = cnt[l.g];
+      const mid = bc[l.g].reduce((a, b) => a + b, 0) / bc[l.g].length, cx = cx0 + (mid - 180) * (l.g === 'S' ? 0.12 : 0.05);
+      l.t0 = cx + (k - 1 - m / 2) * tw; l.t1 = l.t0 + tw; l.ty = ty;
+    }
+    // a lane edge: straight lines for the road ahead, a smooth S-curve where lanes leave
+    const edge = (b, t, ty, g, rev) => g === 'S' ? (rev ? `L${b.toFixed(1)} ${BY}` : `M${b.toFixed(1)} ${BY} L${t.toFixed(1)} ${ty}`)
+      : (rev ? `C${t.toFixed(1)} ${(ty + (BY - ty) * 0.38).toFixed(1)} ${b.toFixed(1)} ${(ty + (BY - ty) * 0.6).toFixed(1)} ${b.toFixed(1)} ${BY}`
+             : `M${b.toFixed(1)} ${BY} C${b.toFixed(1)} ${(ty + (BY - ty) * 0.6).toFixed(1)} ${t.toFixed(1)} ${(ty + (BY - ty) * 0.38).toFixed(1)} ${t.toFixed(1)} ${ty}`);
+    const sky = night ? '#0c1828' : '#86bdea', sky2 = night ? '#1c3150' : '#d7ecfa', gnd = night ? '#2b2a22' : '#d8c596', asp = night ? '#3a3f46' : '#555b63', blue = '#2f7fe0';
+    let s = `<defs><linearGradient id="gvs${night ? 'n' : 'd'}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>` +
+      `<rect width="${W}" height="${HY}" fill="url(#gvs${night ? 'n' : 'd'})"/><rect y="${HY}" width="${W}" height="${BY - HY}" fill="${gnd}"/>`;
+    // palms and lamp posts on the shoulders (the Gulf roadside)
+    const palm = (px, py, sc) => `<g transform="translate(${px} ${py}) scale(${sc})"><rect x="-1.5" y="-26" width="3" height="26" fill="${night ? '#4a3b2a' : '#8a6a44'}"/><path d="M0 -26 q-12 -2 -18 6 M0 -26 q12 -2 18 6 M0 -26 q-6 -9 -15 -9 M0 -26 q6 -9 15 -9 M0 -26 q0 -10 2 -14" stroke="${night ? '#2f5a2a' : '#3f7d2e'}" stroke-width="4" fill="none" stroke-linecap="round"/></g>`;
+    s += palm(14, 120, 0.9) + palm(46, 100, 0.6) + palm(346, 126, 0.9) + palm(318, 102, 0.6);
+    // the road: every lane from the bottom to where it goes
+    const kerb = night ? '#6b6f74' : '#c9c3b5';
+    s += `<path d="${edge(L[0].b0 - 4, L[0].t0 - 2, L[0].ty, L[0].g)} L${(L[n - 1].t1 + 2).toFixed(1)} ${L[n - 1].ty} ${edge(L[n - 1].b1 + 4, L[n - 1].t1 + 2, L[n - 1].ty, L[n - 1].g, true)} Z" fill="${kerb}"/>`;
+    for (const l of L) s += `<path d="${edge(l.b0, l.t0, l.ty, l.g)} L${l.t1.toFixed(1)} ${l.ty} ${edge(l.b1, l.t1, l.ty, l.g, true)} Z" fill="${l.on ? blue : asp}"/>`;
+    for (let i = 1; i < n; i++) {                       // lane lines: dashed inside a group, solid between groups
+      const a = L[i - 1], b = L[i], same = a.g === b.g;
+      s += `<path d="${edge(b.b0, same ? b.t0 : (a.t1 + b.t0) / 2, same ? b.ty : Math.max(a.ty, b.ty), b.g)}" stroke="#fff" stroke-width="${same ? 2 : 3.2}" fill="none"${same ? ' stroke-dasharray="11 9"' : ''}/>`;
+    }
+    s += `<path d="${edge(L[0].b0, L[0].t0, L[0].ty, L[0].g)}" stroke="#fff" stroke-width="2.4" fill="none"/><path d="${edge(L[n - 1].b1, L[n - 1].t1, L[n - 1].ty, L[n - 1].g)}" stroke="#fff" stroke-width="2.4" fill="none"/>`;
+    if (x.tun) { const g = L.filter(l => l.g === 'S'); if (g.length) { const a = g[0].t0 - 10, b = g[g.length - 1].t1 + 10; s += `<path d="M${a} ${HY + 8} L${a} ${HY - 10} Q${(a + b) / 2} ${HY - 26} ${b} ${HY - 10} L${b} ${HY + 8} Z" fill="#2a2a2a" stroke="#888" stroke-width="3"/>`; } }
+    // lane arrows painted on the road
+    const AR = { S: 'M0 8 V-6 M-5 -1 L0 -7 L5 -1', R: 'M-2 8 V0 Q-2 -5 4 -5 M1 -9 L6 -5 L1 -1', L: 'M2 8 V0 Q2 -5 -4 -5 M-1 -9 L-6 -5 L-1 -1', U: 'M4 8 V-2 Q4 -8 -1 -8 Q-6 -8 -6 -2 V3 M-10 -1 L-6 4 L-2 -1' };
+    for (const l of L) s += `<path transform="translate(${((l.b0 + l.b1) / 2).toFixed(1)} 186) scale(1.4)" d="${AR[l.a]}" stroke="${l.on ? '#fff' : 'rgba(255,255,255,.75)'}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+    // the gantry with one sign per group
+    s += `<rect x="8" y="12" width="4" height="${HY + 6}" fill="#8a9099"/><rect x="${W - 12}" y="12" width="4" height="${HY + 6}" fill="#8a9099"/><rect x="8" y="12" width="${W - 16}" height="4" fill="#8a9099"/><rect x="8" y="76" width="${W - 16}" height="3" fill="#8a9099"/>`;
+    const glyph = { S: '↑', R: '↗', L: '↖', U: '↶' }, def = { S: X('متابعة', 'Ahead'), R: X('يميناً', 'Right'), L: X('يساراً', 'Left'), U: X('للخلف', 'U-turn') };
+    const pn = x.pn || null;
+    G.forEach((g, gi) => {
+      const a = g.ls[0].b0, b = g.ls[g.ls.length - 1].b1;
+      let p0 = 16 + (a - bx0) / bw * (W - 32) + 2, p1 = 16 + (b - bx0) / bw * (W - 32) - 2;
+      if (p1 - p0 < 46) { const c = (p0 + p1) / 2; p0 = c - 23; p1 = c + 23; }
+      const pw = p1 - p0;
+      let lab = pn && pn[gi] != null ? pn[gi] : g.on ? (x.dst || st.nm || def[g.g]) : def[g.g];
+      const fs = Math.max(9, Math.min(13, pw / Math.max(4, lab.length) * 1.7));
+      const maxc = Math.floor(pw / (fs * 0.55)); if (lab.length > maxc) lab = lab.slice(0, maxc - 1) + '…';
+      s += `<rect x="${p0.toFixed(1)}" y="20" width="${pw.toFixed(1)}" height="52" rx="4" fill="${night ? '#174f2e' : '#1f6f3f'}" stroke="${g.on ? '#ffd400' : '#fff'}" stroke-width="${g.on ? 3 : 1.5}"/>`;
+      if (g.on && x.ex && pw > 60) s += `<rect x="${(p0 + 5).toFixed(1)}" y="24" width="38" height="14" rx="3" fill="#ffd400"/><text x="${(p0 + 24).toFixed(1)}" y="35" text-anchor="middle" font-size="10" font-weight="800" fill="#2b2300">${escapeHtml(X('مخرج ', 'Exit ') + x.ex)}</text>`;
+      if (g.on && x.ref && pw > 100) s += `<rect x="${(p1 - 30).toFixed(1)}" y="24" width="25" height="14" rx="3" fill="#fff"/><text x="${(p1 - 17.5).toFixed(1)}" y="35" text-anchor="middle" font-size="10" font-weight="800" fill="#1f6f3f">${escapeHtml(x.ref)}</text>`;
+      s += `<text x="${((p0 + p1) / 2).toFixed(1)}" y="${g.on && (x.ex || x.ref) && pw > 60 ? 52 : 46}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="700" fill="#fff">${escapeHtml(lab)}</text>` +
+        `<text x="${((p0 + p1) / 2).toFixed(1)}" y="67" text-anchor="middle" font-size="14" fill="#fff" direction="ltr">${g.ls.map(() => glyph[g.g]).join(' ')}</text>`;
+    });
+    if (x.toll) s += `<g><rect x="${W - 74}" y="96" width="56" height="24" rx="4" fill="#ffd400" stroke="#333"/><text x="${W - 46}" y="113" text-anchor="middle" font-size="11" font-weight="800" fill="#222">${X('بوابة رسوم', 'Toll')}</text></g>`;
+    // distance bar
+    const fr = Math.max(0, Math.min(1, (d || 0) / 800));
+    s += `<rect x="16" y="96" width="20" height="100" rx="5" fill="rgba(0,0,0,.5)"/><rect x="19" y="${(99 + 94 * (1 - fr)).toFixed(1)}" width="14" height="${(94 * fr).toFixed(1)}" rx="3" fill="#ffd400"/>` +
+      `<rect x="40" y="170" width="64" height="24" rx="12" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="72" y="187" text-anchor="middle" font-size="13" font-weight="700" fill="#fff"></text>`;
+    return `<svg viewBox="0 0 ${W} ${BY}" preserveAspectRatio="xMidYMid slice">${s}</svg>`;
+  },
+
   update(st, d, prev) {
     const sign = $('#guide-sign'), bar = $('#guide-bar'), jv = $('#guide-jv'), ln = $('#guide-lanes');
     if (!sign) return;
@@ -3799,8 +3874,11 @@ const JView = {
     ln.hidden = !lanes;
     const night = document.documentElement.classList.contains('night');
     const showJv = on && sc && d < 750 && window.innerHeight >= 330;
-    const k = showJv ? JSON.stringify([sc, st.along, night, x.dst]) : '';
-    if (k !== this._k) { jv.innerHTML = showJv ? this.jvSvg(sc, st, night) : ''; this._k = k; }
+    const gar = S.settings.jvStyle !== 'sygic' && sc && sc.k !== 'round' && (lanes || (st.x && st.x.ln) || sc.k === 'uturn');
+    const gl = gar ? (lanes || (st.x && st.x.ln) || [['uturn', 1], ['left', 0], ['straight', 0], ['straight', 0]]) : null;
+    const k = showJv ? JSON.stringify([sc, st.along, night, x.dst, gar, gar ? Math.round(d / 20) : 0]) : '';
+    if (k !== this._k) { jv.innerHTML = showJv ? (gar ? this.gvSvg(st, gl, night, d) : this.jvSvg(sc, st, night)) : ''; this._k = k; }
+    if (gar) ln.hidden = true;                                   // lanes are on the road in this view
     jv.hidden = !showJv;
     document.body.classList.toggle('jv-on', !!showJv);
     $('#guide').classList.toggle('jv-end', !!showJv && !lanes);
@@ -4279,6 +4357,8 @@ const Router = {
       x.ln = it.lanes.map(l => [(l.indications || ['straight']).join(';'), l.valid ? 1 : 0]);
     const cl = (st.intersections || []).map(i => (i.classes || []).join(',')).join(',');
     if (/motorway/.test(cl)) x.mw = 1;
+    if (/tunnel/.test(cl)) x.tun = 1;
+    if (/toll/.test(cl)) x.toll = 1;
     return Object.keys(x).length ? x : undefined;
   },
 
@@ -9003,6 +9083,7 @@ function syncSettingsForm() {
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-jview').checked = S.settings.jview !== false;
+  $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
   $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
@@ -9491,6 +9572,7 @@ function bindUI() {
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
+  $('#set-jvstyle').addEventListener('change', e => { S.settings.jvStyle = e.target.value; saveSettings(); JView._k = ''; });
   $('#set-jview').addEventListener('change', e => { S.settings.jview = e.target.checked; saveSettings(); Guide.render(); });
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
