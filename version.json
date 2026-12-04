@@ -33,7 +33,7 @@
   },
   {
    "p": "vector/index.json",
-   "h": "cfb389d7fe3595a1",
+   "h": "a25a5e43a0e97ea1",
    "s": 111
   },
   {
@@ -53,18 +53,18 @@
   },
   {
    "p": "vector/search.json",
-   "h": "8dea15b540bbf13f",
-   "s": 11054543
+   "h": "759e41eccbb69dcd",
+   "s": 11063841
   },
   {
    "p": "vector/roads.bin",
-   "h": "f2ca08024fa6f2a6",
-   "s": 39502927
+   "h": "4af806ddc5477f74",
+   "s": 39569883
   },
   {
    "p": "vector/roads-dir.bin",
-   "h": "0feb914e5d6b4911",
-   "s": 1057889
+   "h": "145ef8e7ab1fa4aa",
+   "s": 1059865
   },
   {
    "p": "كشتات-حسب-المنطقة.gpx",
@@ -103,8 +103,8 @@
   },
   {
    "p": "vector/ksa.pmtiles",
-   "h": "48f006c1fb9d2843",
-   "s": 254952893,
+   "h": "81e5b733272e5af7",
+   "s": 255303230,
    "parts": [
     "vector/ksa.pmtiles.part00",
     "vector/ksa.pmtiles.part01",
