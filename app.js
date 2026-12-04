@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.34.3';
+const APP_VERSION = '3.34.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3371,6 +3371,7 @@ const Guide = {
     UI.frame();
     try { DriveView.enter(); } catch (e) {}
     if (!S.target.t0) S.target.t0 = Date.now();
+    try { OfflineRouter.warm(); } catch (e) {}
     if (!silent) { UI.toast('🧭 بدأ التوجيه إلى: ' + S.target.name); Voice.onStart(S.target); }
   },
 
@@ -4372,9 +4373,10 @@ const Router = {
     this._lastPref = pref; this._lastOffline = false;
     this._lastAlts = [];
     if (forcedRoad) road = forcedRoad;
-    else if (src === 'auto' && pref === 'fastest' && navigator.onLine !== false) {
-      try { road = await this.osrm(from, roadGoal); this._lastAlts = road.alts || []; }
-      catch (e) { console.warn('online routing failed', e); }
+    else if (src === 'auto' && pref === 'fastest' && navigator.onLine !== false && !(Date.now() - (this._netFail || 0) < 120000)) {
+      // (a network that failed in the last 2 min — e.g. car Wi-Fi without internet — is skipped: offline at once)
+      try { road = await this.osrm(from, roadGoal); this._lastAlts = road.alts || []; this._netFail = 0; }
+      catch (e) { console.warn('online routing failed', e); this._netFail = Date.now(); }
     }
     if (!road) {
       try { road = await OfflineRouter.route(from, roadGoal, pref); this._offErr = ''; }
@@ -4497,7 +4499,16 @@ const OfflineRouter = {
   KEY: '__roads', g: null, loading: null,
   SPEED: [110, 90, 70, 60, 50, 40],                    // km/h by class: motorway … unclassified
   CELL: 4096,                                          // spatial index cell (≈ 4.4 km)
-  available() { return !!this.g; },
+  /** Can reroute without internet: the graph is loaded, bundled (car app) or saved on this device. */
+  available() { return !!this.g || !!window.AndroidApp || !!this._saved; },
+  /** Load the roads in the background when guidance starts, so a reroute offline is instant. */
+  warm() {
+    if (this.g || this.loading || this._warmT) return;
+    this._warmT = setTimeout(async () => {
+      this._warmT = null;
+      try { if (window.AndroidApp || await this.saved()) { this._saved = true; await this.load(); } } catch (e) {}
+    }, 3000);
+  },
 
   async fetchBuf() {
     // APK: bundled file. Web: saved copy (IndexedDB) or download once.
