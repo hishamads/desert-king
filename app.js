@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.38.0';
+const APP_VERSION = '3.38.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5864,9 +5864,19 @@ const MapView = {
     if (!t || !S.pos) {
       this.guideLine.setLatLngs([]);
       if (this.targetMk) { this.map.removeLayer(this.targetMk); this.targetMk = null; }
+      if (this.flagMk) { this.map.removeLayer(this.flagMk); this.flagMk = null; }
       return;
     }
     this.guideLine.setLatLngs([[S.pos.lat, S.pos.lon], [t.lat, t.lon]]);
+    // 🏁 a chequered flag where the route ends (its pole stands on the last point)
+    const end = t.pts && t.pts.length ? t.pts[t.pts.length - 1] : [t.lat, t.lon];
+    if (!this.flagMk) {
+      const sq = [], n = 4, w = 7, h = 6;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < n; c++) sq.push(`<rect x="${4 + c * w}" y="${3 + r * h}" width="${w}" height="${h}" fill="${(r + c) % 2 ? '#fff' : '#111'}"/>`);
+      const svg = `<svg width="38" height="44" viewBox="0 0 38 44"><ellipse cx="4" cy="41" rx="4" ry="2" fill="rgba(0,0,0,.25)"/><rect x="2.5" y="2" width="3" height="39" rx="1.5" fill="#333"/>` +
+        `<g stroke="#111" stroke-width=".8">${sq.join('')}</g><rect x="4" y="3" width="${n * w}" height="${3 * h}" fill="none" stroke="#111" stroke-width="1.2"/></svg>`;
+      this.flagMk = L.marker(end, { icon: L.divIcon({ className: 'finish-flag', html: svg, iconSize: [38, 44], iconAnchor: [4, 42] }), interactive: false, zIndexOffset: 900 }).addTo(this.map);
+    } else this.flagMk.setLatLng(end);
     if (!this.targetMk) {
       this.targetMk = L.marker([t.lat, t.lon], {
         icon: L.divIcon({ className: '', html: '<div class="target-mk"></div>', iconSize: [26, 26], iconAnchor: [13, 13] }),
