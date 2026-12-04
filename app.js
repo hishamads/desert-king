@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.37.0';
+const APP_VERSION = '3.37.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5316,7 +5316,7 @@ const MapView = {
   async setVectorLayer(silent) {
     const layer = await Vector.makeLayer();
     if (!layer) {
-      UI.toast('الخريطة الرسومية غير محفوظة بعد — نزّلها من «حفظ المنطقة»', 4500);
+      if (!Vector.broken) UI.toast('الخريطة الرسومية غير محفوظة بعد — نزّلها من «حفظ المنطقة» (تحتاج إنترنت مرة واحدة)', 4500);
       if (S.settings.layer === 'vec') { S.settings.layer = 'sat'; saveSettings(); }
       if (!this.base) this.setLayer('sat', true);
       updateLayerCards();
@@ -7525,10 +7525,41 @@ const Vector = {
     return L.featureGroup([ksa].concat(packs).filter(Boolean));
   },
   /** Build the Leaflet layer from the stored parts, or null if not downloaded. */
+  /** The map read straight from the website (byte ranges of the parts) — shown while online
+   *  when it isn't saved on this device, or when the saved copy can't be read. */
+  remoteLayer() {
+    const PS = 94371840, base = './vector/';
+    let idx = null;
+    const src = {
+      getKey: () => 'ksa-vector-web',
+      async getBytes(offset, length) {
+        if (!idx) idx = await (await fetch(base + 'index.json', { cache: 'no-cache' })).json();
+        const pieces = []; let o = offset, left = length;
+        while (left > 0) {
+          const p = Math.floor(o / PS), po = o - p * PS, n = Math.min(left, PS - po);
+          const r = await fetch(base + idx.parts[p], { headers: { Range: `bytes=${po}-${po + n - 1}` } });
+          if (r.status !== 206) throw new Error('no range ' + r.status);
+          pieces.push(await r.arrayBuffer()); o += n; left -= n;
+        }
+        return { data: pieces.length === 1 ? pieces[0] : await new Blob(pieces).arrayBuffer() };
+      }
+    };
+    const layer = protomapsL.leafletLayer({
+      url: new pmtiles.PMTiles(src), flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: 13,
+      attribution: '© OpenStreetMap · Protomaps', updateWhenZooming: false, keepBuffer: TILE_BUF, devicePixelRatio: TILE_DPR
+    });
+    if (layer.setZIndex) layer.setZIndex(4);
+    return layer;
+  },
   async makeKsaLayer() {
     if (typeof protomapsL === 'undefined' || typeof pmtiles === 'undefined') return null;
     const meta = await this.meta();
-    if (!meta) return null;
+    const online = navigator.onLine !== false;
+    if (!meta) {
+      if (!online) return null;
+      UI.toast('🌐 الخريطة الرسومية تُعرض من الإنترنت — نزّلها من «حفظ المنطقة» لتعمل بدونه', 5000);
+      return this.remoteLayer();
+    }
     if (meta.apk) {
       const apkSource = {
         getKey: () => 'ksa-vector-apk',
@@ -7568,6 +7599,15 @@ const Vector = {
         return { data: await new Blob(pieces).arrayBuffer() };
       }
     };
+    // the saved copy must still be readable (iOS can drop stored data of web apps)
+    let okRead = false;
+    try { const h = new Uint8Array((await source.getBytes(0, 7)).data); okRead = String.fromCharCode(...h) === 'PMTiles'; } catch (e) {}
+    if (!okRead) {
+      this.broken = true;
+      UI.toast(online ? '⚠️ نسخة الخريطة الرسومية المحفوظة لا تُقرأ — تُعرض الآن من الإنترنت. أعد تنزيلها من «حفظ المنطقة»'
+                      : '⚠️ نسخة الخريطة الرسومية المحفوظة لا تُقرأ (ربما حذفها النظام) — أعد تنزيلها عند توفر الإنترنت', 7000);
+      return online ? this.remoteLayer() : null;
+    }
     const archive = new pmtiles.PMTiles(source);
     const layer = protomapsL.leafletLayer({
       url: archive, flavor: (typeof Night !== 'undefined' && Night.dark()) ? 'dark' : 'light', lang: LG.ui === 'en' ? 'en' : 'ar', maxDataZoom: meta.maxzoom || 13,

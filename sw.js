@@ -124,7 +124,8 @@ self.addEventListener('fetch', event => {
   }
   // The vector-map parts (~90 MB each) are stored by the app in IndexedDB:
   // never copy them into the shell cache.
-  if (url.origin === self.location.origin && url.pathname.includes('/vector/')) return;
+  // (big files only — the small ones like borders.json must keep working offline)
+  if (url.origin === self.location.origin && /\/vector\/(.*\.part\d+$|roads\.bin$|countries\/|search\.json$|landmarks\.json$)/.test(url.pathname)) return;
   if (url.origin === self.location.origin) {
     event.respondWith(shellStrategy(req));
     return;
