@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.37.1';
+const APP_VERSION = '3.38.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -7455,7 +7455,10 @@ const Vector = {
     if (am && am.apk) { UI.toast('✅ الخريطة الرسومية مضمّنة في التطبيق — لا تحتاج تنزيل'); return; }
     if (navigator.onLine === false) { UI.toast('لا يوجد اتصال بالإنترنت'); return; }
     this.running = true;
-    const bar = $('#dl-bar'), status = $('#dl-status');
+    // progress shows both in «حفظ المنطقة» and in ⚙️ settings
+    const bar = { style: { set width(v) { for (const id of ['#dl-bar', '#vs-bar']) { const e = $(id); if (e) e.style.width = v; } } } };
+    const status = { set textContent(v) { for (const id of ['#dl-status', '#vs-status']) { const e = $(id); if (e) e.textContent = v; } } };
+    { const p = $('#vs-progress'); if (p) p.hidden = false; }
     $('#dl-progress').hidden = false;
     try {
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -7466,7 +7469,9 @@ const Vector = {
       for (let i = 0; i < idx.parts.length; i++) {
         const name = idx.parts[i];
         const have = await this.get(name);
-        if (have && have.blob && have.blob.size > 0) { done += have.blob.size; continue; }
+        let readable = false;                                      // a stored part iOS emptied must be fetched again
+        if (have && have.blob && have.blob.size > 0) { try { await have.blob.slice(0, 16).arrayBuffer(); await have.blob.slice(have.blob.size - 16).arrayBuffer(); readable = true; } catch (e) {} }
+        if (readable) { done += have.blob.size; continue; }
         status.textContent = `جارٍ تنزيل الجزء ${i + 1} من ${idx.parts.length}…`;
         const resp = await fetch('./vector/' + name, { cache: 'no-store' });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -7489,6 +7494,7 @@ const Vector = {
         done += blob.size;
       }
       await this.put({ name: '__meta', parts: idx.parts, size: idx.size, maxzoom: idx.maxzoom, saved: Date.now() });
+      this.broken = false;
       try {
         status.textContent = 'جارٍ تنزيل فهرس البحث…';
         const sr = await fetch('./vector/search.json', { cache: 'no-store' });
@@ -7603,7 +7609,7 @@ const Vector = {
     let okRead = false;
     try { const h = new Uint8Array((await source.getBytes(0, 7)).data); okRead = String.fromCharCode(...h) === 'PMTiles'; } catch (e) {}
     if (!okRead) {
-      this.broken = true;
+      this.broken = true; setTimeout(() => this.refreshUI(), 0);
       UI.toast(online ? '⚠️ نسخة الخريطة الرسومية المحفوظة لا تُقرأ — تُعرض الآن من الإنترنت. أعد تنزيلها من «حفظ المنطقة»'
                       : '⚠️ نسخة الخريطة الرسومية المحفوظة لا تُقرأ (ربما حذفها النظام) — أعد تنزيلها عند توفر الإنترنت', 7000);
       return online ? this.remoteLayer() : null;
@@ -7621,6 +7627,15 @@ const Vector = {
     const m = await this.meta();
     this.hasData = !!m;
     const b = $('#vec-dl'), r = $('#vec-rm');
+    const st = $('#vs-state'), vb = $('#vs-dl'), vr = $('#vs-rm');
+    if (st) {
+      st.textContent = m && m.apk ? '✅ مضمّنة في تطبيق السيارة — لا تحتاج تنزيل'
+        : this.broken ? '⚠️ النسخة المحفوظة لا تُقرأ (ربما حذف النظام جزءاً منها) — أعد تنزيلها'
+        : m ? `✅ محفوظة على هذا الجهاز (${Math.round((m.size || 0) / 1048576)} م.ب) — تعمل بدون إنترنت`
+        : '⚠️ غير محفوظة على هذا الجهاز — تُعرض من الإنترنت فقط';
+      if (vb) { vb.hidden = !!(m && m.apk); vb.textContent = this.broken ? '🔄 إعادة تنزيل الخريطة الرسومية' : m ? '🔄 تحديث الخريطة الرسومية' : '⬇️ تنزيل الخريطة الرسومية (≈255 م.ب)'; }
+      if (vr) vr.hidden = !m || !!m.apk;
+    }
     if (m && m.apk) { if (b) { b.textContent = '🗺️ الخريطة الرسومية مضمّنة في التطبيق ✓'; } if (r) r.hidden = true; return; }
     if (b) b.textContent = m ? '🗺️ الخريطة الرسومية محفوظة ✓ (تحديث)' : '🗺️ الخريطة الرسومية للمملكة كاملة (≈255 م.ب)';
     if (r) r.hidden = !m;
