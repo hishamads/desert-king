@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.34.2';
+const APP_VERSION = '3.34.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4377,8 +4377,13 @@ const Router = {
       catch (e) { console.warn('online routing failed', e); }
     }
     if (!road) {
-      try { road = await OfflineRouter.route(from, roadGoal, pref); }
-      catch (e) { console.warn('offline routing failed', e); }
+      try { road = await OfflineRouter.route(from, roadGoal, pref); this._offErr = ''; }
+      catch (e) {
+        console.warn('offline routing failed', e);
+        const m = String(e && e.message || e);
+        this._offErr = /nearby/.test(m) ? 'لا يوجد طريق معبّد قريب من البداية أو الوجهة' : /no road route/.test(m) ? 'لا يوجد طريق متصل بين البداية والوجهة في الخرائط المحفوظة'
+          : /HTTP|fetch|Failed|network/i.test(m) ? 'شبكة الطرق غير محفوظة على هذا الجهاز — نزّل «الخريطة الرسومية» من الإعدادات مع الإنترنت مرة واحدة' : 'تعذّر حساب الطريق المعبّد بدون إنترنت (' + m.slice(0, 60) + ')';
+      }
     }
     if (!road) online = false;
 
@@ -4649,7 +4654,15 @@ const OfflineRouter = {
 
   /** Road route a → b. Returns the same shape as Router.osrm(). */
   async route(a, b, pref = 'fastest') {
-    const g = await this.use(this.pickGraph(a, b));
+    const key = this.pickGraph(a, b);
+    if (key !== 'ksa') {                       // a country's roads; if they fail, KSA's (they reach the borders too)
+      try { return await this.route1(key, a, b, pref); }
+      catch (e) { console.warn('pack roads failed, trying KSA roads', key, e); }
+    }
+    return this.route1('ksa', a, b, pref);
+  },
+  async route1(key, a, b, pref) {
+    const g = await this.use(key);
     const sa = this.snap(a.lat, a.lon), sb = this.snap(b.lat, b.lon);
     if (!sa || !sb) throw new Error('no road nearby');
     const P = this.profile(pref);
@@ -4907,7 +4920,7 @@ const PlanUI = {
       `<div><i class="lg road"></i> معبّد: <span class="ltr">${fmtDist(plan.roadM)}</span> &nbsp; <i class="lg off"></i> غير معبّد: <span class="ltr">${fmtDist(plan.offM)}</span></div>` +
       `<div class="muted" style="font-size:13px">طريقة الحساب: ${({ fastest: 'الأسرع', shortest: 'الأقصر', avoid_hw: 'تجنّب الطرق السريعة', prefer_hw: 'تفضيل الطرق السريعة' })[plan.pref || 'fastest']}${plan.offlineRoad ? ' · محسوب على الجهاز بدون إنترنت' : ''}</div>` +
       (plan.online ? '<div class="warn">✓ حُفظ المسار على الجهاز — يمكن بدء الملاحة لاحقاً دون اتصال.</div>'
-                   : '<div class="warn">⚠️ لم يُعثر على طريق معبّد — الجزء المعبّد مرسوم كخط مباشر.</div>');
+                   : `<div class="warn">⚠️ لم يُعثر على طريق معبّد — الجزء المعبّد مرسوم كخط مباشر.${Router._offErr ? '<br>السبب: ' + escapeHtml(Router._offErr) : ''}</div>`);
   },
 
   /** Choice list shown when more than one unpaved way leads to the destination. */
