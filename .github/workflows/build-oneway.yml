@@ -1,0 +1,42 @@
+# One-way directions for the offline road graphs (KSA + Gulf packs) from OpenStreetMap:
+# writes vector/roads-dir.bin and vector/countries/<cc>/roads-dir.bin. The map tiles that
+# roads.bin is built from carry no `oneway`, so without this the offline router drives
+# every road both ways. Runs by hand, when tools/oneway/ changes, and on the 1st of each month.
+name: Build one-way directions
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/oneway/**']
+  schedule:
+    - cron: '17 2 1 * *'
+permissions:
+  contents: write
+concurrency: { group: oneway, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool && pip install osmium
+      - name: Download OpenStreetMap (GCC states)
+        run: curl -sSfL -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf && ls -l gcc.osm.pbf
+      - name: Keep the roads only
+        run: osmium tags-filter gcc.osm.pbf w/highway -o hw.osm.pbf --overwrite && rm gcc.osm.pbf && ls -l hw.osm.pbf
+      - name: Match one-way roads to the graphs
+        run: |
+          G=vector/roads.bin
+          for f in vector/countries/*/roads.bin; do G="$G $f"; done
+          python3 tools/oneway/build_dir.py hw.osm.pbf $G
+          rm -f hw.osm.pbf
+      - name: Catalog + version
+        run: |
+          python3 tools/make_catalog.py
+          python3 tools/make_version.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add vector/roads-dir.bin vector/countries version.json
+          git diff --cached --quiet || (git commit -m "One-way directions for offline routing (OpenStreetMap)" && git pull --rebase -q && git push)

@@ -8,7 +8,7 @@ for cc, c in C.items():
     parts = sorted(os.path.basename(p) for p in glob.glob(d + '/map.pmtiles.part*'))
     if not parts and c.get('map', True): continue
     files = [{'p': 'map.pmtiles', 'parts': parts, 's': sum(os.path.getsize(f'{d}/{p}') for p in parts)}] if parts else []
-    for f in ('search.json', 'pois.json', 'roads.bin'):
+    for f in ('search.json', 'pois.json', 'roads.bin', 'roads-dir.bin'):
         if os.path.isfile(f'{d}/{f}'): files.append({'p': f, 's': os.path.getsize(f'{d}/{f}')})
     h = hashlib.sha1(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
     out.append({'cc': cc, 'name': c['name'], 'en': c['en'], 'bbox': c['bbox'], 'v': h, 'size': sum(f['s'] for f in files), 'files': files,

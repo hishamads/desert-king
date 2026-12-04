@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.35.0';
+const APP_VERSION = '3.36.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4388,7 +4388,9 @@ const Router = {
       catch (e) { console.warn('online routing failed', e); this._netFail = Date.now(); }
     }
     if (!road) {
-      try { road = await OfflineRouter.route(from, roadGoal, pref); this._offErr = ''; }
+      // driving now from here? the heading picks your carriageway on a divided road
+      const P0 = S.pos, from2 = (P0 && P0.course != null && (P0.speed || 0) > 3 && haversine(P0.lat, P0.lon, from.lat, from.lon) < 40) ? Object.assign({}, from, { hd: P0.course }) : from;
+      try { road = await OfflineRouter.route(from2, roadGoal, pref); this._offErr = ''; }
       catch (e) {
         console.warn('offline routing failed', e);
         const m = String(e && e.message || e);
@@ -4528,6 +4530,23 @@ const OfflineRouter = {
     if (!window.AndroidApp) { try { await Vector.put({ name: this.KEY, buf, t: Date.now() }); } catch (e) {} }
     return buf;
   },
+  /** One-way directions (tools/oneway, from OpenStreetMap): g.dir[e] 0 both, 1 only a→b, 2 only b→a. */
+  attachDir(g, buf) {
+    try {
+      const h = new DataView(buf, 0, 12);
+      if (h.getUint32(0, true) !== 0x52444b44 || h.getUint32(8, true) !== g.nE) return;   // 'DKDR', must fit this graph
+      g.dir = new Uint8Array(buf, 12, g.nE);
+    } catch (e) {}
+  },
+  async fetchDir() {
+    const K = this.KEY + 'dir';
+    try {
+      const r = await fetch('./vector/roads-dir.bin', { cache: 'no-cache' });
+      if (r.ok) { const buf = await r.arrayBuffer(); if (!window.AndroidApp) try { await Vector.put({ name: K, buf, t: Date.now() }); } catch (e) {} return buf; }
+    } catch (e) {}
+    try { const rec = await Vector.get(K); if (rec && rec.buf) return rec.buf; } catch (e) {}
+    return null;
+  },
   async saved() { if (window.AndroidApp) return true; try { const rec = await Vector.get(this.KEY); return !!(rec && rec.buf); } catch (e) { return false; } },
 
   graphs: {}, gLoading: {},
@@ -4547,7 +4566,11 @@ const OfflineRouter = {
   async use(key) {
     if (key === 'ksa') { await this.load(); this.g = this.graphs.ksa; return this.g; }
     if (!this.graphs[key]) {
-      if (!this.gLoading[key]) this.gLoading[key] = Packs.arrayBuffer(key, 'roads.bin').then(buf => { this.graphs[key] = this.parse(buf); return this.graphs[key]; });
+      if (!this.gLoading[key]) this.gLoading[key] = Packs.arrayBuffer(key, 'roads.bin').then(async buf => {
+        const g = this.parse(buf);
+        if (((Packs.installed[key] || {}).files || []).some(f => f.p === 'roads-dir.bin')) try { this.attachDir(g, await Packs.arrayBuffer(key, 'roads-dir.bin')); } catch (e) {}
+        this.graphs[key] = g; return g;
+      });
       try { await this.gLoading[key]; } catch (e) { delete this.gLoading[key]; throw e; }
     }
     this.g = this.graphs[key]; return this.g;
@@ -4557,7 +4580,9 @@ const OfflineRouter = {
     if (this.loading) return this.loading;
     this.loading = (async () => {
       const buf = await this.fetchBuf();
-      this.graphs.ksa = this.g = this.parse(buf);
+      const g = this.parse(buf);
+      try { const d = await this.fetchDir(); if (d) this.attachDir(g, d); } catch (e) {}
+      this.graphs.ksa = this.g = g;
       return this.g;
     })();
     this.loading.catch(() => { this.loading = null; });
@@ -4628,8 +4653,11 @@ const OfflineRouter = {
   },
 
   /** Nearest road point to (lat, lon): { e, seg, t, px, py, d (m), fromA (m), toB (m) }. */
-  snap(lat, lon) {
+  /** Nearest road. With `hd` (your heading while driving) a carriageway you could not be driving
+   *  on — one-way the other way, or crossing your direction — counts 30 m farther. */
+  snap(lat, lon, hd) {
     const g = this.g, [X, Y] = this.toXY(lat, lon), C = this.CELL, cx = (X / C) | 0, cy = (Y / C) | 0, m = this.mpu(Y);
+    const hx = hd != null ? Math.sin(hd * Math.PI / 180) : 0, hy = hd != null ? -Math.cos(hd * Math.PI / 180) : 0;
     let best = null;
     const lower = k => { let lo = 0, hi = g.idx.length; const v = k * 2097152; while (lo < hi) { const mid = (lo + hi) >> 1; if (g.idx[mid] < v) lo = mid + 1; else hi = mid; } return lo; };
     for (let r = 0; r <= 6; r++) {
@@ -4645,7 +4673,13 @@ const OfflineRouter = {
         for (let s = 0; s < p.length - 1; s++) {
           const [ax, ay] = p[s], [bx, by] = p[s + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
           const t = L2 > 0 ? Math.max(0, Math.min(1, ((X - ax) * dx + (Y - ay) * dy) / L2)) : 0;
-          const qx = ax + t * dx, qy = ay + t * dy, d = Math.hypot(X - qx, Y - qy) * m, sl = Math.sqrt(L2) * m;
+          const qx = ax + t * dx, qy = ay + t * dy, sl = Math.sqrt(L2) * m;
+          let d = Math.hypot(X - qx, Y - qy) * m;
+          if (hd != null && L2 > 0) {
+            const c = (dx * hx + dy * hy) / Math.sqrt(L2), dr = g.dir ? g.dir[e] : 0;
+            const fit = dr === 1 ? c : dr === 2 ? -c : Math.abs(c);
+            if (fit < 0.5) d += 30;
+          }
           if (!best || d < best.d) best = { e, seg: s, t, px: qx, py: qy, d, fromA: acc + t * sl };
           acc += sl;
         }
@@ -4683,7 +4717,15 @@ const OfflineRouter = {
   },
   async route1(key, a, b, pref) {
     const g = await this.use(key);
-    const sa = this.snap(a.lat, a.lon), sb = this.snap(b.lat, b.lon);
+    if (g.dir) {                                   // keep to one-way streets; if that finds nothing (a map slip), without
+      try { return this.route2(g, a, b, pref, g.dir); }
+      catch (e) { if (!/no road route/.test(e.message)) throw e; console.warn('no route keeping one-ways — retrying without'); }
+    }
+    return this.route2(g, a, b, pref, null);
+  },
+  route2(g, a, b, pref, dir) {
+    const okAB = e => !dir || dir[e] !== 2, okBA = e => !dir || dir[e] !== 1;    // may drive a→b / b→a
+    const sa = this.snap(a.lat, a.lon, dir && a.hd), sb = this.snap(b.lat, b.lon);
     if (!sa || !sb) throw new Error('no road nearby');
     const P = this.profile(pref);
     const S0 = g.nN, G0 = g.nN + 1;            // virtual start / goal nodes
@@ -4700,10 +4742,10 @@ const OfflineRouter = {
     set(S0, 0, -1, -1);
     // start: onto both ends of the snapped edge
     const A0 = g.ea[sa.e], B0 = g.eb[sa.e];
-    set(A0, frac(sa.e, sa.fromA), sa.e, S0); push(get(A0) + H(A0), A0);
-    if (B0 !== A0) { set(B0, frac(sa.e, sa.toB), sa.e, S0); push(get(B0) + H(B0), B0); }
+    if (okBA(sa.e)) { set(A0, frac(sa.e, sa.fromA), sa.e, S0); push(get(A0) + H(A0), A0); }
+    if (B0 !== A0 && okAB(sa.e)) { set(B0, frac(sa.e, sa.toB), sa.e, S0); push(get(B0) + H(B0), B0); }
     // same edge: direct along it
-    if (sa.e === sb.e) set(G0, frac(sa.e, Math.abs(sb.fromA - sa.fromA)), sa.e, S0);
+    if (sa.e === sb.e && (sb.fromA >= sa.fromA ? okAB(sa.e) : okBA(sa.e))) set(G0, frac(sa.e, Math.abs(sb.fromA - sa.fromA)), sa.e, S0);
     let iter = 0;
     while (hf.length) {
       const f = hf[0], u = pop();
@@ -4713,12 +4755,13 @@ const OfflineRouter = {
       if (f - H(u) > du + 1e-6) continue;
       if (++iter > 3e6) break;
       // reached an end of the goal edge?
-      if (u === g.ea[sb.e] || u === g.eb[sb.e]) {
+      if ((u === g.ea[sb.e] && okAB(sb.e)) || (u === g.eb[sb.e] && okBA(sb.e))) {
         const d = du + frac(sb.e, u === g.ea[sb.e] ? sb.fromA : sb.toB);
         if (d < get(G0)) { set(G0, d, sb.e, u); push(d, G0); }
       }
       for (let k = g.adjOff[u]; k < g.adjOff[u + 1]; k++) {
-        const e = g.adj[k], v = g.ea[e] === u ? g.eb[e] : g.ea[e];
+        const e = g.adj[k], fwd = g.ea[e] === u, v = fwd ? g.eb[e] : g.ea[e];
+        if (dir && dir[e] && (fwd ? dir[e] === 2 : dir[e] === 1)) continue;   // against a one-way
         const nd = du + P.cost(e, g);
         if (nd < get(v)) { set(v, nd, e, u); push(nd + H(v), v); }
       }
