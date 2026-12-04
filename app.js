@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.34.4';
+const APP_VERSION = '3.35.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2933,6 +2933,7 @@ const GPS = {
 
     this.setStatus(c.accuracy <= 15 ? 'good' : c.accuracy <= 50 ? 'fair' : 'poor');
     if (!p._sim) try { Packs.offerHere(S.pos); } catch (e) {}
+    try { Borders.onPos(S.pos); } catch (e) {}
     Heading.update();
     Recorder.onPos(S.pos);
     try { SpeedLimit.onPos(S.pos); } catch (e) {}
@@ -3466,7 +3467,7 @@ const Guide = {
       UI.toast('🔄 أُعيد حساب المسار', 3500);
       Voice.say(S.settings.voiceLang === 'en' ? 'Route updated.' : 'تم تحديث المسار.', { urgent: true, alert: true });
     } catch (e) {
-      if (S.target) { S.target.rerouting = false; S.target.lastReroute = Date.now() + 25000; }
+      if (S.target) { S.target.rerouting = false; S.target.lastReroute = Date.now() + 7000; }
       UI.toast('تعذّرت إعادة حساب المسار — تابع بحسب التنبيه', 4000);
     }
   },
@@ -3491,8 +3492,13 @@ const Guide = {
     const kind = this.currentKind();
     // Off a PAVED route → recalculate automatically (needs internet). Unpaved/direct: only the off-route alert.
     t.canReroute = !!(t.isPlan && t.dest && kind === 'road' && S.settings.autoReroute && (navigator.onLine !== false || OfflineRouter.available()));
-    if (t.canReroute && t.offTrack > 70) t.offN = (t.offN || 0) + 1; else t.offN = 0;
-    if (t.canReroute && t.offN >= 3 && !t.rerouting && Date.now() - (t.lastReroute || 0) > 20000) this.reroute();
+    // like Google: the limit follows speed and GPS accuracy (≈30 m in town … 60 m on highways),
+    // two fixes in a row that keep moving away, at most one try every 8 s
+    const spd = p.speed || 0, thr = Math.max(30, Math.min(60, 22 + spd * 1.6), (p.acc || 10) * 1.5);
+    const away = t.offTrack > thr && t.offTrack >= (t.offPrev || 0) - 3;
+    t.offPrev = t.offTrack;
+    if (t.canReroute && away) t.offN = (t.offN || 0) + 1; else t.offN = 0;
+    if (t.canReroute && t.offN >= 2 && !t.rerouting && Date.now() - (t.lastReroute || 0) > 8000) this.reroute();
 
     if (kind && t.lastKind === 'road' && kind !== 'road' && t.offTrack < 150) {
       navigator.vibrate && navigator.vibrate([150, 80, 150]);
@@ -3897,7 +3903,10 @@ const Voice = {
     const e = S.settings.voiceEngine || 'auto', online = navigator.onLine !== false;
     if (e === 'net') return online ? 'net' : 'device';
     if (e === 'device') return 'device';
-    if (window.AndroidApp) return online ? 'net' : 'device';          // car: the device engine is often missing/silent
+    if (window.AndroidApp) {                                             // car: its own speech engine first (works offline);
+      let info = ''; try { info = AndroidApp.ttsInfo ? AndroidApp.ttsInfo() : ''; } catch (e) {}   // Google's voice only if it can't speak Arabic
+      return !info ? 'device' : (online ? 'net' : 'device');
+    }
     return this.supported() ? 'device' : (online ? 'net' : 'device');
   },
   /** Google's voice: short MP3 pieces from Google's speech service, played in order. */
@@ -6384,6 +6393,57 @@ const Fav = {
 
 /** One line of weather on a place card (long-press anywhere): sky, temperature, wind and
  *  rain in the next hours — tap it for that place's full forecast. Online only. */
+/** 🌍 Crossing a border: «🇧🇭 أهلاً بك في مملكة البحرين» in the middle of the screen + voice,
+ *  and the offer of that country's offline pack. Offline outlines (Natural Earth 10 m). A new
+ *  country counts after 3 fixes in a row inside it (no false alarms along the line). */
+const Borders = {
+  data: null, cur: null, cand: null, n: 0, loading: null,
+  flag(cc) { return cc.toUpperCase().replace(/./g, ch => String.fromCodePoint(127397 + ch.charCodeAt(0))); },
+  load() {
+    if (this.data || this.loading) return this.loading;
+    this.loading = fetch('./vector/borders.json').then(r => r.json()).then(d => { this.data = d; }).catch(() => { this.loading = null; });
+    return this.loading;
+  },
+  inRing(r, x, y) {
+    let c = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const xi = r[i][0], yi = r[i][1], xj = r[j][0], yj = r[j][1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  },
+  at(lat, lon) {
+    for (const c of this.data || []) {
+      const b = c.bb; if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue;
+      if (c.r.some(r => this.inRing(r, lon, lat))) return c;
+    }
+    return null;
+  },
+  onPos(p) {
+    if (!p || (p.acc || 0) > 100) return;
+    if (!this.data) { this.load(); return; }
+    if (Date.now() - (this._t || 0) < 3000) return; this._t = Date.now();
+    const c = this.at(p.lat, p.lon); if (!c) return;                 // over the sea / causeway: wait
+    if (!this.cur) { this.cur = c.cc; try { this.cur = localStorage.getItem('dkCountry') || c.cc; } catch (e) {} if (this.cur === c.cc) return; }
+    if (c.cc === this.cur) { this.n = 0; return; }
+    if (this.cand !== c.cc) { this.cand = c.cc; this.n = 0; }
+    if (++this.n < 3) return;
+    this.cur = c.cc; this.n = 0; try { localStorage.setItem('dkCountry', c.cc); } catch (e) {}
+    this.announce(c);
+  },
+  announce(c) {
+    const en = S.settings.voiceLang === 'en';
+    let el = $('#border-card');
+    if (!el) { el = document.createElement('div'); el.id = 'border-card'; el.className = 'border-card'; document.body.appendChild(el); }
+    el.innerHTML = `<div class="bc-flag">${this.flag(c.cc)}</div><div class="bc-t">${en ? 'Welcome to' : 'أهلاً بك في'}</div><div class="bc-n">${escapeHtml(en ? c.en : c.ar)}</div>`;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(this._h); this._h = setTimeout(() => el.classList.remove('show'), 6000);
+    navigator.vibrate && navigator.vibrate([120, 60, 120]);
+    Voice.say(en ? `You have entered ${c.en}.` : `دخلت ${c.ar}.`, { urgent: true, alert: true });
+    try { Packs._offT = 0; Packs.offerHere(S.pos); } catch (e) {}
+  }
+};
+
 /** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
  *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real
  *  GPS is set aside meanwhile and nothing is recorded. */

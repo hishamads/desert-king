@@ -1212,3 +1212,12 @@ body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
 #sheet-plan:not(.has-route) .pa-calc { background: #1a73e8; border-color: #1a73e8; color: #fff; flex: 1.6; }
 .plan-top .plan-summary { margin: 10px 0 0; }
 .plan-hint { font-size: 12px; }
+
+/* ===== v3.35 border crossing card ===== */
+.border-card { position: fixed; z-index: 2900; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(.85); opacity: 0; pointer-events: none;
+  background: var(--card); color: var(--ink); border-radius: 22px; padding: 18px 28px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.35);
+  transition: opacity .3s, transform .3s; min-width: 240px; }
+.border-card.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.bc-flag { font-size: 64px; line-height: 1.1; }
+.bc-t { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.bc-n { font-size: 22px; font-weight: 800; }

@@ -1,5 +1,5 @@
 {
- "v": "3.34.4",
+ "v": "3.35.0",
  "files": [
   {
    "p": "index.html",
@@ -8,18 +8,18 @@
   },
   {
    "p": "app.js",
-   "h": "b00ab73c8a3edd65",
-   "s": 573857
+   "h": "679bd087f9674da9",
+   "s": 577252
   },
   {
    "p": "style.css",
-   "h": "d7c3c5b747aa6d46",
-   "s": 85233
+   "h": "b4a95da972a1335d",
+   "s": 85871
   },
   {
    "p": "sw.js",
-   "h": "03fa6b154f8e85a0",
-   "s": 9264
+   "h": "fcfb255eeb7ec934",
+   "s": 9353
   },
   {
    "p": "lang.js",
@@ -35,6 +35,11 @@
    "p": "vector/index.json",
    "h": "cfb389d7fe3595a1",
    "s": 111
+  },
+  {
+   "p": "vector/borders.json",
+   "h": "253772ec45e6d31a",
+   "s": 194664
   },
   {
    "p": "vector/pois-core.json",

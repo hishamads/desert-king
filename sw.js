@@ -39,6 +39,7 @@ const SHELL_ASSETS = [
   './lib/pmtiles.js',
   './lib/protomaps-leaflet.js',
   './كشتات-حسب-المنطقة.gpx',
+  './vector/borders.json',          // country outlines: «you entered …» at a border
   './vector/pois-core.json'          // fuel, hospitals, health centres, clinics, pharmacies — offline from day one
 ];
 
