@@ -70,6 +70,7 @@
       <button class="search-pill" data-act="plan-open">
           <span class="sp-logo">🧭</span>
           <span class="sp-text">إلى أين؟</span>
+          <span class="sp-mic mic-only" data-act="voice-search" role="button" aria-label="بحث بالصوت">🎤</span>
           <span id="gps-chip" class="gps-chip" title="حالة GPS"><i id="gps-dot" class="dot dot-off"></i><b id="gps-lbl">GPS</b></span>
         </button>
         <button type="button" id="loc-mark" class="loc-mark" data-act="loc-mark" aria-label="موقع مُستلَم" hidden>📍<i></i></button>
@@ -256,12 +257,16 @@
   <!-- Place card: tap a point / long-press the map (Google-style) -->
   <section class="sheet" id="sheet-place" aria-label="معلومات المكان">
     <div class="sheet-head"><h2 id="pl-title">—</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <div class="pl-eta" id="pl-eta" hidden></div>
+    <div class="pl-pills">
+      <button class="pill pill-main" data-act="pl-route"><i>↱</i>الاتجاهات</button>
+      <button class="pill" data-act="pl-start"><i>▲</i>البدء</button>
+      <button class="pill" data-act="pl-share"><i>↗</i>مشاركة</button>
+      <button class="pill" data-act="pl-save2"><i>🔖</i>حفظ</button>
+      <button class="pill" data-act="pl-direct"><i>🧭</i>مباشر</button>
+    </div>
     <div id="pl-meta"></div>
     <button type="button" class="pl-wx" id="pl-wx" data-act="pl-wx" hidden></button>
-    <div class="btn-row" style="margin-top:12px">
-      <button class="btn btn-primary" data-act="pl-route">🚗 الاتجاه إلى هنا</button>
-      <button class="btn" data-act="pl-direct">🧭 مباشر</button>
-    </div>
     <div class="act-row">
       <button class="act" id="pl-save" data-act="pl-save"><i>📍</i><span>حفظ</span></button>
       <button class="act act-stop" data-act="pl-addstop"><i>➕</i><span>إضافة محطة</span></button>
@@ -713,12 +718,14 @@
   <!-- 4f. Route planning (Google-Maps-like: from my location or between two points) -->
   <!-- Offline search («إلى أين؟») -->
   <section class="sheet sheet-tall" id="sheet-search" aria-label="البحث">
-    <div class="sheet-head"><h2>🔎 إلى أين؟</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <div class="srch-row">
-      <input id="srch-q" class="srch-input" type="search" placeholder="اسم مكان، إحداثيات، أو الصق رابط موقع" autocomplete="off" enterkeyhint="search">
-      <button type="button" class="srch-paste" data-act="srch-paste" aria-label="لصق رابط">📋<small>لصق</small></button>
+    <div class="srch-bar">
+      <button type="button" class="sb-back" data-act="close-sheet" aria-label="رجوع">›</button>
+      <input id="srch-q" class="srch-input" type="search" placeholder="البحث هنا" autocomplete="off" enterkeyhint="search">
+      <button type="button" class="sb-ic" data-act="srch-clear" id="srch-clear" aria-label="مسح" hidden>✕</button>
+      <button type="button" class="sb-ic mic-only" data-act="voice-search" aria-label="بحث بالصوت">🎤</button>
+      <button type="button" class="sb-ic" data-act="srch-paste" aria-label="لصق رابط">📋</button>
     </div>
-    <button class="btn btn-block" style="margin-top:8px" data-act="plan-full">🧭 تخطيط مسار (من / إلى)</button>
+    <button class="btn btn-small srch-planbtn" data-act="plan-full">🧭 تخطيط مسار من / إلى</button>
     <p class="hint" id="srch-hint"></p>
     <div id="srch-res"></div>
   </section>

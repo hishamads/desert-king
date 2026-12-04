@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.38.1';
+const APP_VERSION = '3.39.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5049,7 +5049,7 @@ const PlanUI = {
           this.pick(0);
         } else this.setResult(main);
       }
-      $('#plan-go').disabled = false; $('#plan-sim').disabled = false; $('#sheet-plan').classList.add('has-route');
+      $('#plan-go').disabled = false; $('#plan-sim').disabled = false; $('#sheet-plan').classList.add('has-route'); if (PlanUI._autoGo) { PlanUI._autoGo = false; setTimeout(() => { UI.closeSheet(); PlanUI.go(); }, 300); }
     } catch (e) {
       sum.innerHTML = '<div class="warn">تعذّر حساب المسار: ' + escapeHtml(e.message) + '</div>';
     } finally {
@@ -6741,6 +6741,7 @@ const Place = {
     if (w && Router.findApproachTrack(w)) meta += '<div class="pl-note">〰 لها مسار غير معبّد محفوظ — «الاتجاهات» تستخدمه تلقائياً</div>';
     $('#pl-meta').innerHTML = meta;
     PlaceWx.load(i.lat, i.lon);
+    this.eta(i);
     $('#pl-save').hidden = !!w;
     { const f = w && w.fav, b = $('#pl-fav'); if (b) { b.querySelector('i').textContent = f === 'home' ? '🏠' : f === 'work' ? '💼' : f === 'star' ? '⭐' : '☆'; b.querySelector('span').textContent = f ? FAV_KINDS[f].label : 'مفضلة'; b.classList.toggle('on', !!f); } }
     $('#pl-photo').hidden = !w;
@@ -6750,6 +6751,31 @@ const Place = {
     UI.openSheet('sheet-place');
   },
 
+  /** «🚗 12 د · 8.4 كم» under the title, like Google: by road if it can be worked out quickly
+   *  (offline graph already loaded, or the online router), else an estimate from the distance. */
+  async eta(i) {
+    const el = $('#pl-eta'); if (!el) return;
+    if (!S.pos) { el.hidden = true; return; }
+    const key = i.lat.toFixed(5) + ',' + i.lon.toFixed(5); this._etaK = key;
+    const show = (sec, m, approx) => {
+      if (this._etaK !== key) return;
+      const mins = Math.max(1, Math.round(sec / 60));
+      el.innerHTML = `🚗 <b>${approx ? '≈ ' : ''}${mins >= 60 ? Math.floor(mins / 60) + ' س ' + (mins % 60) + ' د' : mins + ' د'}</b> · <span class="ltr">${fmtDist(m)}</span>`;
+      el.hidden = false;
+    };
+    const d = haversine(S.pos.lat, S.pos.lon, i.lat, i.lon);
+    show(d * 1.35 / (d > 30000 ? 25 : 12), d * 1.35, true);                 // first a quick guess…
+    if (d > 400000) return;
+    try {                                                                     // …then the road one
+      const a = { lat: S.pos.lat, lon: S.pos.lon }, b = { lat: i.lat, lon: i.lon };
+      let r = null;
+      if (OfflineRouter.g) r = await OfflineRouter.route(a, b, 'fastest');
+      else if (navigator.onLine !== false && !(Date.now() - (Router._netFail || 0) < 120000)) r = await Router.osrm(a, b);
+      if (r && r.duration) show(r.duration, r.distance, false);
+    } catch (e) {}
+  },
+  /** «البدء»: work out the route and start guidance straight away. */
+  start() { PlanUI._autoGo = true; this.route(); },
   route() {
     UI._keepPin = true;
     const i = this.info();
@@ -7697,6 +7723,35 @@ function normAr(t) {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** 🎤 Search by voice (where the browser can listen: Safari on iPhone, Chrome): say the place,
+ *  the search page opens with it. The 🎤 buttons are hidden where it isn't available. */
+const VoiceSearch = {
+  ok() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+  init() { document.body.classList.toggle('has-mic', this.ok()); },
+  start() {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R) return;
+    if (this.rec) { try { this.rec.abort(); } catch (e) {} this.rec = null; }
+    const rec = new R(); this.rec = rec;
+    rec.lang = LG.ui === 'en' ? 'en-US' : 'ar-SA'; rec.interimResults = true; rec.maxAlternatives = 1;
+    const sheetOpen = document.querySelector('#sheet-search.open');
+    if (!sheetOpen) Search.open(true);
+    const q = $('#srch-q'); q.value = ''; q.placeholder = '🎤 تكلّم الآن…'; document.body.classList.add('listening');
+    let final = '';
+    rec.onresult = e => {
+      let t = ''; for (let k = 0; k < e.results.length; k++) { t += e.results[k][0].transcript; if (e.results[k].isFinal) final = t; }
+      q.value = t; Search.render();
+    };
+    const end = () => {
+      document.body.classList.remove('listening'); q.placeholder = 'البحث هنا'; this.rec = null;
+      const v = (final || q.value).trim();
+      if (v) { q.value = v; Search.render(); try { Search.fetchOnline(v); } catch (e) {} }
+    };
+    rec.onend = end;
+    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') UI.toast('اسمح باستخدام الميكروفون للبحث بالصوت', 4000); };
+    try { rec.start(); navigator.vibrate && navigator.vibrate(30); } catch (e) { end(); }
+  }
+};
+
 const Search = {
   idx: null,          // { kinds, d, norm[] }
   loading: null,
@@ -8245,7 +8300,7 @@ const Search = {
     if (!r || r.type === 'coord' || r.lat == null) return;
     const h = this.hist().filter(x => !(Math.abs(x.lat - r.lat) < 1e-4 && Math.abs(x.lon - r.lon) < 1e-4));
     h.unshift({ name: r.name, sub: r.sub || '', lat: r.lat, lon: r.lon, icon: r.icon || '📍', label: r.label || '' });
-    try { localStorage.setItem('srchHist', JSON.stringify(h.slice(0, 8))); } catch (e) {}
+    try { localStorage.setItem('srchHist', JSON.stringify(h.slice(0, 15))); } catch (e) {}
   },
   /** Empty box: kind-of-place chips (like Google) + your recent searches. */
   renderHome(box) {
@@ -8253,7 +8308,7 @@ const Search = {
     const here = S.pos || (MapView.map ? (c => ({ lat: c.lat, lon: c.lng }))(MapView.map.getCenter()) : null);
     this.results = this.hist().map(x => Object.assign({}, x, { type: 'hist', d: here ? haversine(here.lat, here.lon, x.lat, x.lon) : 0 }));
     box.innerHTML = Fav.rowHtml() + `<div class="srch-chips">${chips.map(c => `<button type="button" class="chip" data-act="srch-chip" data-q="${c[1]}">${c[0]} ${c[1]}</button>`).join('')}</div>` +
-      (this.results.length ? `<p class="srch-h">عمليات بحث سابقة</p>` + this.results.map((r, k) => this.itemHtml(r, k, '🕘')).join('') : '');
+      (this.results.length ? `<p class="srch-h">الأحدث</p><div class="srch-recent">` + this.results.map((r, k) => this.itemHtml(r, k, '🕘')).join('') + '</div>' : '');
   },
   itemHtml(r, k, ico) {
     const qn = normAr($('#srch-q').value || '');
@@ -9032,6 +9087,10 @@ const Actions = {
   /* ----- waypoints ----- */
   'wp-open'() { Waypoints.openForm(); },
   'pl-route'() { Place.route(); },
+  'pl-start'() { Place.start(); },
+  'pl-save2'() { const i = Place.info(); if (i.w) Actions['pl-fav'] ? Actions['pl-fav']() : Place.save(); else Place.save(); },
+  'srch-clear'() { const q = $('#srch-q'); q.value = ''; q.focus(); Search.render(); $('#srch-clear').hidden = true; },
+  'voice-search'() { VoiceSearch.start(); },
   'pl-direct'() { Place.direct(); },
   'pl-save'() { Place.save(); },
   'pl-fav'() { Fav.openChooser(); },
@@ -9345,6 +9404,8 @@ function bindUI() {
     e.preventDefault(); try { e.target.blur(); } catch (x) {}
     if (Search.gkey() && S.settings.googleSearch === true) Search.googleText(q);
   });
+  $('#srch-q').addEventListener('input', () => { $('#srch-clear').hidden = !$('#srch-q').value; });
+  try { VoiceSearch.init(); } catch (e) {}
   $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
   document.addEventListener('click', e => {
