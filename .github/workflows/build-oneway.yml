@@ -23,6 +23,10 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool && pip install osmium
       - name: Download OpenStreetMap (GCC states)
         run: curl -sSfL -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf && ls -l gcc.osm.pbf
+      - name: Traffic lights and cameras
+        run: |
+          osmium tags-filter gcc.osm.pbf n/highway=traffic_signals,speed_camera n/man_made=surveillance r/type=enforcement -o cams.osm.pbf --overwrite
+          python3 tools/oneway/build_cams.py cams.osm.pbf vector/cams.json && rm -f cams.osm.pbf && ls -l vector/cams.json
       - name: Keep the roads only
         run: osmium tags-filter gcc.osm.pbf w/highway -o hw.osm.pbf --overwrite && rm gcc.osm.pbf && ls -l hw.osm.pbf
       - name: Match one-way roads to the graphs
@@ -38,5 +42,5 @@ jobs:
       - name: Commit
         run: |
           git config user.name "github-actions"; git config user.email "actions@github.com"
-          git add vector/roads-dir.bin vector/countries version.json
-          git diff --cached --quiet || (git commit -m "One-way directions for offline routing (OpenStreetMap)" && git pull --rebase -q && git push)
+          git add vector/roads-dir.bin vector/cams.json vector/countries version.json
+          git diff --cached --quiet || (git commit -m "One-way directions, traffic lights and cameras (OpenStreetMap)" && git pull --rebase -q && git push)

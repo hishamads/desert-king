@@ -5,7 +5,7 @@ Run after changing APP_VERSION or any listed file."""
 import json, re, os, hashlib
 v = re.search(r"const APP_VERSION = '([^']+)'", open('app.js', encoding='utf-8').read()).group(1)
 files = ['index.html', 'app.js', 'style.css', 'sw.js', 'lang.js', 'manifest.json',
-         'vector/index.json', 'vector/borders.json', 'vector/pois-core.json', 'vector/search.json', 'vector/roads.bin'] + (['vector/roads-dir.bin'] if os.path.exists('vector/roads-dir.bin') else []) + [
+         'vector/index.json', 'vector/borders.json'] + (['vector/cams.json'] if os.path.exists('vector/cams.json') else []) + [ 'vector/pois-core.json', 'vector/search.json', 'vector/roads.bin'] + (['vector/roads-dir.bin'] if os.path.exists('vector/roads-dir.bin') else []) + [
          'كشتات-حسب-المنطقة.gpx'] + (['vector/landmarks.json'] if os.path.exists('vector/landmarks.json') else []) + sorted('lib/' + f for f in os.listdir('lib') if f.endswith(('.js', '.css')))
 def h_of(paths):
     h = hashlib.sha1(); n = 0
