@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.40.1';
+const APP_VERSION = '3.41.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2936,6 +2936,7 @@ const GPS = {
     this.setStatus(c.accuracy <= 15 ? 'good' : c.accuracy <= 50 ? 'fair' : 'poor');
     if (!p._sim) try { Packs.offerHere(S.pos); } catch (e) {}
     try { Borders.onPos(S.pos); } catch (e) {}
+    try { Cams.onPos(S.pos); } catch (e) {}
     Heading.update();
     Recorder.onPos(S.pos);
     try { SpeedLimit.onPos(S.pos); } catch (e) {}
@@ -6670,6 +6671,74 @@ const LeftFit = {
 };
 window.addEventListener('resize', () => setTimeout(() => LeftFit.run(), 120));
 
+/** 🚦📷 Traffic lights and enforcement cameras (vector/cams.json, built from OpenStreetMap by the
+ *  GitHub workflow; works offline). Icons on the map from zoom 14, and while driving a chime +
+ *  voice for a camera ahead: «كاميرا ساهر للسرعة بعد 400 متر — السرعة المحددة 80».
+ *  Only cameras mapped in OSM are known — mobile cameras and new ones are not. */
+const Cams = {
+  d: null, loading: null, layer: null, said: new Map(),
+  TYPE: { 1: ['كاميرا سرعة', 'Speed camera'], 2: ['كاميرا إشارة', 'Red-light camera'], 3: ['كاميرا حزام الأمان والجوال', 'Seat-belt camera'],
+          4: ['كاميرا الجوال والحزام', 'Phone camera'], 5: ['كاميرا متوسط السرعة', 'Average-speed camera'], 9: ['كاميرا مراقبة', 'Traffic camera'] },
+  load() {
+    if (this.d || this.loading) return this.loading;
+    this.loading = fetch('./vector/cams.json').then(r => r.ok ? r.json() : null).then(d => { this.d = d; this.draw(); }).catch(() => { this.loading = null; });
+    return this.loading;
+  },
+  init() {
+    const m = MapView.map; if (!m) return;
+    this.layer = L.layerGroup().addTo(m);
+    m.on('moveend zoomend', () => this.draw());
+    setTimeout(() => this.load(), 2500);
+  },
+  icon(c) {
+    const t = c[2], ms = c[3];
+    const lab = t === 1 || t === 5 ? (ms ? ms : '📷') : t === 2 ? '🚦' : t === 3 || t === 4 ? (LG.ui === 'en' ? 'belt' : 'حزام') : '📷';
+    return L.divIcon({ className: 'cam-ic cam-t' + t, html: `<b>${lab}</b><i>📷</i>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+  },
+  draw() {
+    const m = MapView.map, d = this.d; if (!m || !this.layer) return;
+    this.layer.clearLayers();
+    if (!d || S.settings.camShow === false || m.getZoom() < 14 || S.view !== 'map') return;
+    const b = m.getBounds().pad(0.1), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+    let k = 0;
+    if (m.getZoom() >= 15) for (const p of d.s) {
+      if (p[0] < s || p[0] > n || p[1] < w || p[1] > e) continue;
+      L.marker(p, { icon: L.divIcon({ className: 'sig-ic', html: '<i></i><i></i><i></i>', iconSize: [10, 22], iconAnchor: [5, 11] }), interactive: false, keyboard: false }).addTo(this.layer);
+      if (++k > 500) break;
+    }
+    for (const c of d.c) {
+      if (c[0] < s || c[0] > n || c[1] < w || c[1] > e) continue;
+      L.marker([c[0], c[1]], { icon: this.icon(c), interactive: false, keyboard: false, zIndexOffset: 500 }).addTo(this.layer);
+    }
+  },
+  onPos(p) {
+    if (!this.d) { this.load(); return; }
+    if (S.settings.camAlert === false || !p || (p.speed || 0) < 5 || p.course == null) return;
+    const now = Date.now(); if (now - (this._t || 0) < 1500) return; this._t = now;
+    const cosLat = Math.cos(p.lat * Math.PI / 180), win = 0.006;
+    let best = null;
+    for (const c of this.d.c) {
+      if (Math.abs(c[0] - p.lat) > win || Math.abs(c[1] - p.lon) > win / cosLat) continue;
+      const dist = haversine(p.lat, p.lon, c[0], c[1]); if (dist > 600 || dist < 25) continue;
+      let dh = Math.abs(((bearing(p.lat, p.lon, c[0], c[1]) - p.course) + 540) % 360 - 180);
+      if (dh > 30) continue;                                       // ahead of you only
+      if (c[4] >= 0) { const dd = Math.abs(((c[4] - p.course) + 540) % 360 - 180); if (dd > 60 && dd < 120) continue; }   // facing across the road
+      if (!best || dist < best.dist) best = { c, dist };
+    }
+    if (!best) return;
+    const id = best.c[0] + ',' + best.c[1], last = this.said.get(id);
+    const lead = Math.max(250, Math.min(500, (p.speed || 0) * 14));   // ~14 s ahead
+    if (best.dist > lead || (last && now - last < 5 * 60e3)) return;
+    this.said.set(id, now);
+    const en = S.settings.voiceLang === 'en', t = this.TYPE[best.c[2]] || this.TYPE[9], ms = best.c[3];
+    const dist = Math.round(best.dist / 50) * 50;
+    const txt = en ? `${t[1]} in ${Voice.dist(dist, 'en')}${ms ? `. Limit ${ms}` : ''}.` : `${t[0]} بعد ${Voice.dist(dist, 'ar')}${ms ? `، السرعة المحددة ${ms}` : ''}.`;
+    try { SpeedLimit.beep(); } catch (e) {}
+    Voice.say(txt, { urgent: true, alert: true });
+    UI.toast('📷 ' + txt, 5000);
+  }
+};
+
 /** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
  *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real
  *  GPS is set aside meanwhile and nothing is recorded. */
@@ -9123,7 +9192,9 @@ function syncSettingsForm() {
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-jview').checked = S.settings.jview !== false;
   $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
-  $('#set-speedlimit').checked = !!S.settings.speedLimit; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
+  $('#set-speedlimit').checked = !!S.settings.speedLimit;
+  $('#set-camalert').checked = S.settings.camAlert !== false;
+  $('#set-camshow').checked = S.settings.camShow !== false; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
   $('#set-interval').value = S.settings.interval;
   $('#set-maxacc').value = S.settings.maxAcc;
@@ -9613,6 +9684,8 @@ function bindUI() {
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
   $('#set-jvstyle').addEventListener('change', e => { S.settings.jvStyle = e.target.value; saveSettings(); JView._k = ''; });
   $('#set-jview').addEventListener('change', e => { S.settings.jview = e.target.checked; saveSettings(); Guide.render(); });
+  $('#set-camalert').addEventListener('change', e => { S.settings.camAlert = e.target.checked; saveSettings(); });
+  $('#set-camshow').addEventListener('change', e => { S.settings.camShow = e.target.checked; saveSettings(); Cams.draw(); });
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
@@ -9912,6 +9985,7 @@ async function boot() {
   Radar.init();
   const mapOk = MapView.init();
   if (mapOk) try { OneWayArrows.init(); } catch (e) {}
+  if (mapOk) try { Cams.init(); } catch (e) {}
   setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
   setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
   setTimeout(async () => {

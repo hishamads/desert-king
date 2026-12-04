@@ -1258,3 +1258,14 @@ html.night .pill-main { background: #1a8f8f; color: #fff; }
 @media (orientation: portrait), (max-width: 639px) {
   .nt-jv { height: min(50vw, 26vh, 240px); }
 }
+
+/* ===== v3.41 traffic lights and cameras ===== */
+.sig-ic { display: flex !important; flex-direction: column; align-items: center; justify-content: space-around; background: #222; border-radius: 4px; padding: 2px 0; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
+.sig-ic i { width: 5px; height: 5px; border-radius: 50%; display: block; }
+.sig-ic i:nth-child(1) { background: #e53935; } .sig-ic i:nth-child(2) { background: #fbc02d; } .sig-ic i:nth-child(3) { background: #43a047; }
+.cam-ic { position: relative; }
+.cam-ic b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #fff; border: 3px solid #d32f2f;
+  color: #111; font: 800 11px/1 system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.cam-ic i { position: absolute; right: -8px; top: -8px; font-style: normal; font-size: 13px; }
+.cam-t3 b, .cam-t4 b { border-color: #f57c00; font-size: 10px; }
+.cam-t2 b { border-color: #7b1fa2; font-size: 13px; }
