@@ -47,7 +47,7 @@ jobs:
           cat vector/index.json
       - name: 2. KSA road graph
         run: |
-          W=$(mktemp -d); cp tools/roads/* "$W"/; mv ksa.pmtiles "$W"/map.pmtiles
+          W=$(mktemp -d); cp tools/roads/*.py tools/roads/*.c "$W"/; mv ksa.pmtiles "$W"/map.pmtiles
           ( cd "$W" && gcc -O2 -o heal heal.c -lm && python3 extract.py && BBOX=34.4,16.0,55.8,32.6 python3 build2.py && ./heal && python3 contract.py )
           python3 - "$W/roads.bin" <<'PY'
           import sys, struct, os

@@ -14,7 +14,7 @@ WORK=$(mktemp -d)
 if [ "$MAP" = yes ]; then split -b 90m -d -a 2 "$WORK/map.pmtiles" "$OUT/map.pmtiles.part"; fi
 PARTS="$WORK/map.pmtiles" OUT="$OUT/search.json" python3 tools/build_search.py
 CC=$ISO OUT="$OUT/pois.json" python3 tools/build_pois.py
-( cd "$WORK" && cp "$GITHUB_WORKSPACE"/tools/roads/* . && gcc -O2 -o heal heal.c -lm \
+( cd "$WORK" && cp "$GITHUB_WORKSPACE"/tools/roads/*.py "$GITHUB_WORKSPACE"/tools/roads/*.c . && gcc -O2 -o heal heal.c -lm \
   && PM="$WORK/map.pmtiles" python3 extract.py && BBOX=$W,$S,$E,$N python3 build2.py && ./heal && python3 contract.py )
 cp "$WORK/roads.bin" "$OUT/roads.bin"
 rm -rf "$WORK"
