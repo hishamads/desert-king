@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.40.0';
+const APP_VERSION = '3.40.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -676,7 +676,9 @@ const SpeedLimit = {
   },
   show(lim) {
     const el = $('#sl-sign'); if (!el) return;
+    const was = el.hidden;
     el.hidden = lim == null;
+    if (was !== el.hidden) requestAnimationFrame(() => { try { LeftFit.run(); } catch (e) {} });
     if (lim != null) setTxt(el.firstElementChild, lim);
     if (lim == null) document.body.classList.remove('overspeed');
   },
@@ -3378,6 +3380,7 @@ const Guide = {
 
   stop() {
     try { Arrive.hide(); } catch (e) {}
+    setTimeout(() => { try { LeftFit.run(); } catch (e) {} }, 50);
     if (Sim.on && !Sim.ending) setTimeout(() => Sim.end(true), 0);
     S.target = null;
     Store.kvSet('activePlan', null).catch(() => {});
@@ -3823,7 +3826,7 @@ const JView = {
     if (x.tun) { const g = L.filter(l => l.g === 'S'); if (g.length) { const a = g[0].t0 - 10, b = g[g.length - 1].t1 + 10; s += `<path d="M${a} ${HY + 8} L${a} ${HY - 10} Q${(a + b) / 2} ${HY - 26} ${b} ${HY - 10} L${b} ${HY + 8} Z" fill="#2a2a2a" stroke="#888" stroke-width="3"/>`; } }
     // lane arrows painted on the road
     const AR = { S: 'M0 8 V-6 M-5 -1 L0 -7 L5 -1', R: 'M-2 8 V0 Q-2 -5 4 -5 M1 -9 L6 -5 L1 -1', L: 'M2 8 V0 Q2 -5 -4 -5 M-1 -9 L-6 -5 L-1 -1', U: 'M4 8 V-2 Q4 -8 -1 -8 Q-6 -8 -6 -2 V3 M-10 -1 L-6 4 L-2 -1' };
-    for (const l of L) s += `<path transform="translate(${((l.b0 + l.b1) / 2).toFixed(1)} 186) scale(1.4)" d="${AR[l.a]}" stroke="${l.on ? '#fff' : 'rgba(255,255,255,.75)'}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+    for (const l of L) s += `<path transform="translate(${((l.b0 + l.b1) / 2).toFixed(1)} 176) scale(1.4)" d="${AR[l.a]}" stroke="${l.on ? '#fff' : 'rgba(255,255,255,.75)'}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
     // the gantry with one sign per group
     s += `<rect x="8" y="12" width="4" height="${HY + 6}" fill="#8a9099"/><rect x="${W - 12}" y="12" width="4" height="${HY + 6}" fill="#8a9099"/><rect x="8" y="12" width="${W - 16}" height="4" fill="#8a9099"/><rect x="8" y="76" width="${W - 16}" height="3" fill="#8a9099"/>`;
     const glyph = { S: '↑', R: '↗', L: '↖', U: '↶' }, def = { S: X('متابعة', 'Ahead'), R: X('يميناً', 'Right'), L: X('يساراً', 'Left'), U: X('للخلف', 'U-turn') };
@@ -3845,8 +3848,9 @@ const JView = {
     if (x.toll) s += `<g><rect x="${W - 74}" y="96" width="56" height="24" rx="4" fill="#ffd400" stroke="#333"/><text x="${W - 46}" y="113" text-anchor="middle" font-size="11" font-weight="800" fill="#222">${X('بوابة رسوم', 'Toll')}</text></g>`;
     // distance bar
     const fr = Math.max(0, Math.min(1, (d || 0) / 800));
-    s += `<rect x="16" y="96" width="20" height="100" rx="5" fill="rgba(0,0,0,.5)"/><rect x="19" y="${(99 + 94 * (1 - fr)).toFixed(1)}" width="14" height="${(94 * fr).toFixed(1)}" rx="3" fill="#ffd400"/>` +
-      `<rect x="40" y="170" width="64" height="24" rx="12" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="72" y="187" text-anchor="middle" font-size="13" font-weight="700" fill="#fff"></text>`;
+    // (kept inside the part every screen shape shows: phones crop the top and bottom a little)
+    s += `<rect x="16" y="92" width="18" height="84" rx="5" fill="rgba(0,0,0,.5)"/><rect x="19" y="${(95 + 78 * (1 - fr)).toFixed(1)}" width="12" height="${(78 * fr).toFixed(1)}" rx="3" fill="#ffd400"/>` +
+      `<rect x="38" y="150" width="66" height="24" rx="12" fill="rgba(0,0,0,.6)"/><text id="jv-dist" x="71" y="167" text-anchor="middle" font-size="13" font-weight="700" fill="#fff"></text>`;
     return `<svg viewBox="0 0 ${W} ${BY}" preserveAspectRatio="xMidYMid slice">${s}</svg>`;
   },
 
@@ -3887,6 +3891,7 @@ const JView = {
       if (bb.height && gb.bottom > bb.top - 6 && gb.left < bb.right && bb.left < gb.right) { jv.hidden = true; document.body.classList.remove('jv-on'); }
     }
     const gh = $('#guide').offsetHeight; if (gh && gh !== this._gh) { this._gh = gh; document.body.style.setProperty('--gh', gh + 'px'); }
+    if (Date.now() - (this._lf || 0) > 700 || gh !== this._lfh) { this._lf = Date.now(); this._lfh = gh; requestAnimationFrame(() => LeftFit.run()); }
     if (showJv) { const t = $('#jv-dist'); if (t) setTxt(t, d < 40 ? X('الآن', 'Now') : fmtDist(d)); }
   }
 };
@@ -6630,6 +6635,40 @@ const OneWayArrows = {
     cv.style.opacity = 1;
   }
 };
+
+/** Phone upright while guiding: the left side holds the guide card (taller with a junction
+ *  view), the map buttons (layers, 3D, compass), the speed-limit sign and the speedometer.
+ *  Nothing may overlap: the limit sign goes beside the speedometer, and the map buttons that
+ *  don't fit are hidden until there is room again (compass first to stay, then 3D, then layers). */
+const LeftFit = {
+  run() {
+    const b = document.body, col = document.querySelector('.fab-right'), sl = $('#sl-sign'), sp = $('#nav-spd'), g = $('#guide');
+    const portrait = window.innerHeight > window.innerWidth || window.innerWidth < 640;
+    const btns = col ? [...col.children] : [];
+    if (!b.classList.contains('guiding') || !portrait || !sp || !g) {
+      btns.forEach(x => x.classList.remove('fit-hide')); if (sl) { sl.style.left = sl.style.top = sl.style.right = sl.style.bottom = ''; } b.classList.remove('sl-side');
+      return;
+    }
+    const sr = sp.getBoundingClientRect(); if (!sr.height) return;
+    // the limit sign beside the speedometer (towards the middle of the screen), not above it
+    if (sl && !sl.hidden) {
+      b.classList.add('sl-side');
+      const pr = (sl.offsetParent || document.body).getBoundingClientRect(), w = sl.offsetWidth || 58, h = sl.offsetHeight || 58;
+      const onLeft = sr.left < window.innerWidth / 2;
+      sl.style.right = sl.style.bottom = 'auto';
+      sl.style.left = Math.round((onLeft ? sr.right + 10 : sr.left - 10 - w) - pr.left) + 'px';
+      sl.style.top = Math.round(sr.top + (sr.height - h) / 2 - pr.top) + 'px';
+    }
+    // how many map buttons fit between the card and the speedometer
+    btns.forEach(x => x.classList.remove('fit-hide'));
+    if (!col) return;
+    const cr = col.getBoundingClientRect(), one = btns.length ? (cr.height / btns.length) : 56;
+    const room = sr.top - 10 - cr.top, fit = Math.max(0, Math.floor((room + 4) / one));
+    const order = ['.fab-compass', '.fab-3d', '[data-act="open-layers"]'];       // kept in this order
+    order.slice(fit).forEach(q => { const e = col.querySelector(q); if (e) e.classList.add('fit-hide'); });
+  }
+};
+window.addEventListener('resize', () => setTimeout(() => LeftFit.run(), 120));
 
 /** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
  *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real

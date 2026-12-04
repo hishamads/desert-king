@@ -1251,3 +1251,10 @@ html.night .pill-main { background: #1a8f8f; color: #fff; }
 #sheet-search { height: 100%; max-height: 100% !important; border-radius: 0; padding-top: calc(var(--sat, 0px) + 10px); }
 #sheet-search::before { display: none; }
 #srch-hint { font-size: 12px; margin: 4px 2px 8px; }
+
+/* ===== v3.40.1 phone guiding: nothing overlaps on the left ===== */
+.fab-right .fit-hide { display: none !important; }
+/* the junction view never takes more than about a quarter of a phone screen */
+@media (orientation: portrait), (max-width: 639px) {
+  .nt-jv { height: min(50vw, 26vh, 240px); }
+}
