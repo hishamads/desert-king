@@ -1,14 +1,12 @@
 # One-way directions for the offline road graphs (KSA + Gulf packs) from OpenStreetMap:
 # writes vector/roads-dir.bin and vector/countries/<cc>/roads-dir.bin. The map tiles that
 # roads.bin is built from carry no `oneway`, so without this the offline router drives
-# every road both ways. Runs by hand, when tools/oneway/ changes, and on the 1st of each month.
+# every road both ways. Runs by hand and when tools/oneway/ changes (the monthly run is in update-maps.yml).
 name: Build one-way directions
 on:
   workflow_dispatch:
   push:
     paths: ['tools/oneway/**']
-  schedule:
-    - cron: '17 2 1 * *'
 permissions:
   contents: write
 concurrency: { group: oneway, cancel-in-progress: false }

@@ -1,0 +1,81 @@
+# Monthly map update, in the right order, without deleting anything else in /vector:
+#   1. KSA vector map (Protomaps daily build of OpenStreetMap) → vector/ksa.pmtiles.partNN
+#   2. KSA road graph from that map → vector/roads.bin
+#   3. Gulf country packs (map, search, places, roads) → vector/countries/<cc>/
+#   4. KSA offline search index → vector/search.json
+#   5. One-way directions, traffic lights and cameras (Geofabrik OSM) for the new graphs
+#   6. catalog + version.json, one commit
+# Runs on the 1st of each month and by hand (Actions → Update maps → Run workflow).
+name: Update maps
+on:
+  workflow_dispatch:
+    inputs:
+      countries: { description: 'Gulf packs to rebuild', default: 'ae kw qa om bh' }
+  schedule:
+    - cron: '23 0 1 * *'
+permissions:
+  contents: write
+concurrency: { group: maps, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool && pip install pmtiles mapbox-vector-tile numpy scipy osmium
+      - name: pmtiles CLI
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          url=$(gh api repos/protomaps/go-pmtiles/releases/latest --jq '.assets[]|select(.name|test("Linux_x86_64"))|.browser_download_url')
+          curl -sL "$url" | tar xz pmtiles && ./pmtiles version
+          B=$(curl -s https://build-metadata.protomaps.dev/builds.json | python3 -c "import json,sys;print(sorted(json.load(sys.stdin),key=lambda b:b['key'])[-1]['key'])")
+          echo "SRC=https://build.protomaps.com/$B" >> $GITHUB_ENV; echo "Build: $B"
+      - name: 1. KSA vector map
+        run: |
+          MZ=$(python3 -c "import json;print(json.load(open('vector/index.json')).get('maxzoom',13))")
+          ./pmtiles extract "$SRC" ksa.pmtiles --bbox=34.4,16.0,55.8,32.6 --maxzoom=$MZ
+          ls -l ksa.pmtiles
+          rm -f vector/ksa.pmtiles.part*                       # only the old map parts
+          split -b 90m -d -a 2 ksa.pmtiles vector/ksa.pmtiles.part
+          MZ=$MZ python3 - <<'PY'
+          import os, json
+          parts = sorted(f for f in os.listdir('vector') if f.startswith('ksa.pmtiles.part'))
+          json.dump({'parts': parts, 'size': sum(os.path.getsize('vector/' + p) for p in parts), 'maxzoom': int(os.environ['MZ'])}, open('vector/index.json', 'w'))
+          PY
+          cat vector/index.json
+      - name: 2. KSA road graph
+        run: |
+          W=$(mktemp -d); cp tools/roads/* "$W"/; mv ksa.pmtiles "$W"/map.pmtiles
+          ( cd "$W" && gcc -O2 -o heal heal.c -lm && python3 extract.py && BBOX=34.4,16.0,55.8,32.6 python3 build2.py && ./heal && python3 contract.py )
+          python3 - "$W/roads.bin" <<'PY'
+          import sys, struct, os
+          b = open(sys.argv[1], 'rb').read(32); m, v, nN, nE = struct.unpack('<4I', b[:16])
+          assert m == 0x47524b44 and nE > 500000, ('graph looks wrong', nN, nE)
+          print('nodes', nN, 'edges', nE, 'MB', os.path.getsize(sys.argv[1]) / 1e6)
+          PY
+          cp "$W/roads.bin" vector/roads.bin; rm -rf "$W"
+      - name: 3. Gulf country packs
+        run: |
+          for cc in ${{ github.event.inputs.countries || 'ae kw qa om bh' }}; do tools/build_country.sh $cc "$SRC"; done
+      - name: 4. KSA search index
+        run: python3 tools/build_search.py
+      - name: 5. One-way directions, traffic lights and cameras
+        run: |
+          curl -sSfL -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
+          osmium tags-filter gcc.osm.pbf n/highway=traffic_signals,speed_camera n/man_made=surveillance r/type=enforcement -o cams.osm.pbf --overwrite
+          python3 tools/oneway/build_cams.py cams.osm.pbf vector/cams.json
+          osmium tags-filter gcc.osm.pbf w/highway -o hw.osm.pbf --overwrite
+          rm -f gcc.osm.pbf cams.osm.pbf
+          G=vector/roads.bin; for f in vector/countries/*/roads.bin; do G="$G $f"; done
+          python3 tools/oneway/build_dir.py hw.osm.pbf $G
+          rm -f hw.osm.pbf
+      - name: 6. Catalog, version, commit
+        run: |
+          rm -f pmtiles
+          python3 tools/make_catalog.py
+          python3 tools/make_version.py
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add -A vector version.json
+          git diff --cached --quiet || (git commit -q -m "Monthly map update: KSA map, roads, Gulf packs, search, one-ways, cameras ($(date +%F))" && git pull --rebase -q && git push)
