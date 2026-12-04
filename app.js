@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.36.0';
+const APP_VERSION = '3.37.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6487,6 +6487,60 @@ const Borders = {
   }
 };
 
+/** ➤ One-way arrows on the map (zoom ≥ 16), drawn from the offline road graph's directions —
+ *  the map tiles themselves don't know which way a street runs. Small grey chevrons along
+ *  each one-way street, like Google Maps. */
+const OneWayArrows = {
+  cv: null,
+  init() {
+    const m = MapView.map; if (!m || this.cv) return;
+    this.cv = document.createElement('canvas'); this.cv.className = 'ow-canvas';
+    m.getContainer().appendChild(this.cv);
+    const go = () => this.draw();
+    m.on('moveend zoomend resize', go); m.on('movestart zoomstart', () => { if (this.cv) this.cv.style.opacity = 0; });
+    setTimeout(go, 1500);
+  },
+  async draw() {
+    const m = MapView.map, cv = this.cv; if (!m || !cv) return;
+    const z = m.getZoom(), ctx = cv.getContext('2d'), sz = m.getSize(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== sz.x * dpr || cv.height !== sz.y * dpr) { cv.width = sz.x * dpr; cv.height = sz.y * dpr; cv.style.width = sz.x + 'px'; cv.style.height = sz.y + 'px'; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, sz.x, sz.y);
+    if (z < 16 || S.view !== 'map' || S.settings.layer !== 'vec' || S.settings.owArrows === false) return;
+    const R = OfflineRouter;
+    if (!R.graphs.ksa) { if (!(window.AndroidApp || R._saved || await R.saved())) return; try { await R.load(); } catch (e) { return; } if (m.getZoom() < 16) return; }
+    const g = R.graphs.ksa; if (!g || !g.dir) return;
+    const bnd = m.getBounds(), [x0, y0] = R.toXY(bnd.getNorth(), bnd.getWest()), [x1, y1] = R.toXY(bnd.getSouth(), bnd.getEast());
+    const C = R.CELL, seen = new Set(), lower = k => { let lo = 0, hi = g.idx.length; const v = k * 2097152; while (lo < hi) { const mid = (lo + hi) >> 1; if (g.idx[mid] < v) lo = mid + 1; else hi = mid; } return lo; };
+    for (let cx = (x0 / C) | 0; cx <= ((x1 / C) | 0); cx++) for (let cy = (y0 / C) | 0; cy <= ((y1 / C) | 0); cy++) {
+      const k = cx * 16384 + cy;
+      for (let q = lower(k); q < g.idx.length && Math.floor(g.idx[q] / 2097152) === k; q++) { const e = g.idx[q] % 2097152; if (g.dir[e]) seen.add(e); }
+    }
+    const night = document.documentElement.classList.contains('night');
+    ctx.fillStyle = night ? 'rgba(220,220,220,.75)' : 'rgba(90,96,104,.7)';
+    const step = 90, s = z >= 18 ? 6 : 5;
+    for (const e of seen) {
+      let P = R.edgePts(e).map(q => { const ll = R.toLL(q[0], q[1]); return m.latLngToContainerPoint([ll[0], ll[1]]); });
+      if (g.dir[e] === 2) P = P.reverse();
+      let acc = step / 2;
+      for (let i = 0; i < P.length - 1; i++) {
+        const ax = P[i].x, ay = P[i].y, dx = P[i + 1].x - ax, dy = P[i + 1].y - ay, L = Math.hypot(dx, dy);
+        if (!L) continue;
+        const ux = dx / L, uy = dy / L;
+        while (acc <= L) {
+          const px = ax + ux * acc, py = ay + uy * acc;
+          if (px > -10 && py > -10 && px < sz.x + 10 && py < sz.y + 10) {
+            ctx.beginPath(); ctx.moveTo(px + ux * s, py + uy * s); ctx.lineTo(px - ux * s - uy * s * 0.8, py - uy * s + ux * s * 0.8);
+            ctx.lineTo(px - ux * s * 0.35, py - uy * s * 0.35); ctx.lineTo(px - ux * s + uy * s * 0.8, py - uy * s - ux * s * 0.8); ctx.closePath(); ctx.fill();
+          }
+          acc += step;
+        }
+        acc -= L;
+      }
+    }
+    cv.style.opacity = 1;
+  }
+};
+
 /** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
  *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real
  *  GPS is set aside meanwhile and nothing is recorded. */
@@ -9610,6 +9664,7 @@ async function boot() {
   Waypoints.initForm();
   Radar.init();
   const mapOk = MapView.init();
+  if (mapOk) try { OneWayArrows.init(); } catch (e) {}
   setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
   setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
   setTimeout(async () => {

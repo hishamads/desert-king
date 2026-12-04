@@ -1221,3 +1221,4 @@ body.guiding .loc-banner{top:auto;bottom:calc(var(--sab,0px) + 110px)}
 .bc-flag { font-size: 64px; line-height: 1.1; }
 .bc-t { font-size: 15px; color: var(--muted); margin-top: 4px; }
 .bc-n { font-size: 22px; font-weight: 800; }
+.ow-canvas { position: absolute; left: 0; top: 0; z-index: 390; pointer-events: none; transition: opacity .15s; }
