@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.0';
+const APP_VERSION = '3.41.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2351,7 +2351,7 @@ addEventListener('appinstalled', () => { Install.evt = null; Install.refresh(); 
 addEventListener('DOMContentLoaded', () => Install.refresh());
 const TILE_CACHE = 'desertnav-tiles-v1';          // must match sw.js
 const MAX_DOWNLOAD_MB = 500;                      // safety cap per area (estimated size)
-const DEFAULT_CENTER = { lat: 25.9800, lon: 48.6600 }; // camp route area, Urayrah (before first fix)
+const DEFAULT_CENTER = { lat: 24.7136, lon: 46.6753 }; // Riyadh (before the first GPS fix)
 const TRANSPARENT_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 /* Base map layers. Add/replace providers here (respect their usage terms). */
@@ -6739,6 +6739,42 @@ const Cams = {
   }
 };
 
+/** The private camp route (start at النجبية + «مدخل المخيم») used to come with the app (until
+ *  v3.1.3) and stays on every device that loaded it. Removed once from every device except the
+ *  owner's: a device whose radio name is هشام / Hisham, or one opened once with #dk-owner (that
+ *  link also puts the route back if it was removed). */
+const CampClean = {
+  W: [['بداية الطريق (النجبية)', 25.9790278, 48.7985, 'meet'], ['مدخل المخيم', 26.0010556, 48.5308889, 'camp']],
+  T: 'طريق المخيم (النجبية ← المخيم)',
+  owner() {
+    let o = false; try { o = localStorage.getItem('dkOwner') === '1'; } catch (e) {}
+    return o || /هشام|hisham/i.test(S.settings.radioName || '');
+  },
+  isCamp(w) { return this.W.some(c => (w.name === c[0] || (w.name || '').includes('النجبية') || w.name === 'مدخل المخيم') && haversine(w.lat, w.lon, c[1], c[2]) < 2000); },
+  async run() {
+    if (/dk-owner/.test(location.hash)) { try { localStorage.setItem('dkOwner', '1'); } catch (e) {} history.replaceState(null, '', location.pathname); await this.restore(); return; }
+    let done = null; try { done = localStorage.getItem('dkCampClean'); } catch (e) {}
+    if (done) return;
+    if (this.owner()) { try { localStorage.setItem('dkCampClean', 'owner'); } catch (e) {} return; }
+    let n = 0;
+    for (const w of S.waypoints.filter(w => this.isCamp(w))) { await Store.del('waypoints', w.id).catch(() => {}); n++; }
+    S.waypoints = S.waypoints.filter(w => !this.isCamp(w));
+    for (const t of S.tracks.filter(t => t.name === this.T || /طريق المخيم/.test(t.name || ''))) { await Store.del('tracks', t.id).catch(() => {}); n++; }
+    S.tracks = S.tracks.filter(t => !(t.name === this.T || /طريق المخيم/.test(t.name || '')));
+    try { localStorage.setItem('dkCampClean', 'done'); } catch (e) {}
+    if (n) try { scheduleWpBackup(); } catch (e) {}
+  },
+  async restore() {
+    let n = 0;
+    for (const c of this.W) {
+      if (S.waypoints.some(w => w.name === c[0])) continue;
+      const w = { id: uid(), name: c[0], cat: c[3], lat: c[1], lon: c[2], alt: null, created: Date.now() };
+      await Store.put('waypoints', w); S.waypoints.push(w); n++;
+    }
+    if (n) { try { MapView.renderWaypoints(); Lists.render(); } catch (e) {} setTimeout(() => UI.toast('✔ أُعيدت نقاط المخيم إلى هذا الجهاز'), 1500); }
+  }
+};
+
 /** 🎬 Trip simulation: drives the chosen route with a pretend GPS so you can see and hear
  *  the whole guidance before the trip — at real road speeds ×1 … ×16, pause, stop. The real
  *  GPS is set aside meanwhile and nothing is recorded. */
@@ -9595,7 +9631,12 @@ function bindUI() {
     e.preventDefault(); try { e.target.blur(); } catch (x) {}
     if (Search.gkey() && S.settings.googleSearch === true) Search.googleText(q);
   });
-  $('#srch-q').addEventListener('input', () => { $('#srch-clear').hidden = !$('#srch-q').value; });
+  $('#srch-q').addEventListener('input', () => {
+    $('#srch-clear').hidden = !$('#srch-q').value;
+    if ($('#srch-q').value.trim().toLowerCase() === 'dk-owner') {        // owner's device (e.g. the car): keep / bring back the camp points
+      $('#srch-q').value = ''; try { localStorage.setItem('dkOwner', '1'); localStorage.setItem('dkCampClean', 'owner'); } catch (e) {} CampClean.restore();
+    }
+  });
   try { VoiceSearch.init(); } catch (e) {}
   $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
   // Delegated click handling (also works for buttons inside Leaflet popups).
@@ -9978,6 +10019,7 @@ async function boot() {
     const n = await restoreWpBackup();
     if (n) setTimeout(() => UI.toast(`✔ تمت استعادة ${n} موقع من النسخة الاحتياطية`), 1500);
   } else scheduleWpBackup();
+  try { await CampClean.run(); } catch (e) {}
   S.regions = (await Store.kvGet('regions', []).catch(() => [])) || [];
   await Recorder.restore();
 
