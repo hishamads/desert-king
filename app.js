@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.1';
+const APP_VERSION = '3.41.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -9119,7 +9119,7 @@ function floatStatus() {
     ? '⚠️ ينقصه إذن «الظهور فوق التطبيقات الأخرى» — <button type="button" class="btn btn-sm" data-act="float-perm">منح الإذن</button>'
     : home === 'home' && usage === 'nousage'
     ? '⚠️ ليظهر في الشاشة الرئيسية فقط يحتاج إذن «الوصول إلى بيانات الاستخدام» (Usage access) لهذا التطبيق — حتى تمنحه يظهر فوق كل التطبيقات. <button type="button" class="btn btn-sm" data-act="float-usage">منح الإذن</button>'
-    : shown === 'shown' ? (home === 'home' ? '✅ الزر يعمل — يظهر في الشاشة الرئيسية فقط' : '✅ الزر يعمل — يظهر فوق كل التطبيقات') : '⏳ جارٍ إظهار الزر…';
+    : shown === 'shown' ? '✅ يعمل — ' + (home === 'home' ? 'يظهر في الشاشة الرئيسية فقط' : 'يظهر فوق كل التطبيقات') + '، ويعود وحده عند تشغيل السيارة.<br><small class="muted">إذا لم يظهر بعد تشغيل السيارة: فعّل «التشغيل التلقائي / Autostart» لهذا التطبيق في إعدادات الشاشة (بعض الشاشات تمنعه افتراضياً).</small>' : '⏳ جارٍ إظهار الزر…';
 }
 
 function setTxt(el, v) { v = String(v); if (el && el.textContent !== v) el.textContent = v; }
