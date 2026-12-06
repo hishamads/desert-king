@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.2';
+const APP_VERSION = '3.41.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2635,6 +2635,7 @@ function parsePair(str) {
   let s = String(str).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').trim();
   try { s = decodeURIComponent(s); } catch (e) {}
   const ok = (lat, lon) => (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) ? { lat, lon } : null;
+  const g = googleDest(s); if (g) { const r = ok(g.lat, g.lon); if (r) { if (g.name) r.name = g.name; return r; } }   // directions «from … to …»: the destination, never the start
   let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ||                 // Google: the place's own pin
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||
           s.match(/\/(?:place|search|dir)\/\+?(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)/) ||    // …/maps/place/24.7,46.6  …/search/24.7,+46.6
@@ -2653,6 +2654,38 @@ function parsePair(str) {
   }
   m = s.match(/(-?\d{1,2}\.\d+)\s*[,،\s]\s*(-?\d{1,3}\.\d+)/);
   return m ? ok(parseFloat(m[1]), parseFloat(m[2])) : null;
+}
+
+/** Google directions links («من … إلى …») → the destination {lat, lon, name}, or null.
+ *  · ?saddr=…&daddr=…&geocode=A;B — each geocode entry is a tiny protobuf (field 2 = lat·1e6,
+ *    field 3 = lon·1e6), the last one is the destination;  daddr may also be plain coordinates.
+ *  · /maps/dir/A/B/…data=…!1d<lon>!2d<lat> — the last waypoint is the destination. */
+function googleDest(s) {
+  if (!/daddr=|\/maps\/dir\//.test(s)) return null;
+  const q = k => { const m = s.match(new RegExp('[?&]' + k + '=([^&#]*)')); return m ? m[1].replace(/\+/g, ' ').trim() : ''; };
+  const pb = b64 => {
+    try {
+      const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '+')), b = [...bin].map(c => c.charCodeAt(0));
+      let i = 0, lat = null, lon = null;
+      const vint = () => { let v = 0, sh = 0, x; do { x = b[i++]; v += (x & 127) * 2 ** sh; sh += 7; } while (x & 128 && i < b.length); return v; };
+      while (i < b.length) {
+        const t = vint(), f = Math.floor(t / 8), w = t & 7;
+        if (w === 5) { const v = (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24); i += 4; if (f === 2) lat = v / 1e6; else if (f === 3) lon = v / 1e6; }
+        else if (w === 0) vint(); else if (w === 1) i += 8; else if (w === 2) i += vint(); else break;
+      }
+      return lat != null && lon != null ? { lat, lon } : null;
+    } catch (e) { return null; }
+  };
+  let name = q('daddr'), p = null;
+  const cm = name.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
+  if (cm) { p = { lat: +cm[1], lon: +cm[2] }; name = ''; }
+  if (!p && q('geocode')) { const parts = q('geocode').split(';'); p = pb(parts[parts.length - 1]); }
+  if (!p) { const all = [...s.matchAll(/!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)/g)]; if (all.length) { const l = all[all.length - 1]; p = { lat: +l[2], lon: +l[1] }; } }
+  if (!p) { const d = s.match(/\/maps\/dir\/(?:[^/]*\/)*?([^/@?]+)\/(?:@|data=|\?|$)/); const c = d && d[1].replace(/\+/g, '').match(/^(-?\d+\.\d+),(-?\d+\.\d+)$/); if (c) p = { lat: +c[1], lon: +c[2] }; }
+  if (!p) return null;
+  if (!name) { const d = s.match(/\/maps\/dir\/(?:[^/]*\/)*?([^/@?]+)\/(?:@|data=)/); if (d && !/^-?\d+\.\d+,/.test(d[1])) name = d[1].replace(/\+/g, ' '); }
+  if (name) p.name = name.split(/[،,]/)[0].trim().slice(0, 80);
+  return p;
 }
 
 /** Same tile-key normalisation as sw.js (a/b/c sub-domains → "a"). */
@@ -8039,6 +8072,7 @@ const Search = {
     const pair = parsePair(q);
     if (pair) {
       let pn = ''; try { const m = q.match(/\/maps\/place\/([^/@?]+)/); if (m) pn = decodeURIComponent(m[1]).replace(/\+/g, ' '); } catch (e) {}
+      if (!pn && pair.name) pn = pair.name;
       const isG = /google\.[a-z.]+\/maps|maps\.google\./i.test(q), isLink = isG || /https?:\/\/|geo:/i.test(q);
       out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isG ? 'رابط جوجل ماب' : isLink ? 'رابط موقع' : 'إحداثيات', type: 'coord' });
     }
