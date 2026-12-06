@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.4';
+const APP_VERSION = '3.41.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2666,7 +2666,7 @@ function googleDest(s) {
   if (!/daddr=|\/maps\/dir\//.test(s)) return null;
   const q = k => { const m = s.match(new RegExp('[?&]' + k + '=([^&#]*)')); return m ? m[1].replace(/\+/g, ' ').trim() : null; };
   const coordOf = t => { const m = String(t || '').replace(/\s/g, '').match(/^(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)$/); return m ? { lat: +m[1], lon: +m[2] } : null; };
-  const short = t => String(t || '').split(/[،,]/)[0].trim().slice(0, 80);
+  const short = t => String(t || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '').split(/[،,]/)[0].trim().slice(0, 80);
   const pb = b64 => {
     try {
       const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '+')), b = [...bin].map(c => c.charCodeAt(0));
@@ -2702,7 +2702,8 @@ function googleDest(s) {
   const out = { lat: dest.lat, lon: dest.lon };
   if (dest.name) out.name = dest.name;
   const st = pts[0]; if (st.lat != null) out.from = { lat: st.lat, lon: st.lon, name: st.name || '' };
-  out.stops = pts.slice(1, -1).filter(p => p.lat != null).map(p => ({ lat: p.lat, lon: p.lon, name: p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` }));
+  out.stops = pts.slice(1, -1).filter(p => p.lat != null && !(out.from && haversine(p.lat, p.lon, out.from.lat, out.from.lon) < 150))   // a «stop» at the start itself is no stop
+   .map(p => ({ lat: p.lat, lon: p.lon, name: p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` }));
   out.lost = pts.slice(1, -1).filter(p => p.lat == null).length;    // stops given by name only (no coordinates in the link)
   return out;
 }
