@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.3';
+const APP_VERSION = '3.41.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2635,7 +2635,7 @@ function parsePair(str) {
   let s = String(str).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').trim();
   try { s = decodeURIComponent(s); } catch (e) {}
   const ok = (lat, lon) => (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) ? { lat, lon } : null;
-  const g = googleDest(s); if (g) { const r = ok(g.lat, g.lon); if (r) { if (g.name) r.name = g.name; return r; } }   // directions «from … to …»: the destination, never the start
+  const g = googleDest(s); if (g) { const r = ok(g.lat, g.lon); if (r) return Object.assign(g, r); }   // directions «from … to …»: the destination, never the start
   let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ||                 // Google: the place's own pin
           s.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/) ||
           s.match(/\/(?:place|search|dir)\/\+?(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)/) ||    // …/maps/place/24.7,46.6  …/search/24.7,+46.6
@@ -2656,13 +2656,17 @@ function parsePair(str) {
   return m ? ok(parseFloat(m[1]), parseFloat(m[2])) : null;
 }
 
-/** Google directions links («من … إلى …») → the destination {lat, lon, name}, or null.
- *  · ?saddr=…&daddr=…&geocode=A;B — each geocode entry is a tiny protobuf (field 2 = lat·1e6,
- *    field 3 = lon·1e6), the last one is the destination;  daddr may also be plain coordinates.
- *  · /maps/dir/A/B/…data=…!1d<lon>!2d<lat> — the last waypoint is the destination. */
+/** Google directions links → {lat, lon, name, from, stops:[{lat,lon,name}…]} for the LAST point
+ *  (the destination), or null. Three kinds of Google link exist: a place (handled by parsePair),
+ *  a route between two points, and a route through several points — the last two land here.
+ *  · ?saddr=A&daddr=B+to:C+to:D&geocode=gA;gB;gC;gD — each geocode entry is a tiny protobuf
+ *    (field 2 = lat·1e6, field 3 = lon·1e6); a point may also be plain coordinates.
+ *  · /maps/dir/A/B/C/@…/data=…!1d<lon>!2d<lat>… — named points take the coordinate pairs in order. */
 function googleDest(s) {
   if (!/daddr=|\/maps\/dir\//.test(s)) return null;
-  const q = k => { const m = s.match(new RegExp('[?&]' + k + '=([^&#]*)')); return m ? m[1].replace(/\+/g, ' ').trim() : ''; };
+  const q = k => { const m = s.match(new RegExp('[?&]' + k + '=([^&#]*)')); return m ? m[1].replace(/\+/g, ' ').trim() : null; };
+  const coordOf = t => { const m = String(t || '').replace(/\s/g, '').match(/^(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)$/); return m ? { lat: +m[1], lon: +m[2] } : null; };
+  const short = t => String(t || '').split(/[،,]/)[0].trim().slice(0, 80);
   const pb = b64 => {
     try {
       const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '+')), b = [...bin].map(c => c.charCodeAt(0));
@@ -2676,16 +2680,31 @@ function googleDest(s) {
       return lat != null && lon != null ? { lat, lon } : null;
     } catch (e) { return null; }
   };
-  let name = q('daddr'), p = null;
-  const cm = name.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
-  if (cm) { p = { lat: +cm[1], lon: +cm[2] }; name = ''; }
-  if (!p && q('geocode')) { const parts = q('geocode').split(';'); p = pb(parts[parts.length - 1]); }
-  if (!p) { const all = [...s.matchAll(/!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)/g)]; if (all.length) { const l = all[all.length - 1]; p = { lat: +l[2], lon: +l[1] }; } }
-  if (!p) { const d = s.match(/\/maps\/dir\/(?:[^/]*\/)*?([^/@?]+)\/(?:@|data=|\?|$)/); const c = d && d[1].replace(/\+/g, '').match(/^(-?\d+\.\d+),(-?\d+\.\d+)$/); if (c) p = { lat: +c[1], lon: +c[2] }; }
-  if (!p) return null;
-  if (!name) { const d = s.match(/\/maps\/dir\/(?:[^/]*\/)*?([^/@?]+)\/(?:@|data=)/); if (d && !/^-?\d+\.\d+,/.test(d[1])) name = d[1].replace(/\+/g, ' '); }
-  if (name) p.name = name.split(/[،,]/)[0].trim().slice(0, 80);
-  return p;
+  let pts = [];                                       // [{lat?, lon?, name}] in travel order; [0] = start
+  const dad = q('daddr');
+  if (dad != null) {
+    const sad = q('saddr') || '', dparts = dad.split(/\s*\+?\bto:\s*/).filter(Boolean);
+    pts = [sad, ...dparts].map(t => Object.assign({ name: coordOf(t) ? '' : short(t) }, coordOf(t) || {}));
+    const geo = (q('geocode') || '').split(';');
+    const off = geo.length === pts.length ? 0 : geo.length === dparts.length ? 1 : -1;
+    if (off >= 0) geo.forEach((g, k) => { const p = pts[k + off]; if (p && p.lat == null && g) Object.assign(p, pb(g) || {}); });
+  } else {
+    const path = (s.match(/\/maps\/dir\/(.*?)(?:\/@|\/data=|\?|#|$)/) || [])[1] || '';
+    pts = path.split('/').map(t => t.replace(/\+/g, ' ').trim()).map(t => Object.assign({ name: coordOf(t) ? '' : short(t) }, coordOf(t) || {}));
+    if (pts.length && pts[pts.length - 1].name === '' && pts[pts.length - 1].lat == null) pts.pop();      // trailing slash
+    const pairs = [...s.matchAll(/!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)/g)].map(m => ({ lat: +m[2], lon: +m[1] }));
+    const named = pts.filter(p => p.lat == null && p.name);
+    for (let k = 1; k <= Math.min(named.length, pairs.length); k++) Object.assign(named[named.length - k], pairs[pairs.length - k]);
+  }
+  if (pts.length < 2) return null;
+  const dest = pts[pts.length - 1];
+  if (dest.lat == null) return null;
+  const out = { lat: dest.lat, lon: dest.lon };
+  if (dest.name) out.name = dest.name;
+  const st = pts[0]; if (st.lat != null) out.from = { lat: st.lat, lon: st.lon, name: st.name || '' };
+  out.stops = pts.slice(1, -1).filter(p => p.lat != null).map(p => ({ lat: p.lat, lon: p.lon, name: p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` }));
+  out.lost = pts.slice(1, -1).filter(p => p.lat == null).length;    // stops given by name only (no coordinates in the link)
+  return out;
 }
 
 /** Same tile-key normalisation as sw.js (a/b/c sub-domains → "a"). */
@@ -5011,7 +5030,7 @@ const PlanUI = {
       const i = +sel.dataset.i; if (this.stops[i].key) sel.value = this.stops[i].key; else this.stops[i].key = sel.value;
       sel.addEventListener('change', () => { this.stops[i].key = sel.value; this.invalidate(); this.renderStops(); });
     });
-    box.querySelectorAll('.stop-coord').forEach(inp => inp.addEventListener('input', () => { this.stops[+inp.dataset.i].coord = inp.value; this.invalidate(); }));
+    box.querySelectorAll('.stop-coord').forEach(inp => inp.addEventListener('input', () => { const st = this.stops[+inp.dataset.i]; st.coord = inp.value; st.name = ''; this.invalidate(); }));
     $('#plan-to-lbl').firstChild.nodeValue = this.stops.length ? 'الوجهة الأخيرة' : 'إلى';
   },
   invalidate() { this.result = null; $('#plan-go').disabled = true; $('#plan-sim').disabled = true; $('#sheet-plan').classList.remove('has-route'); $('#plan-summary').hidden = true; $('#plan-opts').hidden = true; },
@@ -5041,8 +5060,20 @@ const PlanUI = {
     f.value = tv; t.value = fv; this.stops.reverse(); this.syncCoordFields(); this.invalidate(); this.renderStops();
   },
 
+  /** A Google link with several points: «من» = you, every stop in order, then the destination. */
+  openRoute(r) {
+    const c = p => `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`;
+    this.stops = r.stops.slice(0, 9).map(p => ({ key: 'coord', coord: c(p), name: p.name }));
+    this.toLink = { txt: c(r), name: r.name || c(r) };
+    this.open('coord', true, c(r), true);
+    this.toLink = { txt: c(r), name: r.name || c(r) };
+    if (r.lost) UI.toast(`⚠️ ${r.lost} من المحطات بالاسم فقط في الرابط — لم تُضف`, 5000);
+    else if (r.stops.length > 9) UI.toast('أُضيفت أول 9 محطات فقط', 4000);
+  },
+
   open(toKey, autoCalc, toCoordText, keepStops) {
     if (!keepStops) this.stops = [];
+    this.toLink = null;
     $('#plan-from').innerHTML = this.options(true);
     $('#plan-to').innerHTML = this.options(false);
     if (!S.pos) $('#plan-from').value = 'center';
@@ -5076,8 +5107,9 @@ const PlanUI = {
     if (key === 'me') return S.pos ? { lat: S.pos.lat, lon: S.pos.lon, name: 'موقعي' } : null;
     if (key === 'center') { const c = MapView.viewCenter(); return { ...c, name: 'مركز الشاشة' }; }
     if (key === 'coord') {
-      const p = parsePair($(coordInput).value);
-      return p ? { ...p, name: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : null;
+      const v = $(coordInput).value, p = parsePair(v);
+      const nm = coordInput === '#plan-to-coord' && this.toLink && this.toLink.txt === v ? this.toLink.name : (p && p.name);
+      return p ? { ...p, name: nm || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : null;
     }
     const [type, id] = key.split(':');
     if (type === 'wp') { const w = S.waypoints.find(x => x.id === id); return w && { lat: w.lat, lon: w.lon, name: w.name }; }
@@ -5127,7 +5159,7 @@ const PlanUI = {
     const stops = [];
     for (let i = 0; i < this.stops.length; i++) {
       const st = this.stops[i];
-      const r = st.key === 'coord' ? (p => p ? { ...p, name: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : null)(parsePair(st.coord || '')) : this.resolve(st.key);
+      const r = st.key === 'coord' ? (p => p ? { lat: p.lat, lon: p.lon, name: st.name || p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : null)(parsePair(st.coord || '')) : this.resolve(st.key);
       if (!r) { UI.toast(`المحطة ${i + 1}: الموقع غير صحيح`); return; }
       stops.push(r);
     }
@@ -8074,7 +8106,7 @@ const Search = {
       let pn = ''; try { const m = q.match(/\/maps\/place\/([^/@?]+)/); if (m) pn = decodeURIComponent(m[1]).replace(/\+/g, ' '); } catch (e) {}
       if (!pn && pair.name) pn = pair.name;
       const isG = /google\.[a-z.]+\/maps|maps\.google\./i.test(q), isLink = isG || /https?:\/\/|geo:/i.test(q);
-      out.push({ name: pn || `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}`, sub: pn ? `${pair.lat.toFixed(5)}, ${pair.lon.toFixed(5)}` : '', lat: pair.lat, lon: pair.lon, icon: '🎯', label: isG ? 'رابط جوجل ماب' : isLink ? 'رابط موقع' : 'إحداثيات', type: 'coord' });
+      out.push(Search.linkItem(pair, pn, isG ? 'رابط جوجل ماب' : isLink ? 'رابط موقع' : 'إحداثيات'));
     }
 
     // «بير»، «غدير»، «روضة قريبة»، «جبال»… alone → the nearest desert landmarks of that kind
@@ -8292,7 +8324,7 @@ const Search = {
       this.onlineBusy = true; this.render();
       const p = await Share.resolveShort(url);
       if ($('#srch-q').value.trim() !== q) return;
-      this.online = p ? [{ name: p.name || 'موقع من رابط جوجل ماب', sub: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, icon: '🎯', label: 'رابط جوجل ماب', type: 'coord' }]
+      this.online = p ? [Search.linkItem(p, p.name || 'موقع من رابط جوجل ماب', 'رابط جوجل ماب')]
                       : [{ name: 'تعذّر قراءة الرابط المختصر هنا', sub: 'افتحه في جوجل ماب واضغط على الدبوس وانسخ الإحداثيات (مثل 24.7136, 46.6753) والصقها هنا', lat: 0, lon: 0, icon: '⚠️', label: '', type: 'msg' }]
                         .concat(Share.chan() ? [{ name: '📤 أرسل الرابط كما هو لأجهزتي', sub: 'تطبيق السيارة يقرأ الرابط بنفسه ويعرض الموقع', lat: 0, lon: 0, icon: '🚗', label: '', type: 'sendlink', url }] : []);
       this.onlineQ = q; this.onlineBusy = false; this.render(); return;
@@ -8642,9 +8674,21 @@ const Search = {
     this._autoPick = 0; this.pick(k);
   },
 
+  /** One result row for a pasted link: a place, a route between two points, or a route
+   *  through several points (the row then opens «حساب المسار» with every stop in order). */
+  linkItem(p, name, label) {
+    const ll = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, n = (p.stops || []).length;
+    const it = { name: name || ll, sub: name ? ll : '', lat: p.lat, lon: p.lon, icon: '🎯', label, type: 'coord' };
+    if (n) Object.assign(it, { icon: '🛣️', label: 'رابط مسار بعدة محطات', stops: p.stops, lost: p.lost,
+      sub: (n === 1 ? 'محطة واحدة' : n === 2 ? 'محطتان' : n + ' محطات') + ': ' + p.stops.map(x => x.name).join(' ← ') + ' ← 🏁 ' + (name || ll) });
+    else if (p.from || p.stops) Object.assign(it, { icon: '🛣️', label: 'رابط مسار — الوجهة', sub: 'من ' + (p.from && p.from.name || 'نقطة البداية') + ' ← ' + ll });
+    return it;
+  },
+
   async pick(k) {
     let r = this.results && this.results[k];
     if (!r) return;
+    if (r.stops && r.stops.length) { this.remember(r); UI.closeSheet(); PlanUI.openRoute(r); return; }
     if (r.type === 'msg' || r.type === 'gerr') return;
     if (r.type === 'sugg') { const i = $('#srch-q'); i.value = r.q; this.render(); this.fetchOnline(r.q); return; }
     if (r.type === 'gnokey') { UI.closeSheet(); UI.openSheet('sheet-menu'); setTimeout(() => { const k = $('#set-gkey'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 300); return; }
