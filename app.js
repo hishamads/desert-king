@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.42.1';
+const APP_VERSION = '3.42.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -714,7 +714,7 @@ const Overlays = {
     water:  { fn: 'NDMI Colorized', op: 0.6 },
     rain:   { op: 0.75 },
     shade:  { op: 0.45 },
-    contour:{ op: 0.9 }
+    contour:{ op: 1 }
   },
   on(k) { return (S.settings.overlays || []).includes(k); },
   s2Layer(fn) {
@@ -761,16 +761,19 @@ const Overlays = {
     return new CL({ pane: 'contour', minZoom: 6, maxNativeZoom: 14, maxZoom: 20, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
   },
   drawContours(cv, img, z) {
-    const W = 256, step = 4, n = W / step;
+    const W = 256, step = 2, n = W / step, DPR = 2;              // drawn at 2× so lines stay sharp on phones
+    cv.width = cv.height = W * DPR;
     const t = document.createElement('canvas'); t.width = t.height = W;
     const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(img, 0, 0);
     const d = tc.getImageData(0, 0, W, W).data;
     const el = (x, y) => { const i = (Math.min(W - 1, y) * W + Math.min(W - 1, x)) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; };
     const g = []; for (let j = 0; j <= n; j++) { const row = []; for (let i = 0; i <= n; i++) row.push(el(i * step, j * step)); g.push(row); }
     const iv = z <= 7 ? 500 : z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
-    const ctx = cv.getContext('2d'); ctx.lineCap = 'round';
+    const ctx = cv.getContext('2d'); ctx.scale(DPR, DPR); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const lerp = (a, b, v) => (v - a) / (b - a);
-    const labels = []; let cnt = 0;
+    // Collect segments per kind, then draw every line twice: a dark casing, then a bright line on top
+    // (readable on satellite, dark night map and light street map alike).
+    const minor = [], major = [], labels = []; let cnt = 0;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = g[j][i], b = g[j][i + 1], c2 = g[j + 1][i + 1], dd = g[j + 1][i];
       const lo = Math.min(a, b, c2, dd), hi = Math.max(a, b, c2, dd);
@@ -782,18 +785,21 @@ const Overlays = {
         if ((dd < v) !== (c2 < v)) pts.push([i + lerp(dd, c2, v), j + 1]);
         if ((a < v) !== (dd < v)) pts.push([i, j + lerp(a, dd, v)]);
         if (pts.length < 2) continue;
-        const idx = Math.round(v / iv) % 5 === 0;
-        ctx.strokeStyle = idx ? 'rgba(120,53,15,.95)' : 'rgba(146,84,30,.7)'; ctx.lineWidth = idx ? 1.6 : 0.9;
-        ctx.beginPath(); ctx.moveTo(pts[0][0] * step, pts[0][1] * step); ctx.lineTo(pts[1][0] * step, pts[1][1] * step); ctx.stroke();
-        if (pts.length === 4) { ctx.beginPath(); ctx.moveTo(pts[2][0] * step, pts[2][1] * step); ctx.lineTo(pts[3][0] * step, pts[3][1] * step); ctx.stroke(); }
-        if (idx && ++cnt % 38 === 0) labels.push([pts[0][0] * step, pts[0][1] * step, Math.round(v)]);
+        const idx = Math.round(v / iv) % 5 === 0, tgt = idx ? major : minor;
+        tgt.push([pts[0][0] * step, pts[0][1] * step, pts[1][0] * step, pts[1][1] * step]);
+        if (pts.length === 4) tgt.push([pts[2][0] * step, pts[2][1] * step, pts[3][0] * step, pts[3][1] * step]);
+        if (idx && ++cnt % 120 === 0) labels.push([pts[0][0] * step, pts[0][1] * step, Math.round(v)]);
       }
     }
-    ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    const stroke = (list, color, w) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); for (const q of list) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); } ctx.stroke(); };
+    stroke(minor, 'rgba(0,0,0,.55)', 2.4); stroke(major, 'rgba(0,0,0,.65)', 3.4);
+    stroke(minor, '#ffe08a', 1.1);          // minor: light amber
+    stroke(major, '#ffb703', 2);            // every 5th: strong orange-yellow
+    ctx.font = '700 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const [x, y, v] of labels) {
-      if (x < 14 || x > W - 14 || y < 8 || y > W - 8) continue;
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText(v, x, y);
-      ctx.fillStyle = '#7c2d12'; ctx.fillText(v, x, y);
+      if (x < 16 || x > W - 16 || y < 9 || y > W - 9) continue;
+      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(v, x, y);
+      ctx.fillStyle = '#fff3c4'; ctx.fillText(v, x, y);
     }
   },
   async make(k) {
