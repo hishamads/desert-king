@@ -16,7 +16,7 @@
  * app.js, otherwise installed devices keep serving the old cached files.
  * ===================================================================== */
 
-const VERSION = 'v3.42.2';
+const VERSION = 'v3.43.0';
 const SHELL_CACHE = `desertnav-shell-${VERSION}`; // replaced on each release
 const CDN_CACHE = 'desertnav-cdn-v1';             // Leaflet (rarely changes)
 const TILE_CACHE = 'desertnav-tiles-v1';          // map tiles — NEVER auto-deleted on update
@@ -69,6 +69,8 @@ function tileKey(urlString) {
 }
 
 function isTileRequest(url) {
+  // elevation tiles (contour lines): saved on the device so contours work offline
+  if (url.hostname === 's3.amazonaws.com' && url.pathname.startsWith('/elevation-tiles-prod/')) return true;
   return TILE_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h));
 }
 

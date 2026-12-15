@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.42.2';
+const APP_VERSION = '3.43.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -734,39 +734,48 @@ const Overlays = {
     // Own pane: contours always sit ABOVE every map/overlay tile layer (and under tracks and markers).
     if (!m.getPane('contour')) { const pn = m.createPane('contour'); pn.style.zIndex = 350; pn.style.pointerEvents = 'none'; }
     this.cErr = 0; this.cOk = 0; this.cWarned = false;
-    const HOSTS = ['https://s3.amazonaws.com/elevation-tiles-prod', 'https://elevation-tiles-prod.s3.amazonaws.com'];
+    const HOST = 'https://s3.amazonaws.com/elevation-tiles-prod';
     const warn = msg => { if (!this.cWarned) { this.cWarned = true; UI.toast(msg, 6000); } };
+    // Elevation grid (metres above sea level) of one tile image.
+    const decode = img => {
+      const t = document.createElement('canvas'); t.width = t.height = 256;
+      const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(img, 0, 0);
+      const d = tc.getImageData(0, 0, 256, 256).data, g = new Float32Array(65536);
+      for (let i = 0, j = 0; i < 65536; i++, j += 4) g[i] = d[j] * 256 + d[j + 1] + d[j + 2] / 256 - 32768;
+      return g;
+    };
+    const fetchImg = (z, x, y) => new Promise((res, rej) => {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      img.onload = () => res(img); img.onerror = () => rej(new Error('tile'));
+      img.src = `${HOST}/terrarium/${z}/${x}/${y}.png`;
+    });
     const CL = L.GridLayer.extend({
       createTile(c, done) {
         const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-        let h = 0;
-        const load = () => {
-          const img = new Image(); img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            try { Overlays.drawContours(cv, img, c.z); Overlays.cOk++; }
-            catch (e) { Overlays.cErr++; if (Overlays.cErr >= 3 && !Overlays.cOk) warn('الكنتور: المتصفح منع قراءة بيانات الارتفاع'); }
-            done(null, cv);
+        (async () => {
+          let grid = null, dz = 0;
+          // The tile itself, else a coarser parent that is on the device (offline pack) — scaled up smoothly.
+          for (; dz <= 4 && c.z - dz >= 6 && !grid; dz++) {
+            try { grid = decode(await fetchImg(c.z - dz, c.x >> dz, c.y >> dz)); break; } catch (e) { /* try the next coarser tile (the offline pack) */ }
+          }
+          if (!grid) { Overlays.cErr++; if (Overlays.cErr >= 3 && !Overlays.cOk) warn(navigator.onLine === false ? 'الكنتور: ارتفاعات هذه المنطقة غير محمّلة — نزّلها من «حفظ المنطقة»' : 'الكنتور: تعذّر تحميل بيانات الارتفاع — تحقق من الإنترنت'); return done(null, cv); }
+          const k = 1 << dz, ox = (c.x & (k - 1)) * 256 / k, oy = (c.y & (k - 1)) * 256 / k, sc = 1 / k;
+          const el = (x, y) => {                                   // bilinear in elevation space (never in colour space)
+            const fx = Math.min(255, ox + x * sc), fy = Math.min(255, oy + y * sc), x0 = Math.floor(fx), y0 = Math.floor(fy);
+            const x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
+            return (grid[y0 * 256 + x0] * (1 - tx) + grid[y0 * 256 + x1] * tx) * (1 - ty) + (grid[y1 * 256 + x0] * (1 - tx) + grid[y1 * 256 + x1] * tx) * ty;
           };
-          img.onerror = () => {
-            if (++h < HOSTS.length) return load();                       // second host
-            Overlays.cErr++; if (Overlays.cErr >= 3 && !Overlays.cOk) warn('الكنتور: تعذّر تحميل بيانات الارتفاع — تحقق من الإنترنت');
-            done(null, cv);
-          };
-          img.src = `${HOSTS[h]}/terrarium/${c.z}/${c.x}/${c.y}.png`;
-        };
-        load();
+          try { Overlays.drawContours(cv, el, c.z); Overlays.cOk++; } catch (e) { Overlays.cErr++; }
+          done(null, cv);
+        })();
         return cv;
       }
     });
     return new CL({ pane: 'contour', minZoom: 6, maxNativeZoom: 14, maxZoom: 20, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
   },
-  drawContours(cv, img, z) {
+  drawContours(cv, el, z) {
     const W = 256, step = 2, n = W / step, DPR = 2;              // drawn at 2× so lines stay sharp on phones
     cv.width = cv.height = W * DPR;
-    const t = document.createElement('canvas'); t.width = t.height = W;
-    const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(img, 0, 0);
-    const d = tc.getImageData(0, 0, W, W).data;
-    const el = (x, y) => { const i = (Math.min(W - 1, y) * W + Math.min(W - 1, x)) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; };
     const g = []; for (let j = 0; j <= n; j++) { const row = []; for (let i = 0; i <= n; i++) row.push(el(i * step, j * step)); g.push(row); }
     const iv = z <= 7 ? 500 : z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
     const ctx = cv.getContext('2d'); ctx.scale(DPR, DPR); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -819,7 +828,7 @@ const Overlays = {
     for (const k of Object.keys(this.DEF)) {
       const want = this.on(k), have = this.layers[k];
       if (want && !have) {
-        if (navigator.onLine === false) { UI.toast('هذه الطبقة تحتاج إنترنت'); continue; }
+        if (navigator.onLine === false && k !== 'contour') { UI.toast('هذه الطبقة تحتاج إنترنت'); continue; }
         try {
           const ly = await this.make(k); if (!this.on(k)) continue;
           ly.setOpacity(+((S.settings.ovOpacity || {})[k]) || this.DEF[k].op);
@@ -2454,6 +2463,12 @@ const LAYERS = {
     subs: '', maxNative: 19, kbPerTile: 18,
     attr: '© OpenStreetMap contributors'
   }
+};
+LAYERS.elev = {
+  name: 'ارتفاعات (كنتور)', short: 'ارتفاعات',
+  url: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+  subs: '', maxNative: 14, kbPerTile: 30,
+  attr: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)'
 };
 const LAYER_ORDER = ['sat', 'topo', 'osm'];
 
@@ -7259,7 +7274,7 @@ const Offline = {
   /** Fill the download sheet selects and show the estimate. */
   openSheet() {
     if (!('caches' in window)) { UI.toast('التخزين غير متاح — افتح التطبيق عبر HTTPS'); return; }
-    $('#dl-layer').innerHTML = LAYER_ORDER.map(k =>
+    $('#dl-layer').innerHTML = LAYER_ORDER.concat(['elev']).map(k =>
       `<option value="${k}" ${k === S.settings.layer ? 'selected' : ''}>${LAYERS[k].name}</option>`).join('');
     const zOpts = sel => Array.from({ length: 13 }, (_, i) => i + 5)
       .map(z => `<option value="${z}" ${z === sel ? 'selected' : ''}>${z}</option>`).join('');
@@ -7294,6 +7309,16 @@ const Offline = {
     $('#dl-zmax').value = BG_MAX_ZOOM;
     this.estimate();
     $('#dl-status').textContent = 'المنطقة: المملكة كاملة — اضغط «ابدأ التنزيل»';
+  },
+
+  /** Preset: elevations (metres above sea level) for the whole Kingdom → contour lines offline. */
+  presetKSAElev() {
+    this.bounds = { ...KSA_BOUNDS };
+    $('#dl-layer').value = 'elev';
+    $('#dl-zmin').value = 6;
+    $('#dl-zmax').value = 10;
+    this.estimate();
+    $('#dl-status').textContent = 'المنطقة: المملكة كاملة (ارتفاعات عن سطح البحر) — يُفضّل واي فاي — اضغط «ابدأ التنزيل»';
   },
 
   /** Preset: satellite imagery for the whole Kingdom up to zoom 11 (smallest useful full map). */
@@ -9760,6 +9785,7 @@ const Actions = {
   'dl-start'() { Offline.start(); },
   'dl-screen'() { Offline.presetScreen(); },
   'dl-ksa'() { Offline.presetKSA(); },
+  'dl-ksa-elev'() { Offline.presetKSAElev(); },
   'dl-ksa-sat'() { Offline.presetKSASat(); },
   'vec-dl'() { Vector.download(); },
   'voice-toggle'() { Voice.unlock(); Voice.toggle(); },
