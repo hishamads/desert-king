@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.42.0';
+const APP_VERSION = '3.42.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -730,17 +730,35 @@ const Overlays = {
   /** Contour lines: elevation tiles (Terrarium, free, no key) → marching squares → canvas.
    *  Interval follows the zoom; every 5th line is thicker and carries its height. */
   contourLayer() {
+    const m = MapView.map;
+    // Own pane: contours always sit ABOVE every map/overlay tile layer (and under tracks and markers).
+    if (!m.getPane('contour')) { const pn = m.createPane('contour'); pn.style.zIndex = 350; pn.style.pointerEvents = 'none'; }
+    this.cErr = 0; this.cOk = 0; this.cWarned = false;
+    const HOSTS = ['https://s3.amazonaws.com/elevation-tiles-prod', 'https://elevation-tiles-prod.s3.amazonaws.com'];
+    const warn = msg => { if (!this.cWarned) { this.cWarned = true; UI.toast(msg, 6000); } };
     const CL = L.GridLayer.extend({
       createTile(c, done) {
         const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-        const img = new Image(); img.crossOrigin = 'anonymous';
-        img.onload = () => { try { Overlays.drawContours(cv, img, c.z); } catch (e) {} done(null, cv); };
-        img.onerror = () => done(null, cv);
-        img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${c.z}/${c.x}/${c.y}.png`;
+        let h = 0;
+        const load = () => {
+          const img = new Image(); img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            try { Overlays.drawContours(cv, img, c.z); Overlays.cOk++; }
+            catch (e) { Overlays.cErr++; if (Overlays.cErr >= 3 && !Overlays.cOk) warn('الكنتور: المتصفح منع قراءة بيانات الارتفاع'); }
+            done(null, cv);
+          };
+          img.onerror = () => {
+            if (++h < HOSTS.length) return load();                       // second host
+            Overlays.cErr++; if (Overlays.cErr >= 3 && !Overlays.cOk) warn('الكنتور: تعذّر تحميل بيانات الارتفاع — تحقق من الإنترنت');
+            done(null, cv);
+          };
+          img.src = `${HOSTS[h]}/terrarium/${c.z}/${c.x}/${c.y}.png`;
+        };
+        load();
         return cv;
       }
     });
-    return new CL({ minZoom: 8, maxNativeZoom: 14, maxZoom: 20, zIndex: 6, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
+    return new CL({ pane: 'contour', minZoom: 6, maxNativeZoom: 14, maxZoom: 20, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
   },
   drawContours(cv, img, z) {
     const W = 256, step = 4, n = W / step;
@@ -749,7 +767,7 @@ const Overlays = {
     const d = tc.getImageData(0, 0, W, W).data;
     const el = (x, y) => { const i = (Math.min(W - 1, y) * W + Math.min(W - 1, x)) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; };
     const g = []; for (let j = 0; j <= n; j++) { const row = []; for (let i = 0; i <= n; i++) row.push(el(i * step, j * step)); g.push(row); }
-    const iv = z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
+    const iv = z <= 7 ? 500 : z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
     const ctx = cv.getContext('2d'); ctx.lineCap = 'round';
     const lerp = (a, b, v) => (v - a) / (b - a);
     const labels = []; let cnt = 0;
@@ -814,6 +832,7 @@ const Overlays = {
     const a = new Set(S.settings.overlays || []);
     if (a.has(k)) a.delete(k); else a.add(k);
     S.settings.overlays = [...a]; this.last = a.has(k) ? k : this.last; saveSettings(); this.apply();
+    if (a.has(k) && k === 'contour' && MapView.map && MapView.map.getZoom() < 6) UI.toast('قرّب الخريطة قليلاً لتظهر الخطوط الكنتورية', 4000);
     if (a.has(k) && (k === 'spring' || k === 'water') && MapView.map && MapView.map.getZoom() < 7) UI.toast('قرّب الخريطة لتظهر الطبقة (من مستوى المدينة وأقرب)', 4000);
   },
   syncUI() {
