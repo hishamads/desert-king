@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.41.5';
+const APP_VERSION = '3.42.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -703,6 +703,7 @@ const SpeedLimit = {
  *  💧 water   — Sentinel-2 moisture index (blue = water / wet ground after rain)
  *  🌧️ rain    — RainViewer radar, last frame of the past 2 hours (refreshed every 10 min)
  *  ⛰️ shade   — Esri world hillshade
+ *  〰️ contour — contour lines with heights, drawn on the phone from free AWS elevation tiles
  * Plus a 7-day rain forecast for the map centre (Open-Meteo), kept for offline viewing.
  * ========================================================================= */
 const S2_URL = 'https://sentinel.arcgis.com/arcgis/rest/services/Sentinel2/ImageServer/exportImage';
@@ -712,7 +713,8 @@ const Overlays = {
     spring: { fn: 'NDVI Colormap', op: 0.6 },
     water:  { fn: 'NDMI Colorized', op: 0.6 },
     rain:   { op: 0.75 },
-    shade:  { op: 0.45 }
+    shade:  { op: 0.45 },
+    contour:{ op: 0.9 }
   },
   on(k) { return (S.settings.overlays || []).includes(k); },
   s2Layer(fn) {
@@ -725,7 +727,59 @@ const Overlays = {
     });
     return new L2('', { minZoom: 7, maxNativeZoom: 15, maxZoom: 20, zIndex: 6, crossOrigin: false, attribution: 'Sentinel‑2 © ESA / Esri' });
   },
+  /** Contour lines: elevation tiles (Terrarium, free, no key) → marching squares → canvas.
+   *  Interval follows the zoom; every 5th line is thicker and carries its height. */
+  contourLayer() {
+    const CL = L.GridLayer.extend({
+      createTile(c, done) {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+        const img = new Image(); img.crossOrigin = 'anonymous';
+        img.onload = () => { try { Overlays.drawContours(cv, img, c.z); } catch (e) {} done(null, cv); };
+        img.onerror = () => done(null, cv);
+        img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${c.z}/${c.x}/${c.y}.png`;
+        return cv;
+      }
+    });
+    return new CL({ minZoom: 8, maxNativeZoom: 14, maxZoom: 20, zIndex: 6, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
+  },
+  drawContours(cv, img, z) {
+    const W = 256, step = 4, n = W / step;
+    const t = document.createElement('canvas'); t.width = t.height = W;
+    const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(img, 0, 0);
+    const d = tc.getImageData(0, 0, W, W).data;
+    const el = (x, y) => { const i = (Math.min(W - 1, y) * W + Math.min(W - 1, x)) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; };
+    const g = []; for (let j = 0; j <= n; j++) { const row = []; for (let i = 0; i <= n; i++) row.push(el(i * step, j * step)); g.push(row); }
+    const iv = z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
+    const ctx = cv.getContext('2d'); ctx.lineCap = 'round';
+    const lerp = (a, b, v) => (v - a) / (b - a);
+    const labels = []; let cnt = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const a = g[j][i], b = g[j][i + 1], c2 = g[j + 1][i + 1], dd = g[j + 1][i];
+      const lo = Math.min(a, b, c2, dd), hi = Math.max(a, b, c2, dd);
+      for (let v = Math.ceil(lo / iv) * iv; v <= hi; v += iv) {
+        if (v === lo && v === hi) continue;
+        const pts = [];
+        if ((a < v) !== (b < v)) pts.push([i + lerp(a, b, v), j]);
+        if ((b < v) !== (c2 < v)) pts.push([i + 1, j + lerp(b, c2, v)]);
+        if ((dd < v) !== (c2 < v)) pts.push([i + lerp(dd, c2, v), j + 1]);
+        if ((a < v) !== (dd < v)) pts.push([i, j + lerp(a, dd, v)]);
+        if (pts.length < 2) continue;
+        const idx = Math.round(v / iv) % 5 === 0;
+        ctx.strokeStyle = idx ? 'rgba(120,53,15,.95)' : 'rgba(146,84,30,.7)'; ctx.lineWidth = idx ? 1.6 : 0.9;
+        ctx.beginPath(); ctx.moveTo(pts[0][0] * step, pts[0][1] * step); ctx.lineTo(pts[1][0] * step, pts[1][1] * step); ctx.stroke();
+        if (pts.length === 4) { ctx.beginPath(); ctx.moveTo(pts[2][0] * step, pts[2][1] * step); ctx.lineTo(pts[3][0] * step, pts[3][1] * step); ctx.stroke(); }
+        if (idx && ++cnt % 38 === 0) labels.push([pts[0][0] * step, pts[0][1] * step, Math.round(v)]);
+      }
+    }
+    ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (const [x, y, v] of labels) {
+      if (x < 14 || x > W - 14 || y < 8 || y > W - 8) continue;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText(v, x, y);
+      ctx.fillStyle = '#7c2d12'; ctx.fillText(v, x, y);
+    }
+  },
   async make(k) {
+    if (k === 'contour') return this.contourLayer();
     if (k === 'spring' || k === 'water') return this.s2Layer(this.DEF[k].fn);
     if (k === 'shade') return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, zIndex: 5, attribution: 'Hillshade © Esri' });
     if (k === 'rain') {
@@ -1963,6 +2017,7 @@ const Quick = {
     water:  { ic: '💧', t: 'كشف المياه', act: () => Overlays.toggle('water'), on: () => Overlays.on('water') },
     rain:   { ic: '🌧️', t: 'رادار الأمطار', act: () => Overlays.toggle('rain'), on: () => Overlays.on('rain') },
     shade:  { ic: '⛰️', t: 'تظليل التضاريس', act: () => Overlays.toggle('shade'), on: () => Overlays.on('shade') },
+    contour:{ ic: '〰️', t: 'الخطوط الكنتورية', act: () => Overlays.toggle('contour'), on: () => Overlays.on('contour') },
     fc:     { ic: '🌦️', t: 'الطقس', act: () => { UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box'); } }
   },
   list() { return Array.isArray(S.settings.quick) ? S.settings.quick : []; },
