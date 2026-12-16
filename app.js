@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.43.0';
+const APP_VERSION = '3.43.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -7321,6 +7321,20 @@ const Offline = {
     $('#dl-status').textContent = 'المنطقة: المملكة كاملة (ارتفاعات عن سطح البحر) — يُفضّل واي فاي — اضغط «ابدأ التنزيل»';
   },
 
+  /** Preset: elevations → offline contour lines for one Gulf country. Smaller countries get more
+   *  detail (higher zoom) for about the same size; the estimate below the buttons shows the MB. */
+  presetGccElev(cc) {
+    const C = { KW: ['الكويت', 28.5, 30.12, 46.5, 48.5, 12], BH: ['البحرين', 25.75, 26.35, 50.35, 50.85, 14],
+      QA: ['قطر', 24.45, 26.2, 50.7, 51.7, 13], AE: ['الإمارات', 22.6, 26.1, 51.5, 56.4, 12], OM: ['عُمان', 16.6, 26.45, 51.9, 59.9, 11] }[cc];
+    if (!C) return;
+    this.bounds = { s: C[1], n: C[2], w: C[3], e: C[4] };
+    $('#dl-layer').value = 'elev';
+    $('#dl-zmin').value = 6;
+    $('#dl-zmax').value = C[5];
+    this.estimate();
+    $('#dl-status').textContent = `المنطقة: ${C[0]} كاملة (ارتفاعات للكنتور، تكبير 6–${C[5]}) — يُفضّل واي فاي — اضغط «ابدأ التنزيل»`;
+  },
+
   /** Preset: satellite imagery for the whole Kingdom up to zoom 11 (smallest useful full map). */
   presetKSASat() {
     this.bounds = { ...KSA_BOUNDS };
@@ -9786,6 +9800,7 @@ const Actions = {
   'dl-screen'() { Offline.presetScreen(); },
   'dl-ksa'() { Offline.presetKSA(); },
   'dl-ksa-elev'() { Offline.presetKSAElev(); },
+  'dl-gcc-elev'() { Offline.presetGccElev($('#dl-elev-cc').value); },
   'dl-ksa-sat'() { Offline.presetKSASat(); },
   'vec-dl'() { Vector.download(); },
   'voice-toggle'() { Voice.unlock(); Voice.toggle(); },
