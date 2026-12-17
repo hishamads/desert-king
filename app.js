@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.44.0';
+const APP_VERSION = '3.45.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -7063,6 +7063,29 @@ const PlaceWx = {
   }
 };
 
+/** Height above sea level of any point: Terrarium tile (z12 ≈ 38 m/pixel), served from the offline pack when saved. */
+const Elev = {
+  _c: {},
+  async at(lat, lon) {
+    for (const z of [12, 10, 8]) {
+      const n = 2 ** z, fx = (lon + 180) / 360 * n, r = toRad(lat), fy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+      const x = Math.floor(fx), y = Math.floor(fy), key = z + '/' + x + '/' + y;
+      try {
+        let cv = this._c[key];
+        if (!cv) {
+          const img = await new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = rej; im.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`; });
+          cv = document.createElement('canvas'); cv.width = cv.height = 256; cv.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
+          const ks = Object.keys(this._c); if (ks.length > 20) delete this._c[ks[0]];
+          this._c[key] = cv;
+        }
+        const d = cv.getContext('2d').getImageData(Math.min(255, Math.floor((fx - x) * 256)), Math.min(255, Math.floor((fy - y) * 256)), 1, 1).data;
+        return Math.round(d[0] * 256 + d[1] + d[2] / 256 - 32768);
+      } catch (e) {}
+    }
+    return null;
+  }
+};
+
 const Place = {
   cur: null,
 
@@ -7127,6 +7150,8 @@ const Place = {
     $('#pl-meta').innerHTML = meta;
     PlaceWx.load(i.lat, i.lon);
     this.eta(i);
+    { const k = i.lat.toFixed(5) + ',' + i.lon.toFixed(5); this._elK = k;
+      Elev.at(i.lat, i.lon).then(m => { if (m == null || this._elK !== k) return; const box = $('#pl-meta'); if (box) box.insertAdjacentHTML('beforeend', `<div class="pl-row">⛰️ الارتفاع عن سطح البحر: <b class="ltr">${m} م</b></div>`); }); }
     $('#pl-save').hidden = !!w;
     { const f = w && w.fav, b = $('#pl-fav'); if (b) { b.querySelector('i').textContent = f === 'home' ? '🏠' : f === 'work' ? '💼' : f === 'star' ? '⭐' : '☆'; b.querySelector('span').textContent = f ? FAV_KINDS[f].label : 'مفضلة'; b.classList.toggle('on', !!f); } }
     $('#pl-photo').hidden = !w;
@@ -7556,6 +7581,7 @@ const GPX = {
   /** Parse GPX text → { tracks, waypoints } (tracks, routes and waypoints). */
   parse(text, fileName) {
     const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (!doc.getElementsByTagName('parsererror').length && doc.getElementsByTagName('Placemark').length && !doc.getElementsByTagName('gpx').length) return this.parseKml(doc, fileName);
     if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagName('gpx').length) {
       throw new Error('ملف GPX غير صالح');
     }
@@ -7609,6 +7635,24 @@ const GPX = {
         verified, note: desc,
         lat: p[0], lon: p[1], alt: p[2] != null ? Math.round(p[2]) : null, created: p[3] || Date.now()
       });
+    }
+    return { tracks, waypoints };
+  },
+
+  /** KML (Google Earth / My Maps): Placemark+Point → waypoint, Placemark+LineString → track. */
+  parseKml(doc, fileName) {
+    const txt = (el, tag) => { const c = Array.from(el.children).find(x => x.localName === tag); return c ? c.textContent.trim() : ''; };
+    const coords = s => s.trim().split(/\s+/).map(t => t.split(',').map(Number)).filter(c => c.length >= 2 && !isNaN(c[0]) && !isNaN(c[1])).map(c => [c[1], c[0], isNaN(c[2]) ? null : c[2], null]);
+    const base = fileName.replace(/\.kml$/i, '');
+    const tracks = [], waypoints = [];
+    for (const pm of doc.getElementsByTagName('Placemark')) {
+      const name = txt(pm, 'name'), desc = txt(pm, 'description').replace(/<[^>]*>/g, ' ').trim();
+      for (const pt of pm.getElementsByTagName('Point')) {
+        const c = coords(pt.getElementsByTagName('coordinates')[0] ? pt.getElementsByTagName('coordinates')[0].textContent : '')[0];
+        if (c) waypoints.push({ id: uid(), name: name || 'نقطة مستوردة', cat: this.catFrom('', ''), region: '', verified: false, note: desc, lat: c[0], lon: c[1], alt: c[2] != null ? Math.round(c[2]) : null, created: Date.now() });
+      }
+      const segs = Array.from(pm.getElementsByTagName('LineString')).map(ls => coords(ls.getElementsByTagName('coordinates')[0] ? ls.getElementsByTagName('coordinates')[0].textContent : '')).filter(s => s.length > 1);
+      if (segs.length) tracks.push({ id: uid(), name: name || base, created: Date.now(), segments: segs, distance: segs.reduce((d, s) => d + pathLength(s), 0), durationMs: 0, imported: true, visible: true });
     }
     return { tracks, waypoints };
   },
@@ -9376,7 +9420,12 @@ function setFollow(on) {
 /** v3.44 — side of the map buttons, and hiding them while moving (a tap on the map brings them back for 6 s). */
 const Fabs = {
   moving: false, peek: 0,
+  sizes() {
+    const r = document.documentElement, f = +S.settings.fabZ || 1, t = +S.settings.fontZ || 1;
+    r.style.setProperty('--fabz', f); r.style.setProperty('--fontz', t); r.classList.toggle('fz', t !== 1);
+  },
   apply() {
+    this.sizes();
     document.body.classList.toggle('btn-r', S.settings.btnSide === 'r');
     const hide = !!S.settings.hideBtns && this.moving && Date.now() > this.peek;
     document.body.classList.toggle('fabs-hide', hide);
@@ -9439,6 +9488,7 @@ function syncSettingsForm() {
   $('#set-autoradar').checked = !!S.settings.autoRadar;
   $('#set-btnside').value = S.settings.btnSide === 'r' ? 'r' : 'l';
   $('#set-hidebtns').checked = !!S.settings.hideBtns;
+  $('#set-fabz').value = String(S.settings.fabZ || 1); $('#set-fontz').value = String(S.settings.fontZ || 1);
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
@@ -9945,6 +9995,8 @@ function bindUI() {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });
   $('#set-btnside').addEventListener('change', e => { S.settings.btnSide = e.target.value; saveSettings(); Fabs.apply(); });
+  $('#set-fabz').addEventListener('change', e => { S.settings.fabZ = +e.target.value; saveSettings(); Fabs.apply(); });
+  $('#set-fontz').addEventListener('change', e => { S.settings.fontZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-hidebtns').addEventListener('change', e => { S.settings.hideBtns = e.target.checked; saveSettings(); Fabs.apply(); });
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });

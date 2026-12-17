@@ -1275,3 +1275,8 @@ body.btn-r .fab-right, body.btn-r .fab-br { left: auto; right: calc(var(--sar, 0
 body.btn-r .fab-br { transform-origin: right bottom; }
 body.fabs-hide .fab-right, body.fabs-hide .fab-br .fab:not(#btn-center):not(#btn-rec) { opacity: 0; pointer-events: none; transition: opacity .25s; }
 body.fabs-hide .fab-br .fab-blue { opacity: 0; pointer-events: none; }
+
+/* v3.44 — separate sizes for map buttons and for menu text */
+:root { --fabz: 1; --fontz: 1; }
+.fab-col .fab { zoom: var(--fabz); }
+html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
