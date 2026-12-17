@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.43.1';
+const APP_VERSION = '3.44.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5597,7 +5597,7 @@ const MapView = {
           UI.toast('🗺️ لا توجد صور محفوظة هنا — تم التحويل للخريطة الرسومية', 4500);
           return;
         }
-        if (!S.settings.autoRadar) return;
+        return;   // radar removed in v3.44: the vector map is always used
         setView('radar', true);
         UI.toast('📡 لا توجد صور ولا تضاريس محفوظة لهذه المنطقة — تم التحويل لوضع الرادار', 4500);
       }
@@ -8965,6 +8965,7 @@ const Telemetry = {
       $('#t-dec').textContent = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`;
       $('#t-dms').textContent = `${toDMS(p.lat, true)}  ${toDMS(p.lon, false)}`;
       $('#t-alt').textContent = p.alt != null ? Math.round(p.alt) : '--';
+      try { Fabs.speed(p.speed); } catch (e) {}
       $('#t-spd').textContent = p.speed != null ? (p.speed * 3.6).toFixed(p.speed * 3.6 < 10 ? 1 : 0) : '--';
       $('#t-acc').textContent = Math.round(p.acc);
       $('#t-acc').style.color = p.acc <= 15 ? 'var(--green)' : p.acc <= 50 ? 'var(--amber)' : 'var(--red)';
@@ -9372,6 +9373,27 @@ function setFollow(on) {
   Radar.draw();
 }
 
+/** v3.44 — side of the map buttons, and hiding them while moving (a tap on the map brings them back for 6 s). */
+const Fabs = {
+  moving: false, peek: 0,
+  apply() {
+    document.body.classList.toggle('btn-r', S.settings.btnSide === 'r');
+    const hide = !!S.settings.hideBtns && this.moving && Date.now() > this.peek;
+    document.body.classList.toggle('fabs-hide', hide);
+  },
+  speed(ms) {
+    const mv = ms != null && ms * 3.6 > 8;
+    if (mv !== this.moving) { this.moving = mv; this.apply(); }
+  },
+  init() {
+    this.apply();
+    const st = document.getElementById('stage');
+    if (st) st.addEventListener('pointerdown', e => {
+      if (!document.body.classList.contains('fabs-hide') || e.target.closest('.fab,.topbar,.tele')) return;
+      this.peek = Date.now() + 6000; this.apply(); setTimeout(() => this.apply(), 6100);
+    });
+  }
+};
 function saveSettings() { Store.kvSet('settings', S.settings).catch(() => {}); }
 
 /** Save the last point of a track as a place with the same name, so the place
@@ -9415,6 +9437,8 @@ function syncSettingsForm() {
   $('#set-gsearch').checked = S.settings.googleSearch === true;
   Voice.refreshUI();
   $('#set-autoradar').checked = !!S.settings.autoRadar;
+  $('#set-btnside').value = S.settings.btnSide === 'r' ? 'r' : 'l';
+  $('#set-hidebtns').checked = !!S.settings.hideBtns;
   $('#set-reroute').checked = !!S.settings.autoReroute;
   $('#set-autozoom').checked = !!S.settings.autoZoom;
   $('#set-driveview').checked = S.settings.driveView !== false;
@@ -9713,7 +9737,7 @@ const Actions = {
   },
 
   /* ----- map / radar controls ----- */
-  'view-toggle'() { setView(S.view === 'map' ? 'radar' : 'map'); },
+  'view-toggle'() { /* radar removed in v3.44 */ },
   'layer-cycle'() {
     if (!MapView.map) return;
     const i = LAYER_ORDER.indexOf(S.settings.layer);
@@ -9920,6 +9944,8 @@ function bindUI() {
   $('#set-headingup').addEventListener('change', e => {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });
+  $('#set-btnside').addEventListener('change', e => { S.settings.btnSide = e.target.value; saveSettings(); Fabs.apply(); });
+  $('#set-hidebtns').addEventListener('change', e => { S.settings.hideBtns = e.target.checked; saveSettings(); Fabs.apply(); });
   $('#set-autoradar').addEventListener('change', e => { S.settings.autoRadar = e.target.checked; saveSettings(); });
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
@@ -10205,6 +10231,7 @@ async function boot() {
   try { crashed = /[?&]safe/.test(location.search) || (+localStorage.getItem('bootAt') > 0 && Date.now() - +localStorage.getItem('bootAt') < 120000); localStorage.setItem('bootAt', String(Date.now())); } catch (e) {}
   setTimeout(() => { try { localStorage.removeItem('bootAt'); } catch (e) {} }, 20000);
   window.SAFE_MODE = crashed;
+  if (S.view === 'radar') S.view = 'map';
   if (!S.settings.noRadarSet) { S.settings.autoRadar = false; S.settings.noRadarSet = 1; if (S.view === 'radar') S.view = 'map'; saveSettings(); }   // v3.34.2: vector map, never the radar by itself
   if (!S.settings.nav2dSet) { S.settings.navTilt = false; S.settings.view3d = false; S.settings.nav2dSet = 1; saveSettings(); }   // v3.26: guidance in 2D by default
   if (crashed) {
@@ -10236,7 +10263,7 @@ async function boot() {
     try { if (Object.keys(Packs.installed).length && S.settings.layer === 'vec' && MapView.map) MapView.setVectorLayer(true); } catch (e) {}
   }, 500);
   bindUI();
-  syncSettingsForm();
+  syncSettingsForm(); Fabs.init();
   setView(mapOk ? 'map' : 'radar', !mapOk);
   if (!mapOk) UI.toast('وضع الرادار: مكتبة الخرائط غير متوفرة دون اتصال (افتح التطبيق مرة مع الإنترنت)', 5000);
   MapView.renderAll();

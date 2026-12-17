@@ -214,7 +214,6 @@
       <button class="layer-card" data-act="layer-set" data-layer="topo"><span class="lc-img lc-topo"></span>تضاريس</button>
       <button class="layer-card" data-act="layer-set" data-layer="osm"><span class="lc-img lc-osm"></span>شوارع</button>
       <button class="layer-card" data-act="layer-set" data-layer="vec"><span class="lc-img lc-vec"></span>رسومية</button>
-      <button class="layer-card" data-act="layer-set" data-layer="radar"><span class="lc-img lc-radar"></span>رادار</button>
     </div>
     <p class="hint">إذا لم تتوفر صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها تلقائياً. الرادار يعمل دائماً بدون خرائط.</p>
     <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
@@ -617,9 +616,13 @@
         <span>إبقاء الشاشة نشطة <small id="wl-state" class="muted"></small></span>
         <input type="checkbox" id="set-wakelock">
       </label>
+      <input type="checkbox" id="set-autoradar" hidden>
+      <label class="fld">مكان أزرار الخريطة
+        <select id="set-btnside"><option value="l">يسار الشاشة</option><option value="r">يمين الشاشة</option></select>
+      </label>
       <label class="switch-row">
-        <span>التحويل التلقائي للرادار عند غياب الخرائط</span>
-        <input type="checkbox" id="set-autoradar">
+        <span>إخفاء الأزرار أثناء السير <small class="muted">(تعود بلمسة)</small></span>
+        <input type="checkbox" id="set-hidebtns">
       </label>
       <label class="fld">لغة التطبيق
         <select id="set-ulang"><option value="ar">العربية</option><option value="en">English</option></select>

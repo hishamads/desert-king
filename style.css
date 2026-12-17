@@ -1269,3 +1269,9 @@ html.night .pill-main { background: #1a8f8f; color: #fff; }
 .cam-ic i { position: absolute; right: -8px; top: -8px; font-style: normal; font-size: 13px; }
 .cam-t3 b, .cam-t4 b { border-color: #f57c00; font-size: 10px; }
 .cam-t2 b { border-color: #7b1fa2; font-size: 13px; }
+
+/* v3.44 — buttons side + hide while driving */
+body.btn-r .fab-right, body.btn-r .fab-br { left: auto; right: calc(var(--sar, 0px) + 12px); transform-origin: right top; }
+body.btn-r .fab-br { transform-origin: right bottom; }
+body.fabs-hide .fab-right, body.fabs-hide .fab-br .fab:not(#btn-center):not(#btn-rec) { opacity: 0; pointer-events: none; transition: opacity .25s; }
+body.fabs-hide .fab-br .fab-blue { opacity: 0; pointer-events: none; }
