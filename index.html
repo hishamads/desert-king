@@ -297,6 +297,7 @@
     <button type="button" class="pl-wx" id="pl-wx" data-act="pl-wx" hidden></button>
     <div class="act-row">
       <button class="act" id="pl-save" data-act="pl-save"><i>📍</i><span>حفظ</span></button>
+      <button class="act act-grp" data-act="pl-gdest"><i>👥</i><span>وجهة للمجموعة</span></button>
       <button class="act act-stop" data-act="pl-addstop"><i>➕</i><span>إضافة محطة</span></button>
       <button class="act" id="pl-fav" data-act="pl-fav"><i>☆</i><span>مفضلة</span></button>
       <button class="act net-only share-only" data-act="pl-send"><i>📤</i><span>لأجهزتي</span></button>
@@ -464,6 +465,8 @@
     <button type="button" id="push-btn" class="btn btn-block chat-btn" data-act="push-toggle">🔔 إشعار عند وصول رسالة والتطبيق مغلق</button>
     <div id="radio-talker" class="rf-talker" hidden></div>
     <div id="radio-links" class="rf-links" hidden></div>
+    <p class="grp-h">👥 مجموعة التردد</p>
+    <div id="grp-box" class="grp-box"></div>
     <div class="vmode" id="radio-ptt" style="grid-template-columns:1fr 1fr;margin-top:10px" aria-label="طريقة الإرسال">
       <button type="button" data-act="radio-ptt" data-v="hold"><i>👆</i>اضغط مطولاً<br><small>يتوقف عند رفع الإصبع</small></button>
       <button type="button" data-act="radio-ptt" data-v="toggle"><i>🔘</i>ضغطة واحدة<br><small>والثانية تنهي الإرسال</small></button>

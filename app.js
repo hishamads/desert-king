@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.48.1';
+const APP_VERSION = '3.49.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1307,6 +1307,7 @@ const Radio = {
     this.poll = false;
     clearInterval(this._hb); clearInterval(this._pl);
     Object.keys(this.pcs).forEach(k => this.drop(k));
+    if (!S.settings.radioOn) { try { Group.cleanup(); } catch (e) {} }
     if (!this.talking && !S.settings.radioOn) this.releaseMic();   // radio switched off: mic closed completely
     if (!S.settings.radioOn) this.bg(false);
   },
@@ -1369,6 +1370,7 @@ const Radio = {
         const now = Date.now(); this.told = this.told || {};
         if (!this.told[d.from] || now - this.told[d.from] > 3600e3) { this.told[d.from] = now; this.hello('here'); }
         this.maybeCall(d.from);
+        try { Group.onHello(d.from); } catch (e) {}
       }
       else if (d.t === 'here') this.maybeCall(d.from);
       else if (d.t === 'offer') this.answer(d);
@@ -1378,6 +1380,7 @@ const Radio = {
       else if (d.t === 'talk') this.floorMsg(d, who, (m.time || 0) * 1000 || Date.now());
       else if (d.t === 'sos') SOSRx.show(d, who.n || d.n);
       else if (d.t === 'sosoff') SOSRx.off(d.from, who.n || d.n);
+      else if (d.t && d.t[0] === 'g' && d.t.length >= 4) { try { Group.onMsg(d); } catch (e) {} }
       this.syncUI();
       return;
     }
@@ -1748,6 +1751,7 @@ const Radio = {
       });
       lk.innerHTML = on ? rows.join('') : ''; lk.hidden = !on || !rows.length;
     }
+    try { Group.render(); } catch (e) {}
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); clearInterval(this._ui); this._ui = setInterval(() => this.syncUI(), 5000); },
@@ -1901,6 +1905,190 @@ const Push = {
  * Kept on this device (last 150); the channel keeps messages ~12 h for those who
  * open the chat later. Voice notes play when you tap them (they don't play by themselves).
  * ========================================================================= */
+/* =====================================================================
+ * 👥 Group on a radio frequency («مجموعة التردد»)
+ * ---------------------------------------------------------------------
+ * Anyone on the channel can create the group and becomes its leader. ONE group per frequency.
+ * The others get an invitation (accept / decline, or «قبول تلقائي»). Members share their
+ * positions (shown on everyone's map) and the leader can send a destination; each member
+ * accepts it (or it opens automatically). Everything rides on the radio channel (Radio.sig).
+ * ===================================================================== */
+const Group = {
+  cur: null,                      // { gid, lid, ln, at, dest, seen } — the group known on this frequency
+  joined: false, members: {}, declined: {}, lastDest: 0, lay: null, _t: null, _lastInfo: 0, _lastPos: 0,
+  COL: ['#e8590c', '#7b1fa2', '#00897b', '#c2185b', '#1565c0', '#827717', '#d84315', '#455a64'],
+  me() { return Radio.me(); },
+  on() { return !!(S.settings.radioOn && Radio.topic()); },
+  fresh() { return !!(this.cur && (this.cur.lid === this.me() || Date.now() - this.cur.seen < 100000)); },
+  isLeader() { return !!(this.cur && this.joined && this.cur.lid === this.me()); },
+  col(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return this.COL[h % this.COL.length]; },
+  send(t, extra, to) {
+    const o = Object.assign({ t, gid: this.cur ? this.cur.gid : undefined, at: Date.now() }, extra || {}); if (to) o.to = to;
+    return Radio.sig(o);
+  },
+  /* ---- creating / joining / leaving ---- */
+  create() {
+    if (!this.on()) { UI.toast('شغّل اللاسلكي واختر التردد أولاً'); return; }
+    if (this.fresh()) { UI.toast('توجد مجموعة على هذا التردد («' + this.cur.ln + '») — لا تُنشأ مجموعة ثانية'); return; }
+    this.cur = { gid: this.me() + '-' + Date.now().toString(36), lid: this.me(), ln: Radio.name(), at: Date.now(), dest: null, seen: Date.now() };
+    this.joined = true; this.members = {}; this.lastDest = 0;
+    this.beat(); this.timers(); this.render();
+    UI.toast('👑 أنشأت المجموعة — أنت الرئيس. المشتركون على التردد سيصلهم طلب انضمام', 5000);
+  },
+  join(auto) {
+    if (!this.cur || this.joined) return;
+    this.joined = true; this.members = {}; delete this.declined[this.cur.gid];
+    this.send('gjoin', { n: Radio.name() }); this.pos(true); this.timers(); this.render();
+    UI.toast(auto ? '👥 انضممت تلقائياً إلى مجموعة «' + this.cur.ln + '»' : '👥 انضممت إلى المجموعة', 3500);
+    if (this.cur.dest && this.cur.dest.id > this.lastDest) this.onDest(this.cur.dest);
+  },
+  decline() { if (this.cur) this.declined[this.cur.gid] = 1; this.ask(null); },
+  leave() {
+    if (!this.joined) return;
+    if (this.isLeader()) { this.end(); return; }
+    this.send('gleave', { n: Radio.name() }); if (this.cur) this.declined[this.cur.gid] = 1;
+    this.joined = false; this.members = {}; this.stopTimers(); this.drawMembers(); this.render(); UI.toast('غادرت المجموعة');
+  },
+  end() {
+    if (!this.isLeader()) return;
+    this.send('gend', { n: Radio.name() }); this.cleanup(); UI.toast('أُنهيت المجموعة');
+  },
+  cleanup() {
+    this.joined = false; this.cur = null; this.members = {}; this.stopTimers(); this.ask(null); this.drawMembers(); this.render();
+  },
+  dissolve(msg) { this.cleanup(); if (msg) UI.toast(msg, 5000); },
+  /* ---- timers ---- */
+  timers() { if (!this._t) this._t = setInterval(() => this.tick(), 4000); },
+  stopTimers() { clearInterval(this._t); this._t = null; },
+  tick() {
+    const now = Date.now();
+    if (!this.joined || !this.on()) { this.stopTimers(); return; }
+    if (this.isLeader()) { if (now - this._lastInfo > 25000) this.beat(); }
+    else if (this.cur && now - this.cur.seen > 120000) { this.dissolve('انقطع رئيس المجموعة — أُغلقت المجموعة'); return; }
+    this.pos(false);
+    Object.keys(this.members).forEach(k => { if (now - this.members[k].t > 300000) delete this.members[k]; });
+    this.drawMembers(); this.render();
+  },
+  beat() {
+    if (!this.isLeader()) return; this._lastInfo = Date.now(); this.cur.seen = Date.now();
+    this.send('ginfo', { lid: this.cur.lid, ln: this.cur.ln, cat: this.cur.at, dest: this.cur.dest });
+  },
+  /** my position to the group: every 10 s while moving, every 45 s standing */
+  pos(force) {
+    const p = S.pos, now = Date.now(); if (!p || !this.joined) return;
+    const moving = (p.speed || 0) * 3.6 > 4;
+    if (!force && now - this._lastPos < (moving ? 9000 : 44000)) return;
+    this._lastPos = now;
+    this.send('gpos', { n: Radio.name(), lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), v: Math.round((p.speed || 0) * 3.6), hd: S.heading != null ? Math.round(S.heading) : null });
+  },
+  /* ---- receiving ---- */
+  before(a, b) { return a.at < b.at || (a.at === b.at && a.lid < b.lid); },
+  onHello(id) { if (this.isLeader()) this.send('ginfo', { lid: this.cur.lid, ln: this.cur.ln, cat: this.cur.at, dest: this.cur.dest }, id); },
+  onMsg(d) {
+    if (Math.abs(Date.now() - (d.at || 0)) > 150000) return;          // an old replay from the channel history
+    const c = this.cur;
+    if (d.t === 'ginfo') return this.onInfo(d);
+    if (!c || d.gid !== c.gid) return;
+    if (d.t === 'gjoin') { if (this.joined) { this.members[d.from] = Object.assign(this.members[d.from] || {}, { n: d.n, t: Date.now() }); if (this.isLeader()) this.send('ginfo', { lid: c.lid, ln: c.ln, cat: c.at, dest: c.dest }, d.from); this.render(); } }
+    else if (d.t === 'gpos') { if (this.joined) { this.members[d.from] = { n: d.n, lat: d.lat, lon: d.lon, v: d.v, hd: d.hd, t: Date.now() }; this.drawMembers(); this.render(); } }
+    else if (d.t === 'gleave') { delete this.members[d.from]; this.drawMembers(); this.render(); }
+    else if (d.t === 'gend') { if (d.from === c.lid) this.dissolve('أنهى «' + (d.n || c.ln) + '» المجموعة'); }
+    else if (d.t === 'gdest') { if (this.joined && d.from === c.lid && d.dest) { c.dest = d.dest; this.onDest(d.dest); } }
+  },
+  onInfo(d) {
+    const info = { gid: d.gid, lid: d.from, ln: d.ln || d.n || '؟', at: d.cat || d.at, dest: d.dest || null, seen: Date.now() };
+    const c = this.cur;
+    if (c && c.gid !== info.gid) {                                    // another group claims this frequency: the older one stays
+      if (this.before(info, c) || !this.fresh()) {
+        const wasMine = this.joined;
+        this.cleanup(); this.cur = info;
+        if (wasMine) UI.toast('سبقتك مجموعة «' + info.ln + '» على هذا التردد', 5000);
+        this.offer();
+      }
+      return;
+    }
+    const first = !c; this.cur = Object.assign(c || {}, info);
+    if (first) this.offer(); else if (!this.joined && !this.declined[info.gid]) this.render();
+    else if (this.joined && info.dest && info.dest.id > this.lastDest && !this.isLeader()) this.onDest(info.dest);
+    this.render();
+  },
+  offer() {
+    const c = this.cur; if (!c || this.joined || this.declined[c.gid] || c.lid === this.me()) { this.render(); return; }
+    if (S.settings.groupAuto) { this.join(true); return; }
+    this.ask('👥 مجموعة على التردد', 'أنشأ «' + c.ln + '» مجموعة. تريد الانضمام ومشاركة موقعك مع أعضائها؟', 'انضم', 'رفض', () => this.join(false), () => this.decline());
+    this.render();
+  },
+  /* ---- destination ---- */
+  sendDest(p) {
+    if (!this.isLeader()) { UI.toast('الرئيس فقط يحدد وجهة المجموعة'); return; }
+    const dest = { id: Date.now(), name: String(p.name || 'وجهة').slice(0, 60), lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) };
+    this.cur.dest = dest; this.lastDest = dest.id;
+    this.send('gdest', { dest }); this.beat(); this.render();
+    UI.toast('📍 أُرسلت الوجهة «' + dest.name + '» إلى المجموعة', 4000);
+  },
+  onDest(dest) {
+    if (!dest || dest.id <= this.lastDest || this.isLeader()) return;
+    this.lastDest = dest.id;
+    if (S.settings.groupAuto) { UI.toast('📍 وجهة المجموعة: ' + dest.name, 3500); this.go(dest); return; }
+    this.ask('📍 وجهة المجموعة', 'حدد الرئيس «' + (this.cur ? this.cur.ln : '') + '» الوجهة: ' + dest.name, '🚗 توجّه', 'لاحقاً', () => this.go(dest), null);
+    try { Radio.sndIn(); } catch (e) {}
+  },
+  go(dest) { Chat.go({ lat: dest.lat, lon: dest.lon, name: dest.name }); },
+  /* ---- the question card ---- */
+  ask(title, sub, yes, no, onYes, onNo) {
+    let el = $('#grp-ask');
+    if (!title) { if (el) el.hidden = true; this._yes = this._no = null; return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'grp-ask'; el.className = 'grp-ask'; el.setAttribute('role', 'alertdialog');
+      el.innerHTML = '<b></b><p></p><div><button type="button" class="btn btn-primary" data-act="grp-yes"></button><button type="button" class="btn" data-act="grp-no"></button></div>';
+      (document.getElementById('stage') || document.body).appendChild(el);
+    }
+    el.querySelector('b').textContent = title; el.querySelector('p').textContent = sub;
+    el.querySelectorAll('button')[0].textContent = yes; el.querySelectorAll('button')[1].textContent = no;
+    this._yes = onYes; this._no = onNo; el.hidden = false;
+  },
+  yes() { const f = this._yes; this.ask(null); if (f) f(); },
+  no() { const f = this._no; this.ask(null); if (f) f(); },
+  /* ---- map + panel ---- */
+  drawMembers() {
+    const m = MapView.map; if (!m) return;
+    this.lay = this.lay || L.layerGroup().addTo(m); this.lay.clearLayers();
+    if (!this.joined || !this.cur) return;
+    const now = Date.now();
+    Object.keys(this.members).forEach(id => {
+      const p = this.members[id]; if (p.lat == null || id === this.me()) return;
+      const stale = now - p.t > 60000, lead = id === this.cur.lid, c = this.col(id);
+      const html = `<div class="gm${stale ? ' stale' : ''}" style="--c:${c}"><i>${lead ? '👑' : escapeHtml((p.n || '؟').trim().charAt(0))}</i><span>${escapeHtml(p.n || '؟')}${p.v ? ' · ' + p.v : ''}</span></div>`;
+      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'grp-mk', html, iconSize: [0, 0] }), zIndexOffset: 700 })
+        .on('click', () => Place.openNamed({ lat: p.lat, lon: p.lon, name: (lead ? '👑 ' : '👥 ') + (p.n || ''), icon: '👥', label: 'آخر تحديث ' + Share.ago(p.t) })).addTo(this.lay);
+    });
+  },
+  render() {
+    document.body.classList.toggle('grp-lead', this.isLeader());
+    const box = $('#grp-box'); if (!box) return;
+    const on = this.on(), c = this.cur;
+    let h = '';
+    if (!on) h = '<p class="hint">شغّل اللاسلكي واختر التردد لاستخدام المجموعة.</p>';
+    else if (!c || !this.fresh()) h = '<button type="button" class="btn btn-primary btn-block" data-act="grp-create">👑 إنشاء مجموعة (أكون الرئيس)</button><p class="hint">مجموعة واحدة فقط لكل تردد. المشتركون على التردد يصلهم طلب انضمام.</p>';
+    else {
+      const lead = c.lid === this.me();
+      h = `<div class="grp-st"><b>👥 ${escapeHtml(c.ln)}</b> <small>${lead ? '(أنت الرئيس)' : this.joined ? '(عضو)' : '(لم تنضم)'}</small></div>`;
+      if (c.dest) h += `<div class="grp-dest">📍 الوجهة: <b>${escapeHtml(c.dest.name)}</b>${!lead && this.joined ? ' <button type="button" class="btn btn-small" data-act="grp-godest">توجّه</button>' : ''}</div>`;
+      if (this.joined) {
+        const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me()).map(k => {
+          const p = this.members[k], d = p.lat != null && S.pos ? fmtDist(haversine(S.pos.lat, S.pos.lon, p.lat, p.lon)) : '';
+          return `<div class="rf-link"><b style="color:${this.col(k)}">${k === c.lid ? '👑 ' : ''}${escapeHtml(p.n || '؟')}</b><span>${now - p.t > 60000 ? '⏸ ' + Share.ago(p.t) : (p.v ? p.v + ' كم/س · ' : '') + d}</span></div>`;
+        });
+        h += rows.length ? rows.join('') : '<p class="hint">بانتظار انضمام الآخرين…</p>';
+        if (lead) h += `<button type="button" class="btn btn-block" data-act="grp-senddest"${S.target && S.target.dest ? '' : ' disabled'}>📍 إرسال وجهة توجيهي الحالية للمجموعة</button><p class="hint">أو اضغط أي مكان على الخريطة ← «👥 وجهة للمجموعة».</p><button type="button" class="btn btn-block" data-act="grp-end">إنهاء المجموعة</button>`;
+        else h += '<button type="button" class="btn btn-block" data-act="grp-leave">مغادرة المجموعة</button>';
+      } else h += '<button type="button" class="btn btn-primary btn-block" data-act="grp-join">انضم إلى المجموعة</button>';
+    }
+    h += `<label class="switch-row"><span>قبول الدعوة والوجهة تلقائياً</span><input type="checkbox" id="grp-auto"${S.settings.groupAuto ? ' checked' : ''}></label>`;
+    if (box._h !== h) { box._h = h; box.innerHTML = h; const t = $('#grp-auto'); if (t) t.addEventListener('change', e => { S.settings.groupAuto = e.target.checked; saveSettings(); if (e.target.checked && this.cur && !this.joined && !this.declined[this.cur.gid] && this.cur.lid !== this.me()) this.join(true); }); }
+  }
+};
+
 const Chat = {
   key() { return 'chat:' + Radio.topic(); },
   list() { try { return JSON.parse(localStorage.getItem(this.key()) || '[]'); } catch (e) { return []; } },
@@ -9797,6 +9985,11 @@ const Actions = {
   'quick-pick'(el) { Quick.pick(el.dataset.k); },
   'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
+  'grp-create'() { Group.create(); }, 'grp-join'() { Group.join(false); }, 'grp-leave'() { Group.leave(); }, 'grp-end'() { if (confirm('إنهاء المجموعة للجميع؟')) Group.end(); },
+  'grp-yes'() { Group.yes(); }, 'grp-no'() { Group.no(); },
+  'grp-senddest'() { const d = S.target && S.target.dest; if (d) Group.sendDest(d); },
+  'grp-godest'() { if (Group.cur && Group.cur.dest) { UI.closeSheet(); Group.go(Group.cur.dest); } },
+  'pl-gdest'() { const i = Place.info(); UI.closeSheet(); Group.sendDest({ name: i.name || 'وجهة', lat: i.lat, lon: i.lon }); },
   'radio-mictest'() { Radio.micTest(); },
   'radio-ptt'(el) { S.settings.radioPtt = el.dataset.v; saveSettings(); Radio.syncUI(); UI.toast(el.dataset.v === 'toggle' ? 'ضغطة واحدة تبدأ الإرسال، والثانية تنهيه' : 'الإرسال ما دام إصبعك على الزر', 2500); },
   'sos-sms'() { SOS.sms(); },
