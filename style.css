@@ -1348,6 +1348,6 @@ html.night .grp-dest { background: #18335c; }
 .gm i { font-style: normal; width: 32px; height: 32px; line-height: 28px; text-align: center; border-radius: 50%; background: var(--c); color: #fff; border: 3px solid #fff; font-weight: 800; font-size: 15px; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
 .gm span { margin-top: 2px; padding: 1px 6px; border-radius: 8px; background: rgba(255,255,255,.92); color: #222; font-size: 11px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 .gm.stale { opacity: .5; }
-.grp-ask { position: absolute; z-index: 1200; top: calc(var(--sat) + 70px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); padding: 14px 16px; border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 8px 28px rgba(0,0,0,.4); border: 2px solid var(--blue); direction: rtl; }
+.grp-ask { position: fixed; z-index: 4000; top: calc(var(--sat) + 70px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); padding: 14px 16px; border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 8px 28px rgba(0,0,0,.4); border: 2px solid var(--blue); direction: rtl; }
 .grp-ask[hidden] { display: none; } .grp-ask b { font-size: 17px; } .grp-ask p { margin: 6px 0 10px; }
 .grp-ask div { display: flex; gap: 8px; } .grp-ask .btn { flex: 1; min-height: 48px; }
