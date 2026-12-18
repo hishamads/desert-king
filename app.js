@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.5';
+const APP_VERSION = '3.46.6';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -765,13 +765,25 @@ const Overlays = {
             const x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
             return (grid[y0 * 256 + x0] * (1 - tx) + grid[y0 * 256 + x1] * tx) * (1 - ty) + (grid[y1 * 256 + x0] * (1 - tx) + grid[y1 * 256 + x1] * tx) * ty;
           };
-          try { Overlays.drawContours(cv, el, c.z); Overlays.cOk++; } catch (e) { Overlays.cErr++; }
+          try {
+            let lo = 1e9, hi = -1e9; for (let i = 0; i < 65536; i += 97) { const v = grid[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+            const s = Overlays.cStat || (Overlays.cStat = { lo: 1e9, hi: -1e9 }); s.lo = Math.min(s.lo, lo); s.hi = Math.max(s.hi, hi);
+            Overlays.drawContours(cv, el, c.z); Overlays.cOk++; Overlays.cStatShow();
+          } catch (e) { Overlays.cErr++; Overlays.cStatShow(); }
           done(null, cv);
         })();
         return cv;
       }
     });
     return new CL({ pane: 'contour', minZoom: 6, maxNativeZoom: 14, maxZoom: 20, tileSize: 256, attribution: 'Elevation © Mapzen / AWS Terrain Tiles (SRTM)' });
+  },
+  cStatShow() {
+    clearTimeout(this._cst); this._cst = setTimeout(() => {
+      const e = $('#lo-stat'); if (!e) return; const s = this.cStat;
+      const cs = Object.assign({ iv: 0 }, S.settings.contourCfg || {});
+      e.textContent = `مربعات محمّلة: ${this.cOk || 0} · أخطاء: ${this.cErr || 0}` + (s && s.hi > -1e8 ? ` · الارتفاع في المنطقة ${Math.round(s.lo)}–${Math.round(s.hi)} م` + (s.hi - s.lo < 15 ? ' — منطقة شبه مستوية: اختر فاصل 2 أو 5 م' : '') : '');
+      this.cStat = null;
+    }, 400);
   },
   drawContours(cv, el, z) {
     const W = 256, step = 2, n = W / step, DPR = 2;              // drawn at 2× so lines stay sharp on phones
@@ -3277,6 +3289,9 @@ const Recorder = {
     const dt = (p.t - last[3]) / 1000;
     if (dt <= 0) return;
     if (d / dt > 70) return;                                  // GPS spike
+    if (dt > 60 && d > 200) {                                 // long gap (stopped, tunnel, app asleep…): never draw a straight line across it
+      seg.length && r.segments.push([]); this.addPoint(p); return;
+    }
 
     const noise = p.acc * 0.5;
     const byDist = d >= S.settings.minDist && d >= noise;
