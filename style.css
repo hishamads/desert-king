@@ -1297,3 +1297,9 @@ html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
 .hint { font-size: 13px; }
 .layer-card { font-size: 14px; }
 @media (min-width: 900px) { body.sheet-open .toast { top: auto; bottom: calc(var(--sab) + 90px); left: 32%; max-width: 40vw; } }
+
+/* v3.46.4 — one row of combinable layer cards */
+#layer-grid { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#layer-grid .layer-card { position: relative; font-size: 13px; }
+#layer-grid .lc-img { width: 56px; height: 56px; }
+#layer-grid .layer-card.sel::after { content: "✓"; position: absolute; top: -4px; inset-inline-end: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 13px; line-height: 20px; text-align: center; }

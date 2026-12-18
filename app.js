@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.3';
+const APP_VERSION = '3.46.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -797,14 +797,14 @@ const Overlays = {
         const idx = Math.round(v / iv) % 5 === 0, tgt = idx ? major : minor;
         tgt.push([pts[0][0] * step, pts[0][1] * step, pts[1][0] * step, pts[1][1] * step]);
         if (pts.length === 4) tgt.push([pts[2][0] * step, pts[2][1] * step, pts[3][0] * step, pts[3][1] * step]);
-        if (idx && ++cnt % 120 === 0) labels.push([pts[0][0] * step, pts[0][1] * step, Math.round(v)]);
+        if (idx && ++cnt % 70 === 0) labels.push([pts[0][0] * step, pts[0][1] * step, Math.round(v)]);
       }
     }
     const stroke = (list, color, w) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); for (const q of list) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); } ctx.stroke(); };
-    stroke(minor, 'rgba(0,0,0,.55)', 2.4); stroke(major, 'rgba(0,0,0,.65)', 3.4);
-    stroke(minor, '#ffe08a', 1.1);          // minor: light amber
-    stroke(major, '#ffb703', 2);            // every 5th: strong orange-yellow
-    ctx.font = '700 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    stroke(minor, 'rgba(0,0,0,.7)', 3.4); stroke(major, 'rgba(0,0,0,.8)', 5);
+    stroke(minor, '#ffe08a', 1.8);          // minor: light amber
+    stroke(major, '#ffb703', 3);            // every 5th: strong orange-yellow
+    ctx.font = '800 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const [x, y, v] of labels) {
       if (x < 16 || x > W - 16 || y < 9 || y > W - 9) continue;
       ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(v, x, y);
@@ -852,8 +852,8 @@ const Overlays = {
   },
   syncUI() {
     $$('#ov-grid .ov-btn').forEach(b => b.classList.toggle('on', this.on(b.dataset.k)));
-    $$('#over-grid [data-k]').forEach(b => b.classList.toggle('sel', this.on(b.dataset.k)));
-    const k = this.last && this.on(this.last) ? this.last : (S.settings.overlays || [])[0];
+    try { syncStackUI(); } catch (e) {}
+    const k = this.last && this.on(this.last) && this.last !== 'contour' ? this.last : (S.settings.overlays || []).filter(x => x !== 'contour')[0];
     const row = $('#ov-op-row'); if (!row) return;
     row.hidden = !k;
     if (k) { const v = +((S.settings.ovOpacity || {})[k]) || this.DEF[k].op; $('#ov-op').value = v; $('#ov-op').dataset.k = k; }
@@ -5555,8 +5555,9 @@ const MapView = {
     this.fb = this.makeLayer(key === 'sat' ? 'topo' : 'sat', { cacheOnly: true, zIndex: 3 });
     this.base = this.makeLayer(key, { zIndex: 4 });
     // custom stack: chosen layers above the base, bottom → top = terrain, streets
-    const st = S.settings.stackOver || [], op = S.settings.stackOp || 0.55;
-    ['topo', 'osm'].forEach((k, i) => { if (st.includes(k) && k !== key) { const l = this.makeLayer(k, { zIndex: 5 + i }); l.setOpacity(op); this.over.push(l); } });
+    const st = S.settings.stackOver || [], ops = S.settings.stackOps || {};
+    this.overMap = {};
+    ['topo', 'osm'].forEach((k, i) => { if (st.includes(k) && k !== key) { const l = this.makeLayer(k, { zIndex: 5 + i }); l.setOpacity(ops[k] || 0.55); this.over.push(l); this.overMap[k] = l; } });
     S.settings.layer = key;
     saveSettings();
     updateLayerCards();
@@ -9067,15 +9068,20 @@ function setView(mode, auto = false) {
 
 /** Highlight the active map type in the layers sheet. */
 function syncStackUI() {
-  const st = S.settings.stackOver || [];
-  $$('#over-grid [data-layer]').forEach(b => b.classList.toggle('sel', st.includes(b.dataset.layer) && b.dataset.layer !== S.settings.layer));
-  $('#stack-op').disabled = !st.length; $('#stack-op-row').style.opacity = st.length ? 1 : .5; $('#stack-op').value = S.settings.stackOp || 0.55;
+  const vec = S.settings.layer === 'vec', st = vec ? [] : [S.settings.layer, ...(S.settings.stackOver || [])];
+  $$('#layer-grid [data-layer]').forEach(b => b.classList.toggle('sel', b.dataset.layer === 'vec' ? vec : st.includes(b.dataset.layer)));
+  $$('#layer-grid [data-k]').forEach(b => b.classList.toggle('sel', Overlays.on(b.dataset.k)));
+  // one opacity slider: for the combinable layer touched last (terrain / streets above the base, or contour)
+  const cands = [...st.slice(1), ...(Overlays.on('contour') ? ['contour'] : [])];
+  let k = UI.opTarget; if (!cands.includes(k)) k = cands[cands.length - 1] || null; UI.opTarget = k;
+  const names = { topo: 'التضاريس', osm: 'الشوارع', contour: 'الكنتور' };
+  $('#stack-op').disabled = !k; $('#stack-op-row').style.opacity = k ? 1 : .5;
+  $('#stack-op-lbl').textContent = 'شفافية ' + (k ? names[k] : 'الطبقة العلوية');
+  if (k) $('#stack-op').value = k === 'contour' ? (+((S.settings.ovOpacity || {}).contour) || Overlays.DEF.contour.op) : ((S.settings.stackOps || {})[k] || 0.55);
 }
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
   try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
-  $$('.layer-grid:not(#over-grid) .layer-card').forEach(c => c.classList.toggle('sel',
-    S.view === 'radar' ? c.dataset.layer === 'radar' : c.dataset.layer === S.settings.layer));
 }
 
 /** Bottom bar: which tab looks active. */
@@ -9716,7 +9722,7 @@ const Actions = {
   'guide-stop'() { Guide.stop(); },
   'arrive-end'() { Arrive.hide(); Guide.stop(); },
   'arrive-keep'() { Arrive.hide(); Arrive.kept = true; },
-  'ov-toggle'(el) { Overlays.toggle(el.dataset.k); },
+  'ov-toggle'(el) { if (el.dataset.k === 'contour') UI.opTarget = 'contour'; Overlays.toggle(el.dataset.k); },
   'rain-forecast'() { Overlays.forecast(); },
   'pl-wx'() { const i = Place.info(); UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box', { lat: i.lat, lon: i.lon, name: i.name }); },
   'wx-open'() { UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box'); },
@@ -9851,12 +9857,16 @@ const Actions = {
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
   'open-layers'() { updateLayerCards(); syncSettingsForm(); Overlays.syncUI(); UI.openSheet('sheet-layers'); },
-  'stack-toggle'(el) {
-    const k = el.dataset.layer, st = new Set(S.settings.stackOver || []);
-    st.has(k) ? st.delete(k) : st.add(k);
-    S.settings.stackOver = [...st]; saveSettings();
-    if (MapView.map && S.settings.layer !== 'vec') MapView.setLayer(S.settings.layer, true);
-    syncStackUI();
+  'layer-multi'(el) {
+    const k = el.dataset.layer, order = ['sat', 'topo', 'osm'];
+    if (!MapView.map) { UI.toast('مكتبة الخرائط غير محمّلة — افتح التطبيق مرة مع الإنترنت'); return; }
+    let sel = S.settings.layer === 'vec' ? [] : [S.settings.layer, ...(S.settings.stackOver || [])].filter(x => order.includes(x));
+    sel = sel.includes(k) ? sel.filter(x => x !== k) : [...sel, k];
+    if (!sel.length) { UI.toast('اختر طبقة واحدة على الأقل'); return; }
+    sel.sort((p, q) => order.indexOf(p) - order.indexOf(q));
+    S.settings.stackOver = sel.slice(1);
+    UI.opTarget = sel.includes(k) && k !== sel[0] ? k : UI.opTarget;
+    MapView.setLayer(sel[0], true); setView('map'); syncStackUI();
   },
   'layer-set'(el) {
     const k = el.dataset.layer;
@@ -10012,7 +10022,11 @@ function bindUI() {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });
   $('#set-btnside').addEventListener('change', e => { S.settings.btnSide = e.target.value; saveSettings(); Fabs.apply(); });
-  $('#stack-op').addEventListener('input', e => { S.settings.stackOp = +e.target.value; (MapView.over || []).forEach(l => l.setOpacity(S.settings.stackOp)); });
+  $('#stack-op').addEventListener('input', e => {
+    const k = UI.opTarget, v = +e.target.value; if (!k) return;
+    if (k === 'contour') Overlays.setOpacity('contour', v);
+    else { S.settings.stackOps = Object.assign({}, S.settings.stackOps, { [k]: v }); if (MapView.overMap && MapView.overMap[k]) MapView.overMap[k].setOpacity(v); }
+  });
   $('#stack-op').addEventListener('change', () => saveSettings());
   $('#set-fabz').addEventListener('change', e => { S.settings.fabZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-fontz').addEventListener('change', e => { S.settings.fontZ = +e.target.value; saveSettings(); Fabs.apply(); });

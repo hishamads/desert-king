@@ -209,23 +209,18 @@
   <!-- Layers (map type, radar, heading-up, legend) -->
   <section class="sheet" id="sheet-layers" aria-label="طبقات الخريطة">
     <div class="sheet-head"><h2>نوع الخريطة</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <div class="layer-grid">
-      <button class="layer-card" data-act="layer-set" data-layer="sat"><span class="lc-img lc-sat"></span>قمر صناعي</button>
-      <button class="layer-card" data-act="layer-set" data-layer="topo"><span class="lc-img lc-topo"></span>تضاريس</button>
-      <button class="layer-card" data-act="layer-set" data-layer="osm"><span class="lc-img lc-osm"></span>شوارع</button>
+    <h3 class="sub-h">اختر الطبقات <small class="muted">(يمكن الجمع بينها — الأسفل قمر صناعي ثم تضاريس ثم شوارع، والكنتور في الأعلى)</small></h3>
+    <div class="layer-grid" id="layer-grid">
+      <button type="button" class="layer-card" data-act="layer-multi" data-layer="sat"><span class="lc-img lc-sat"></span>قمر صناعي</button>
+      <button type="button" class="layer-card" data-act="layer-multi" data-layer="topo"><span class="lc-img lc-topo"></span>تضاريس</button>
+      <button type="button" class="layer-card" data-act="layer-multi" data-layer="osm"><span class="lc-img lc-osm"></span>شوارع</button>
+      <button type="button" class="layer-card" data-act="ov-toggle" data-k="contour"><span class="lc-img lc-contour"></span>كنتور</button>
       <button class="layer-card" data-act="layer-set" data-layer="vec"><span class="lc-img lc-vec"></span>رسومية</button>
     </div>
-    <h3 class="sub-h">فوق الخريطة <small class="muted">(يمكن الجمع بينها)</small></h3>
-    <div class="layer-grid" id="over-grid">
-      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="topo"><span class="lc-img lc-topo"></span>+ تضاريس</button>
-      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="osm"><span class="lc-img lc-osm"></span>+ شوارع</button>
-      <button type="button" class="layer-card" data-act="ov-toggle" data-k="contour"><span class="lc-img lc-contour"></span>+ كنتور</button>
-    </div>
-    <label class="fld" id="stack-op-row">شفافية التضاريس والشوارع
+    <label class="fld" id="stack-op-row"><span id="stack-op-lbl">شفافية الطبقة</span>
       <input type="range" id="stack-op" min="0.2" max="1" step="0.05">
     </label>
-    <p class="hint">الترتيب من الأسفل: القاعدة ← تضاريس ← شوارع ← طبقات الذكاء المكاني ← الكنتور دائماً في الأعلى. إن غابت صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها.</p>
-    <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
+        <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
     <div class="ov-grid" id="ov-grid">
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="spring"><i>🌱</i><b>كشف الربيع</b><small>الخضرة من الأقمار الصناعية</small></button>
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="water"><i>💧</i><b>كشف المياه</b><small>الغدران والرطوبة</small></button>
