@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.49.0';
+const APP_VERSION = '3.49.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1934,6 +1934,7 @@ const Group = {
     this.joined = true; this.members = {}; this.lastDest = 0;
     this.beat(); this.timers(); this.render();
     UI.toast('👑 أنشأت المجموعة — أنت الرئيس. المشتركون على التردد سيصلهم طلب انضمام', 5000);
+    if (S.target && S.target.dest) this.autoDest(S.target.dest);
   },
   join(auto) {
     if (!this.cur || this.joined) return;
@@ -2025,6 +2026,13 @@ const Group = {
     this.cur.dest = dest; this.lastDest = dest.id;
     this.send('gdest', { dest }); this.beat(); this.render();
     UI.toast('📍 أُرسلت الوجهة «' + dest.name + '» إلى المجموعة', 4000);
+  },
+  /** The leader starts guidance to a place (or changes it on the way): send it to the group, once per place. */
+  autoDest(to) {
+    if (!this.isLeader() || !to || to.lat == null || to.lon == null) return;
+    const d = this.cur.dest;
+    if (d && haversine(d.lat, d.lon, +to.lat, +to.lon) < 50) return;
+    this.sendDest({ name: to.name || 'وجهة', lat: to.lat, lon: to.lon });
   },
   onDest(dest) {
     if (!dest || dest.id <= this.lastDest || this.isLeader()) return;
@@ -3699,6 +3707,7 @@ const Guide = {
     Store.kvSet('activePlan', plan).catch(() => {});
     if (S.settings.speedLimit) setTimeout(() => SpeedLimit.prefetchRoute(plan.pts), 1500);
     this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to, segT: plan.segT, stops: plan.stops || [] }, silent);
+    try { Group.autoDest(plan.to); } catch (e) {}      // the group leader's destination goes to the group by itself
   },
 
   /** Common set-up for any polyline target. */
