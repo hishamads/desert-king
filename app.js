@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.1';
+const APP_VERSION = '3.46.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -833,7 +833,7 @@ const Overlays = {
           const ly = await this.make(k); if (!this.on(k)) continue;
           ly.setOpacity(+((S.settings.ovOpacity || {})[k]) || this.DEF[k].op);
           ly.addTo(m); this.layers[k] = ly;
-          if (k === 'rain') UI.toast('🌧️ الأمطار: الرادار (حيث تتوفر تغطية) + توقعات الساعات الست القادمة بالأزرق', 4000);
+          if (k === 'rain') UI.toast('🌧️ الأمطار: صور الأمطار (حيث تتوفر تغطية) + توقعات الساعات الست القادمة بالأزرق', 4000);
         } catch (e) { if (k !== 'rain') UI.toast('تعذّر تحميل الطبقة — تحقق من الإنترنت'); else this.layers.rain = L.layerGroup().addTo(m); }
       } else if (!want && have) { m.removeLayer(have); delete this.layers[k]; }
     }
@@ -2050,7 +2050,7 @@ const Quick = {
     radio:  { ic: '📻', t: 'اللاسلكي', act: () => Radio.open(), on: () => !!S.settings.radioOn },
     spring: { ic: '🌱', t: 'كشف الربيع', act: () => Overlays.toggle('spring'), on: () => Overlays.on('spring') },
     water:  { ic: '💧', t: 'كشف المياه', act: () => Overlays.toggle('water'), on: () => Overlays.on('water') },
-    rain:   { ic: '🌧️', t: 'رادار الأمطار', act: () => Overlays.toggle('rain'), on: () => Overlays.on('rain') },
+    rain:   { ic: '🌧️', t: 'الأمطار', act: () => Overlays.toggle('rain'), on: () => Overlays.on('rain') },
     shade:  { ic: '⛰️', t: 'تظليل التضاريس', act: () => Overlays.toggle('shade'), on: () => Overlays.on('shade') },
     contour:{ ic: '〰️', t: 'الخطوط الكنتورية', act: () => Overlays.toggle('contour'), on: () => Overlays.on('contour') },
     fc:     { ic: '🌦️', t: 'الطقس', act: () => { UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box'); } }
@@ -2692,7 +2692,7 @@ function fmtDurShort(ms) {
   return m >= 60 ? `${Math.floor(m / 60)} ${X('س', 'h')} ${m % 60} ${X('د', 'min')}` : `${m} ${X('د', 'min')}`;
 }
 
-const MODE_BADGE_TEXT = 'رادار — بدون خرائط';
+const MODE_BADGE_TEXT = 'بدون خرائط';
 
 function fmtDate(ts) {
   const d = new Date(ts);
@@ -3098,7 +3098,7 @@ const GPS = {
   onErr(e) {
     if (e.code === 1) {
       this.setStatus('denied');
-      UI.toast('تم رفض إذن الموقع. في الآيفون: الإعدادات ← الخصوصية ← خدمات الموقع ← Safari ← "أثناء الاستخدام" + "الموقع الدقيق"', 9000);
+      UI.toast('إذن الموقع مرفوض — فعّله: الإعدادات ← الخصوصية ← خدمات الموقع ← Safari', 9000);
     } else if (e.code === 2) {
       this.setStatus('poor');
       UI.toast('تعذّر تحديد الموقع — تأكد من رؤية السماء');
@@ -10336,7 +10336,7 @@ async function boot() {
   bindUI();
   syncSettingsForm(); Fabs.init();
   setView(mapOk ? 'map' : 'radar', !mapOk);
-  if (!mapOk) UI.toast('وضع الرادار: مكتبة الخرائط غير متوفرة دون اتصال (افتح التطبيق مرة مع الإنترنت)', 5000);
+  if (!mapOk) UI.toast('بدون خرائط: مكتبة الخرائط غير متوفرة دون اتصال (افتح التطبيق مرة مع الإنترنت)', 5000);
   MapView.renderAll();
   Recorder.refreshUI();
   setFollow(true);

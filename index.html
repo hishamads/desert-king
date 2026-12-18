@@ -62,7 +62,7 @@
   <main id="stage">
     <div id="map" aria-label="الخريطة"></div>
     <div id="car3d" aria-hidden="true"></div>
-    <canvas id="radar" aria-label="رادار الإحداثيات"></canvas>
+    <canvas id="radar" aria-label="شبكة الإحداثيات"></canvas>
 
     <!-- 1. Top: search pill (= «إلى أين؟») + quick chips -->
     <div class="topbar" id="topbar">
@@ -88,7 +88,7 @@
       </div>
       <div class="badges">
         <span id="net-badge" class="mini-badge red" hidden>بدون إنترنت</span>
-        <span id="mode-badge" class="mini-badge" hidden>رادار</span>
+        <span id="mode-badge" class="mini-badge" hidden>بدون خرائط</span>
       </div>
     </div>
 
@@ -229,7 +229,7 @@
     <div class="ov-grid" id="ov-grid">
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="spring"><i>🌱</i><b>كشف الربيع</b><small>الخضرة من الأقمار الصناعية</small></button>
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="water"><i>💧</i><b>كشف المياه</b><small>الغدران والرطوبة</small></button>
-      <button type="button" class="ov-btn" data-act="ov-toggle" data-k="rain"><i>🌧️</i><b>الأمطار</b><small>الرادار + توقعات 6 ساعات</small></button>
+      <button type="button" class="ov-btn" data-act="ov-toggle" data-k="rain"><i>🌧️</i><b>الأمطار</b><small>صور الأمطار + توقعات 6 ساعات</small></button>
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="shade"><i>⛰️</i><b>تظليل التضاريس</b><small>الجبال والأودية</small></button>
     </div>
     <label class="fld" id="ov-op-row" hidden>شفافية الطبقة
@@ -249,7 +249,7 @@
       <button type="button" data-act="me-style" data-st="walk">🚶<span>مشي</span></button>
     </div>
     <div class="car-colors" id="car-colors"><button type="button" data-act="car-color" data-c="blue" style="background:#1f63c9" aria-label="أزرق"></button><button type="button" data-act="car-color" data-c="red" style="background:#d8322a" aria-label="أحمر"></button><button type="button" data-act="car-color" data-c="white" style="background:#ffffff" aria-label="أبيض"></button><button type="button" data-act="car-color" data-c="black" style="background:#2a2e34" aria-label="أسود"></button><button type="button" data-act="car-color" data-c="silver" style="background:#b4bcc6" aria-label="فضي"></button><button type="button" data-act="car-color" data-c="green" style="background:#20a35a" aria-label="أخضر"></button><button type="button" data-act="car-color" data-c="yellow" style="background:#f0b400" aria-label="أصفر"></button><button type="button" data-act="car-color" data-c="orange" style="background:#e8590c" aria-label="برتقالي"></button></div>
-    <label class="switch-row"><span>🧭 اتجاه الحركة للأعلى (الخريطة والرادار)</span><input type="checkbox" id="set-headingup"></label>
+    <label class="switch-row"><span>🧭 اتجاه الحركة للأعلى (الخريطة)</span><input type="checkbox" id="set-headingup"></label>
     <p class="hint">العرض الليلي و3D والتكبير حسب السرعة: من ⚙️ الإعدادات ← «العرض والقيادة». الأماكن على الخريطة: ⚙️ الإعدادات ← «الأماكن على الخريطة».</p>
     <h3 class="sub-h">دليل الخطوط</h3>
     <div id="legend" class="legend-list">
@@ -614,7 +614,7 @@
       <label class="fld">هامش التنبيه فوق السرعة المسموحة
         <select id="set-speedmargin"><option value="0">بدون هامش</option><option value="5">+5 كم/س</option><option value="10">+10 كم/س</option></select>
       </label>
-      <label class="switch-row"><span>📻 زر اللاسلكي على يسار الخريطة <small class="muted">(يظهر عند تشغيل اللاسلكي)</small></span><input type="checkbox" id="set-radiofab"></label>
+      <label class="switch-row"><span>📻 زر اللاسلكي بجانب أزرار الخريطة <small class="muted">(يظهر عند تشغيل اللاسلكي)</small></span><input type="checkbox" id="set-radiofab"></label>
     </div>
 
     <p class="set-sec">عام</p>
@@ -629,7 +629,7 @@
         <select id="set-btnside"><option value="l">يسار الشاشة</option><option value="r">يمين الشاشة</option></select>
       </label>
       <label class="switch-row">
-        <span>إخفاء الأزرار أثناء السير <small class="muted">(تعود بلمسة)</small></span>
+        <span>إخفاء أزرار الخريطة أثناء القيادة <small class="muted">— تظهر بلمسة الشاشة</small></span>
         <input type="checkbox" id="set-hidebtns">
       </label>
       <label class="fld">لغة التطبيق

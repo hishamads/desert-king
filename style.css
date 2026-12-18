@@ -1286,3 +1286,14 @@ html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
 #over-grid .layer-card { position: relative; }
 #over-grid .layer-card.sel .lc-img { border-color: var(--blue); }
 #over-grid .layer-card.sel::after { content: "✓"; position: absolute; top: -4px; inset-inline-end: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 14px; line-height: 22px; text-align: center; }
+
+/* v3.46.2 — UX review fixes: bigger touch targets, calmer toast, 3-column overlay row, clearer hints */
+.sheet .sheet-head .x { width: 48px; height: 48px; }
+.car-colors button { width: 44px; height: 44px; margin: 4px; }
+.btn-sm { min-height: 44px; }
+.toast { max-width: min(560px, 80vw); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#over-grid { grid-template-columns: repeat(3, 1fr); }
+.hint, .ov-btn small, .layer-card { color: #4a4f55; }
+.hint { font-size: 13px; }
+.layer-card { font-size: 14px; }
+@media (min-width: 900px) { body.sheet-open .toast { top: auto; bottom: calc(var(--sab) + 90px); left: 32%; max-width: 40vw; } }
