@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.47.1';
+const APP_VERSION = '3.47.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -10417,6 +10417,12 @@ async function boot() {
   { const sv = $('#start-ver');               // version on the opening screen
     if (sv) { let av = ''; try { av = window.AndroidApp && AndroidApp.appVersion ? AndroidApp.appVersion() : ''; } catch (e) {}
       sv.textContent = 'الإصدار ' + APP_VERSION + (av && av !== APP_VERSION ? ' (التطبيق ' + av + ')' : '') + (window.AndroidApp ? ' · أندرويد' : ''); } }
+  { const sv = $('#start-ver');               // newest version on GitHub, next to the installed one
+    if (sv && navigator.onLine !== false) fetch(ApkUpdate.URL + '?u=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (!j || !j.v) return; const nw = ApkUpdate.newer(j.v, APP_VERSION);
+      sv.textContent += nw ? ` · ⬆ يوجد إصدار أحدث ${j.v} (أغلق التطبيق وافتحه)` : ` · ✓ آخر إصدار`;
+      const av2 = $('#app-version'); if (av2) av2.textContent += ` · آخر إصدار على GitHub: ${j.v}`;
+    }).catch(() => {}); }
   registerSW();
   ApkUpdate.auto();
   if (window.AndroidApp) document.body.classList.add('apk');
