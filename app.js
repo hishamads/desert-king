@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.47.3';
+const APP_VERSION = '3.48.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3611,10 +3611,14 @@ const Guide = {
     if (!t || !t.dest || !p) return;
     UI.toast('➕ جارٍ إضافة المحطة…', 2500);
     try {
-      const rest = (t.stops || []).filter(x => x.along > (t.along || 0) + 30).map(x => ({ lat: x.lat, lon: x.lon, name: x.name }));
-      const plan = await Router.planMulti([{ lat: p.lat, lon: p.lon, name: 'موقعي' }, { lat: pl.lat, lon: pl.lon, name: pl.name }].concat(rest, [t.dest]));
+      // where along the route does the new place sit? the stop goes in that order among the remaining ones
+      let pa = 0, bd = Infinity;
+      if (t.pts && t.cum) for (let i = 0; i < t.pts.length; i++) { const d = Math.abs(t.pts[i][0] - pl.lat) + Math.abs(t.pts[i][1] - pl.lon); if (d < bd) { bd = d; pa = t.cum[i]; } }
+      const rest = (t.stops || []).filter(x => x.along > (t.along || 0) + 30);
+      const before = rest.filter(x => x.along <= pa), after = rest.filter(x => x.along > pa), m = x => ({ lat: x.lat, lon: x.lon, name: x.name });
+      const plan = await Router.planMulti([{ lat: p.lat, lon: p.lon, name: 'موقعي' }].concat(before.map(m), [{ lat: pl.lat, lon: pl.lon, name: pl.name }], after.map(m), [t.dest]));
       this.setPlan(plan, true); setFollow(true);
-      UI.toast('📍 أُضيفت «' + pl.name + '» كمحطة قبل ' + t.dest.name, 4000);
+      UI.toast('📍 أُضيفت «' + pl.name + '» كمحطة في مسارك إلى ' + t.dest.name, 4000);
       Voice.say(S.settings.voiceLang === 'en' ? 'Stop added.' : 'تمت إضافة المحطة.', { urgent: true, alert: true });
     } catch (e) { UI.toast('تعذّرت إضافة المحطة'); }
   },
@@ -8891,6 +8895,9 @@ const Search = {
     if (r.type === 'g') { r = await this.googlePlace(r); if (!r) return; }
     if (r.type === 'sendlink') { Share.sendLink(r.url); return; }
     if (r.type === 'nokey') { if (!S.settings.natKey) { UI.openSheet('sheet-menu'); setTimeout(() => $('#set-natkey') && $('#set-natkey').focus(), 300); } return; }
+    if (this.stopUntil && Date.now() < this.stopUntil && r.lat != null && r.lon != null && S.target && S.target.dest) {   // «➕ محطة» from the guidance card
+      this.stopUntil = 0; UI.closeSheet(); Guide.addStopNow({ lat: r.lat, lon: r.lon, name: r.name || r.label || 'محطة' }); return;
+    }
     this.remember(r);
     setFollow(false);
     if (S.view === 'map' && MapView.map) MapView.map.setView([r.lat, r.lon], Math.max(MapView.map.getZoom(), r.type === 'idx' && r.label === 'مدينة' ? 11 : 14));
@@ -9800,6 +9807,11 @@ const Actions = {
   'sosrx-copy'() { SOSRx.copy(); },
   'sosrx-close'() { SOSRx.stop(); UI.closeSheet(); },
   // Google: «عرض المسار» — the whole remaining route, north up; «استئناف» goes back to driving
+  'nav-addstop'() {
+    if (!S.target || !S.target.dest) { UI.toast('ابدأ التوجيه إلى وجهة أولاً'); return; }
+    Search.stopUntil = Date.now() + 180000; Search.open();
+    UI.toast('➕ ابحث عن المحطة ثم اخترها — تُضاف إلى مسارك', 4000);
+  },
   'nav-overview'() {
     const t = S.target; if (!t || !MapView.map) return;
     setFollow(false); S.overview = true;
