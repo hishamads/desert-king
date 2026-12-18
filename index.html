@@ -217,15 +217,14 @@
     </div>
     <h3 class="sub-h">فوق الخريطة <small class="muted">(يمكن الجمع بينها)</small></h3>
     <div class="layer-grid" id="over-grid">
-      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="topo"><span class="lc-img lc-topo"></span>تضاريس</button>
-      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="osm"><span class="lc-img lc-osm"></span>شوارع</button>
-      <button type="button" class="layer-card" data-act="ov-toggle" data-k="contour"><span class="lc-img lc-contour"></span>كنتور</button>
+      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="topo"><span class="lc-img lc-topo"></span>+ تضاريس</button>
+      <button type="button" class="layer-card" data-act="stack-toggle" data-layer="osm"><span class="lc-img lc-osm"></span>+ شوارع</button>
+      <button type="button" class="layer-card" data-act="ov-toggle" data-k="contour"><span class="lc-img lc-contour"></span>+ كنتور</button>
     </div>
     <label class="fld" id="stack-op-row" hidden>شفافية التضاريس والشوارع
       <input type="range" id="stack-op" min="0.2" max="1" step="0.05">
     </label>
-    <p class="hint">الترتيب: القاعدة (مثل قمر صناعي) في الأسفل، ثم التضاريس، ثم الشوارع، ثم طبقات الذكاء المكاني، والخطوط الكنتورية دائماً في الأعلى.</p>
-    <p class="hint">إذا لم تتوفر صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها تلقائياً.</p>
+    <p class="hint">الترتيب من الأسفل: القاعدة ← تضاريس ← شوارع ← طبقات الذكاء المكاني ← الكنتور دائماً في الأعلى. إن غابت صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها.</p>
     <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
     <div class="ov-grid" id="ov-grid">
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="spring"><i>🌱</i><b>كشف الربيع</b><small>الخضرة من الأقمار الصناعية</small></button>
