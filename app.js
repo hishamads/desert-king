@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.6';
+const APP_VERSION = '3.46.7';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5650,7 +5650,7 @@ const MapView = {
         icon: L.divIcon({ className: '', html: meMarkerHtml(), iconSize: [70, 70], iconAnchor: [35, 35] }),
         interactive: false, zIndexOffset: 1000, keyboard: false
       }).addTo(this.map);
-      this.acc = L.circle(ll, { radius: S.pos.acc, color: '#1a73e8', weight: 1, fillOpacity: .1, interactive: false }).addTo(this.map);
+      this.acc = L.circle(ll, { radius: S.pos.acc, color: '#1a73e8', weight: 1, fillOpacity: .1, interactive: false, className: 'acc-circle' }).addTo(this.map);
     } else {
       this.acc.setRadius(S.pos.acc);
     }

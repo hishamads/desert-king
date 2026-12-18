@@ -1316,3 +1316,6 @@ html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; min-height: 44px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; color: var(--ink); }
 .seg button.on { border-color: var(--blue); color: var(--blue); background: #e8f0fe; }
+
+/* v3.46.7 — no accuracy circle (blue dot behind the arrow) while guiding */
+body.guiding .acc-circle { display: none; }
