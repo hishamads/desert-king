@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.47.0';
+const APP_VERSION = '3.47.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6147,12 +6147,7 @@ const MapView = {
         `<g stroke="#111" stroke-width=".8">${sq.join('')}</g><rect x="4" y="3" width="${n * w}" height="${3 * h}" fill="none" stroke="#111" stroke-width="1.2"/></svg>`;
       this.flagMk = L.marker(end, { icon: L.divIcon({ className: 'finish-flag', html: svg, iconSize: [38, 44], iconAnchor: [4, 42] }), interactive: false, zIndexOffset: 900 }).addTo(this.map);
     } else this.flagMk.setLatLng(end);
-    if (!this.targetMk) {
-      this.targetMk = L.marker([t.lat, t.lon], {
-        icon: L.divIcon({ className: '', html: '<div class="target-mk"></div>', iconSize: [26, 26], iconAnchor: [13, 13] }),
-        interactive: false
-      }).addTo(this.map);
-    } else this.targetMk.setLatLng([t.lat, t.lon]);
+    // (the blue ring marker ahead of the arrow was removed in v3.47.1)
   },
 
   fitPoints(latlngs) {

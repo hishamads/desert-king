@@ -1334,3 +1334,5 @@ body.guiding .acc-circle { display: none; }
 @keyframes cam-pulse { 50% { transform: translateX(-50%) scale(1.04); } }
 body.guiding .cam-banner { bottom: calc(var(--sab) + 190px); }
 @media (min-width: 900px) { .cam-banner { bottom: calc(var(--sab) + 120px); } body.guiding .cam-banner { bottom: calc(var(--sab) + 150px); } }
+
+.target-mk { display: none !important; }
