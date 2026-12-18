@@ -1280,3 +1280,9 @@ body.fabs-hide .fab-br .fab-blue { opacity: 0; pointer-events: none; }
 :root { --fabz: 1; --fontz: 1; }
 .fab-col .fab { zoom: var(--fabz); }
 html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
+
+/* v3.46.1 — overlay cards live in the map-type row; ✓ badge = on (they can be combined) */
+.lc-contour { background: #efe6cc repeating-radial-gradient(ellipse at 40% 70%, transparent 0 7px, #b8860b 7px 8px); }
+#over-grid .layer-card { position: relative; }
+#over-grid .layer-card.sel .lc-img { border-color: var(--blue); }
+#over-grid .layer-card.sel::after { content: "✓"; position: absolute; top: -4px; inset-inline-end: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 14px; line-height: 22px; text-align: center; }

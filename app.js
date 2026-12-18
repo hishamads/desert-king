@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.0';
+const APP_VERSION = '3.46.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -852,6 +852,7 @@ const Overlays = {
   },
   syncUI() {
     $$('#ov-grid .ov-btn').forEach(b => b.classList.toggle('on', this.on(b.dataset.k)));
+    $$('#over-grid [data-k]').forEach(b => b.classList.toggle('sel', this.on(b.dataset.k)));
     const k = this.last && this.on(this.last) ? this.last : (S.settings.overlays || [])[0];
     const row = $('#ov-op-row'); if (!row) return;
     row.hidden = !k;
@@ -9067,13 +9068,13 @@ function setView(mode, auto = false) {
 /** Highlight the active map type in the layers sheet. */
 function syncStackUI() {
   const st = S.settings.stackOver || [];
-  $$('#stack-grid .ov-btn').forEach(b => b.classList.toggle('on', st.includes(b.dataset.layer) && b.dataset.layer !== S.settings.layer));
+  $$('#over-grid [data-layer]').forEach(b => b.classList.toggle('sel', st.includes(b.dataset.layer) && b.dataset.layer !== S.settings.layer));
   $('#stack-op-row').hidden = !st.length; $('#stack-op').value = S.settings.stackOp || 0.55;
 }
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
   try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
-  $$('.layer-card').forEach(c => c.classList.toggle('sel',
+  $$('.layer-grid:not(#over-grid) .layer-card').forEach(c => c.classList.toggle('sel',
     S.view === 'radar' ? c.dataset.layer === 'radar' : c.dataset.layer === S.settings.layer));
 }
 
