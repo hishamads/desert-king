@@ -1319,3 +1319,18 @@ html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
 
 /* v3.46.7 — no accuracy circle (blue dot behind the arrow) while guiding */
 body.guiding .acc-circle { display: none; }
+
+/* v3.47.0 — camera ahead banner */
+.cam-banner { position: absolute; z-index: 900; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + 150px); display: flex; align-items: center; gap: 12px;
+  min-width: 280px; max-width: min(92vw, 520px); padding: 10px 16px; border-radius: 18px; color: #1b1b1b; box-shadow: 0 6px 22px rgba(0,0,0,.35); border: 3px solid rgba(0,0,0,.12); direction: rtl; }
+.cam-banner[hidden] { display: none; }
+.cam-banner i { font-style: normal; font-size: 34px; line-height: 1; }
+.cam-banner div { flex: 1; display: flex; flex-direction: column; }
+.cam-banner b { font-size: 17px; font-weight: 800; }
+.cam-banner small { font-size: 14px; font-weight: 600; opacity: .85; }
+.cam-banner strong { font-size: 30px; font-weight: 900; min-width: 84px; text-align: center; }
+.cam-banner.yellow { background: #ffd54a; } .cam-banner.orange { background: #ff9f2e; }
+.cam-banner.red { background: #e53935; color: #fff; border-color: #fff; animation: cam-pulse 0.9s ease-in-out infinite; }
+@keyframes cam-pulse { 50% { transform: translateX(-50%) scale(1.04); } }
+body.guiding .cam-banner { bottom: calc(var(--sab) + 190px); }
+@media (min-width: 900px) { .cam-banner { bottom: calc(var(--sab) + 120px); } body.guiding .cam-banner { bottom: calc(var(--sab) + 150px); } }

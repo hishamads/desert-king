@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.7';
+const APP_VERSION = '3.47.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6895,31 +6895,47 @@ const Cams = {
       L.marker([c[0], c[1]], { icon: this.icon(c), interactive: false, keyboard: false, zIndexOffset: 500 }).addTo(this.layer);
     }
   },
+  /** Elegant banner above the guidance bar: 📷 type · limit · distance counting down (yellow → orange → red). */
+  banner(best, p) {
+    let el = document.getElementById('cam-banner');
+    if (!best) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'cam-banner'; el.className = 'cam-banner'; el.setAttribute('role', 'alert');
+      el.innerHTML = '<i>📷</i><div><b></b><small></small></div><strong class="ltr"></strong>';
+      (document.getElementById('stage') || document.body).appendChild(el);
+    }
+    const en = S.settings.voiceLang === 'en', t = this.TYPE[best.c[2]] || this.TYPE[9], ms = best.c[3];
+    const d = Math.max(0, Math.round(best.dist / 10) * 10), kmh = (p.speed || 0) * 3.6, over = ms && kmh > ms + 3;
+    el.querySelector('b').textContent = en ? `${t[1]} ahead` : `${t[0]} أمامك — نراقبك`;
+    el.querySelector('small').textContent = over ? (en ? `Slow down — limit ${ms}` : `خفّف السرعة — المسموح ${ms}`) : (ms ? (en ? `Limit ${ms}` : `السرعة المحددة ${ms}`) : (en ? 'Watch your speed' : 'انتبه لسرعتك'));
+    el.querySelector('strong').textContent = d + (en ? ' m' : ' م');
+    el.className = 'cam-banner ' + (over || d <= 150 ? 'red' : d <= 300 ? 'orange' : 'yellow');
+    el.hidden = false;
+  },
   onPos(p) {
     if (!this.d) { this.load(); return; }
-    if (S.settings.camAlert === false || !p || (p.speed || 0) < 5 || p.course == null) return;
-    const now = Date.now(); if (now - (this._t || 0) < 1500) return; this._t = now;
+    if (S.settings.camAlert === false || !p || (p.speed || 0) < 5 || p.course == null) { this.banner(null); return; }
+    const now = Date.now(); if (now - (this._t || 0) < 700) return; this._t = now;
     const cosLat = Math.cos(p.lat * Math.PI / 180), win = 0.006;
     let best = null;
     for (const c of this.d.c) {
       if (Math.abs(c[0] - p.lat) > win || Math.abs(c[1] - p.lon) > win / cosLat) continue;
-      const dist = haversine(p.lat, p.lon, c[0], c[1]); if (dist > 600 || dist < 25) continue;
+      const dist = haversine(p.lat, p.lon, c[0], c[1]); if (dist > 600 || dist < 15) continue;
       let dh = Math.abs(((bearing(p.lat, p.lon, c[0], c[1]) - p.course) + 540) % 360 - 180);
       if (dh > 30) continue;                                       // ahead of you only
       if (c[4] >= 0) { const dd = Math.abs(((c[4] - p.course) + 540) % 360 - 180); if (dd > 60 && dd < 120) continue; }   // facing across the road
       if (!best || dist < best.dist) best = { c, dist };
     }
-    if (!best) return;
+    if (!best || best.dist > 400) { this.banner(null); return; }   // the alert starts 400 m before the camera
+    this.banner(best, p);
     const id = best.c[0] + ',' + best.c[1], last = this.said.get(id);
-    const lead = Math.max(250, Math.min(500, (p.speed || 0) * 14));   // ~14 s ahead
-    if (best.dist > lead || (last && now - last < 5 * 60e3)) return;
+    if (last && now - last < 5 * 60e3) return;
     this.said.set(id, now);
     const en = S.settings.voiceLang === 'en', t = this.TYPE[best.c[2]] || this.TYPE[9], ms = best.c[3];
     const dist = Math.round(best.dist / 50) * 50;
     const txt = en ? `${t[1]} in ${Voice.dist(dist, 'en')}${ms ? `. Limit ${ms}` : ''}.` : `${t[0]} بعد ${Voice.dist(dist, 'ar')}${ms ? `، السرعة المحددة ${ms}` : ''}.`;
     try { SpeedLimit.beep(); } catch (e) {}
     Voice.say(txt, { urgent: true, alert: true });
-    UI.toast('📷 ' + txt, 5000);
   }
 };
 
