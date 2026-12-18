@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.2';
+const APP_VERSION = '3.46.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -9069,7 +9069,7 @@ function setView(mode, auto = false) {
 function syncStackUI() {
   const st = S.settings.stackOver || [];
   $$('#over-grid [data-layer]').forEach(b => b.classList.toggle('sel', st.includes(b.dataset.layer) && b.dataset.layer !== S.settings.layer));
-  $('#stack-op-row').hidden = !st.length; $('#stack-op').value = S.settings.stackOp || 0.55;
+  $('#stack-op').disabled = !st.length; $('#stack-op-row').style.opacity = st.length ? 1 : .5; $('#stack-op').value = S.settings.stackOp || 0.55;
 }
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
