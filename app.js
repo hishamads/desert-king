@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.49.1';
+const APP_VERSION = '3.49.2';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1915,7 +1915,7 @@ const Push = {
  * ===================================================================== */
 const Group = {
   cur: null,                      // { gid, lid, ln, at, dest, seen } — the group known on this frequency
-  joined: false, members: {}, declined: {}, lastDest: 0, lay: null, _t: null, _lastInfo: 0, _lastPos: 0,
+  joined: false, members: {}, hist: [], declined: {}, lastDest: 0, lay: null, _t: null, _lastInfo: 0, _lastPos: 0,
   COL: ['#e8590c', '#7b1fa2', '#00897b', '#c2185b', '#1565c0', '#827717', '#d84315', '#455a64'],
   me() { return Radio.me(); },
   on() { return !!(S.settings.radioOn && Radio.topic()); },
@@ -1931,7 +1931,7 @@ const Group = {
     if (!this.on()) { UI.toast('شغّل اللاسلكي واختر التردد أولاً'); return; }
     if (this.fresh()) { UI.toast('توجد مجموعة على هذا التردد («' + this.cur.ln + '») — لا تُنشأ مجموعة ثانية'); return; }
     this.cur = { gid: this.me() + '-' + Date.now().toString(36), lid: this.me(), ln: Radio.name(), at: Date.now(), dest: null, seen: Date.now() };
-    this.joined = true; this.members = {}; this.lastDest = 0;
+    this.joined = true; this.members = {}; this.lastDest = 0; this.hist = [];
     this.beat(); this.timers(); this.render();
     UI.toast('👑 أنشأت المجموعة — أنت الرئيس. المشتركون على التردد سيصلهم طلب انضمام', 5000);
     if (S.target && S.target.dest) this.autoDest(S.target.dest);
@@ -1955,7 +1955,7 @@ const Group = {
     this.send('gend', { n: Radio.name() }); this.cleanup(); UI.toast('أُنهيت المجموعة');
   },
   cleanup() {
-    this.joined = false; this.cur = null; this.members = {}; this.stopTimers(); this.ask(null); this.drawMembers(); this.render();
+    this.joined = false; this.cur = null; this.members = {}; this.hist = []; this.stopTimers(); this.ask(null); this.drawMembers(); this.render();
   },
   dissolve(msg) { this.cleanup(); if (msg) UI.toast(msg, 5000); },
   /* ---- timers ---- */
@@ -1990,8 +1990,9 @@ const Group = {
     const c = this.cur;
     if (d.t === 'ginfo') return this.onInfo(d);
     if (!c || d.gid !== c.gid) return;
-    if (d.t === 'gjoin') { if (this.joined) { this.members[d.from] = Object.assign(this.members[d.from] || {}, { n: d.n, t: Date.now() }); if (this.isLeader()) this.send('ginfo', { lid: c.lid, ln: c.ln, cat: c.at, dest: c.dest }, d.from); this.render(); } }
+    if (d.t === 'gjoin') { if (this.joined) { this.members[d.from] = Object.assign(this.members[d.from] || {}, { n: d.n, t: Date.now() }); if (this.isLeader()) { this.send('ginfo', { lid: c.lid, ln: c.ln, cat: c.at, dest: c.dest }, d.from); if (this.hist.length) this.send('ghist', { hist: this.hist }, d.from); } this.render(); } }
     else if (d.t === 'gpos') { if (this.joined) { this.members[d.from] = { n: d.n, lat: d.lat, lon: d.lon, v: d.v, hd: d.hd, t: Date.now() }; this.drawMembers(); this.render(); } }
+    else if (d.t === 'ghist') { (d.hist || []).forEach(x => this.remember(x)); this.render(); }
     else if (d.t === 'gleave') { delete this.members[d.from]; this.drawMembers(); this.render(); }
     else if (d.t === 'gend') { if (d.from === c.lid) this.dissolve('أنهى «' + (d.n || c.ln) + '» المجموعة'); }
     else if (d.t === 'gdest') { if (this.joined && d.from === c.lid && d.dest) { c.dest = d.dest; this.onDest(d.dest); } }
@@ -2020,10 +2021,11 @@ const Group = {
     this.render();
   },
   /* ---- destination ---- */
+  remember(dest) { if (!dest || this.hist.some(x => x.id === dest.id)) return; this.hist.push(dest); this.hist.sort((a, b) => a.id - b.id); if (this.hist.length > 12) this.hist.shift(); },
   sendDest(p) {
     if (!this.isLeader()) { UI.toast('الرئيس فقط يحدد وجهة المجموعة'); return; }
     const dest = { id: Date.now(), name: String(p.name || 'وجهة').slice(0, 60), lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) };
-    this.cur.dest = dest; this.lastDest = dest.id;
+    this.cur.dest = dest; this.lastDest = dest.id; this.remember(dest);
     this.send('gdest', { dest }); this.beat(); this.render();
     UI.toast('📍 أُرسلت الوجهة «' + dest.name + '» إلى المجموعة', 4000);
   },
@@ -2036,7 +2038,7 @@ const Group = {
   },
   onDest(dest) {
     if (!dest || dest.id <= this.lastDest || this.isLeader()) return;
-    this.lastDest = dest.id;
+    this.lastDest = dest.id; this.remember(dest);
     if (S.settings.groupAuto) { UI.toast('📍 وجهة المجموعة: ' + dest.name, 3500); this.go(dest); return; }
     this.ask('📍 وجهة المجموعة', 'حدد الرئيس «' + (this.cur ? this.cur.ln : '') + '» الوجهة: ' + dest.name, '🚗 توجّه', 'لاحقاً', () => this.go(dest), null);
     try { Radio.sndIn(); } catch (e) {}
@@ -2082,6 +2084,8 @@ const Group = {
       const lead = c.lid === this.me();
       h = `<div class="grp-st"><b>👥 ${escapeHtml(c.ln)}</b> <small>${lead ? '(أنت الرئيس)' : this.joined ? '(عضو)' : '(لم تنضم)'}</small></div>`;
       if (c.dest) h += `<div class="grp-dest">📍 الوجهة: <b>${escapeHtml(c.dest.name)}</b>${!lead && this.joined ? ' <button type="button" class="btn btn-small" data-act="grp-godest">توجّه</button>' : ''}</div>`;
+      const prev = this.joined ? this.hist.filter(x => !(c.dest && x.id === c.dest.id)).slice(-5).reverse() : [];
+      if (prev.length) h += '<div class="grp-prev"><small>الوجهات السابقة للمجموعة</small>' + prev.map(x => `<div class="rf-link"><b>${escapeHtml(x.name)}</b><span>${Share.ago(x.id)} <button type="button" class="btn btn-small" data-act="grp-gohist" data-id="${x.id}">توجّه</button></span></div>`).join('') + '</div>';
       if (this.joined) {
         const now = Date.now(), rows = Object.keys(this.members).filter(k => k !== this.me()).map(k => {
           const p = this.members[k], d = p.lat != null && S.pos ? fmtDist(haversine(S.pos.lat, S.pos.lon, p.lat, p.lon)) : '';
@@ -9995,6 +9999,7 @@ const Actions = {
   'quick-run'(el) { Quick.run(el.dataset.k); },
   'radio-power'() { Radio.power(); },
   'grp-create'() { Group.create(); }, 'grp-join'() { Group.join(false); }, 'grp-leave'() { Group.leave(); }, 'grp-end'() { if (confirm('إنهاء المجموعة للجميع؟')) Group.end(); },
+  'grp-gohist'(el) { const x = Group.hist.find(z => String(z.id) === el.dataset.id); if (x) { UI.closeSheet(); Group.go(x); } },
   'grp-yes'() { Group.yes(); }, 'grp-no'() { Group.no(); },
   'grp-senddest'() { const d = S.target && S.target.dest; if (d) Group.sendDest(d); },
   'grp-godest'() { if (Group.cur && Group.cur.dest) { UI.closeSheet(); Group.go(Group.cur.dest); } },
