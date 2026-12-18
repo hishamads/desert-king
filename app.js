@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.48.0';
+const APP_VERSION = '3.48.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -8390,6 +8390,24 @@ const Search = {
 
   online: [], onlineQ: '', onlineBusy: false,
 
+  /** «➕ محطة» mode: put the places that lie ON the route ahead first (then the ones with the smallest detour),
+   *  and say how far off the route each one is. */
+  routeRank(list) {
+    const t = S.target;
+    if (!(this.stopUntil && Date.now() < this.stopUntil && t && t.pts && t.cum && list && list.length)) return;
+    const pts = t.pts, from = Math.max(0, (t.near || 0) - 1), cl = Math.cos((S.pos ? S.pos.lat : pts[0][0]) * Math.PI / 180), k = 111320;
+    const step = Math.max(1, Math.floor((pts.length - from) / 1500));
+    for (const r of list) {
+      if (r.lat == null || r.lon == null || !(r.lat || r.lon)) { r._off = 1e9; continue; }
+      let best = 1e12, bi = from;
+      for (let i = from; i < pts.length; i += step) { const dy = (pts[i][0] - r.lat) * k, dx = (pts[i][1] - r.lon) * k * cl, d = dx * dx + dy * dy; if (d < best) { best = d; bi = i; } }
+      r._off = Math.sqrt(best); r._along = t.cum[bi] - (t.along || 0);
+      if (!r._tag) { r._tag = true; const w = r._off < 400 ? '🛣️ على مسارك' : '↔ ' + fmtDist(r._off) + ' عن المسار'; r.sub = w + (r.sub ? ' · ' + r.sub : ''); }
+    }
+    const bk = r => r._along < -150 ? 2 : r._off > 400 ? 1 : 0;      // 0 on the route ahead · 1 a detour · 2 behind you
+    list.sort((a, b) => (bk(a) - bk(b)) || (bk(a) === 0 ? a._along - b._along : a._off - b._off));
+  },
+
   /** Online lookup (OpenStreetMap Nominatim) for any place in the world — only when connected.
    *  Rate-limited by the caller (≥ 900 ms after typing stops, min 3 chars). */
   /** Saudi short address (4 letters + 4 digits, e.g. EMMA4120) via the official SPL API (needs a free key). */
@@ -8848,9 +8866,11 @@ const Search = {
     const lmWord = /^(بير|بئر|ابار|آبار|عين|غدير|غدران|خبرا|وادي|شعيب|شعاب|تلعه|تلعة|جبل|جبال|تل|نفود|عرق|رمال|روضه|روضة|رياض|فيضه|فيضة|قاع|غار|دحل|ثنيه|ثنية|نقب|حره|حرة|سبخه|سبخة|واحه|واحة)( (قريب|قريبه|اقرب|حولي|مني))*$/.test(normAr(q));
     const catQ = lmWord || (kindRx && restW.length <= 2) || (this.online.length && this.online[0].type === 'net' && this.online[0].rank == null);
     this.results = this.results.map(r => [r, catQ ? (r.type === 'coord' ? -1e9 : (r.d || 0)) : this.score(r, qn)]).sort((a, b) => a[1] - b[1]).map(x => x[0]).slice(0, 40);
+    this.routeRank(this.results);
     const busy = this.onlineBusy ? `<p class="empty">${X('جارٍ البحث عبر الإنترنت…', 'Searching online…')}</p>` : '';
     // our results first, then a line, then Google's (places already in ours are left out)
     const g = this.gq === q.trim() ? this.gres.filter(o => o.type !== 'g' && o.type !== 'net' || !this.results.some(h => normAr(h.name || '') === normAr(o.name || '') && (!h.d || !o.d || Math.abs(h.d - o.d) < 1500))) : [];
+    this.routeRank(g);
     // few results: suggest close spellings and the kind of place, like «هل تقصد…؟»
     if (!this.onlineBusy && this.results.filter(r => r.type !== 'coord').length < 3 && q.trim().length >= 3) {
       const sug = this.didYouMean(q).map(nm => ({ type: 'sugg', q: nm, name: nm, sub: X('هل تقصد؟', 'Did you mean?'), icon: '🔍', label: '', d: 0, lat: 0, lon: 0 }));
