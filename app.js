@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.46.4';
+const APP_VERSION = '3.46.5';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -777,7 +777,8 @@ const Overlays = {
     const W = 256, step = 2, n = W / step, DPR = 2;              // drawn at 2× so lines stay sharp on phones
     cv.width = cv.height = W * DPR;
     const g = []; for (let j = 0; j <= n; j++) { const row = []; for (let i = 0; i <= n; i++) row.push(el(i * step, j * step)); g.push(row); }
-    const iv = z <= 7 ? 500 : z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10;
+    const cs = Object.assign({ color: '#ffb703', w: 1, iv: 0, labels: true }, S.settings.contourCfg || {});
+    const iv = +cs.iv || (z <= 7 ? 500 : z <= 9 ? 200 : z <= 11 ? 100 : z <= 12 ? 50 : z <= 13 ? 25 : z <= 14 ? 20 : 10);
     const ctx = cv.getContext('2d'); ctx.scale(DPR, DPR); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const lerp = (a, b, v) => (v - a) / (b - a);
     // Collect segments per kind, then draw every line twice: a dark casing, then a bright line on top
@@ -801,14 +802,16 @@ const Overlays = {
       }
     }
     const stroke = (list, color, w) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); for (const q of list) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); } ctx.stroke(); };
-    stroke(minor, 'rgba(0,0,0,.7)', 3.4); stroke(major, 'rgba(0,0,0,.8)', 5);
-    stroke(minor, '#ffe08a', 1.8);          // minor: light amber
-    stroke(major, '#ffb703', 3);            // every 5th: strong orange-yellow
+    const rgb = (cs.color.match(/[0-9a-f]{2}/gi) || ['ff', 'b7', '03']).map(x => parseInt(x, 16)), lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+    const casing = lum > 0.45 ? 'rgba(0,0,0,.8)' : 'rgba(255,255,255,.85)', k = +cs.w || 1;     // casing contrasts with the line colour
+    stroke(minor, casing, 3.4 * k); stroke(major, casing, 5 * k);
+    stroke(minor, cs.color, 1.6 * k);
+    stroke(major, cs.color, 3 * k);
     ctx.font = '800 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const [x, y, v] of labels) {
+    for (const [x, y, v] of (cs.labels === false ? [] : labels)) {
       if (x < 16 || x > W - 16 || y < 9 || y > W - 9) continue;
-      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(v, x, y);
-      ctx.fillStyle = '#fff3c4'; ctx.fillText(v, x, y);
+      ctx.lineWidth = 3.5; ctx.strokeStyle = casing; ctx.strokeText(v, x, y);
+      ctx.fillStyle = cs.color; ctx.fillText(v, x, y);
     }
   },
   async make(k) {
@@ -9071,14 +9074,27 @@ function syncStackUI() {
   const vec = S.settings.layer === 'vec', st = vec ? [] : [S.settings.layer, ...(S.settings.stackOver || [])];
   $$('#layer-grid [data-layer]').forEach(b => b.classList.toggle('sel', b.dataset.layer === 'vec' ? vec : st.includes(b.dataset.layer)));
   $$('#layer-grid [data-k]').forEach(b => b.classList.toggle('sel', Overlays.on(b.dataset.k)));
-  // one opacity slider: for the combinable layer touched last (terrain / streets above the base, or contour)
+  // settings panel: one chip per layer that has its own settings; the last one touched is open
   const cands = [...st.slice(1), ...(Overlays.on('contour') ? ['contour'] : [])];
-  let k = UI.opTarget; if (!cands.includes(k)) k = cands[cands.length - 1] || null; UI.opTarget = k;
   const names = { topo: 'التضاريس', osm: 'الشوارع', contour: 'الكنتور' };
-  $('#stack-op').disabled = !k; $('#stack-op-row').style.opacity = k ? 1 : .5;
-  $('#stack-op-lbl').textContent = 'شفافية ' + (k ? names[k] : 'الطبقة العلوية');
-  if (k) $('#stack-op').value = k === 'contour' ? (+((S.settings.ovOpacity || {}).contour) || Overlays.DEF.contour.op) : ((S.settings.stackOps || {})[k] || 0.55);
+  let k = UI.opTarget; if (!cands.includes(k)) k = cands[cands.length - 1] || null; UI.opTarget = k;
+  $('#lay-opts').hidden = !cands.length;
+  $('#lo-chips').innerHTML = cands.map(c => `<button type="button" data-act="lo-pick" data-k="${c}" class="${c === k ? 'on' : ''}">${names[c]}</button>`).join('');
+  if (!k) return;
+  $('#stack-op-lbl').textContent = 'شفافية ' + names[k];
+  $('#stack-op').value = k === 'contour' ? (+((S.settings.ovOpacity || {}).contour) || Overlays.DEF.contour.op) : ((S.settings.stackOps || {})[k] || 0.55);
+  const cs = Object.assign({ color: '#ffb703', w: 1, iv: 0, labels: true }, S.settings.contourCfg || {});
+  $('#lo-contour').hidden = k !== 'contour';
+  $$('#lo-colors button').forEach(b => b.classList.toggle('on', b.dataset.c === cs.color));
+  $$('#lo-w button').forEach(b => b.classList.toggle('on', +b.dataset.v === +cs.w));
+  $('#lo-iv').value = String(cs.iv || 0); $('#lo-labels').checked = cs.labels !== false;
 }
+const Contour = {
+  set(p) {
+    S.settings.contourCfg = Object.assign({}, S.settings.contourCfg, p); saveSettings(); syncStackUI();
+    const l = Overlays.layers && Overlays.layers.contour; if (l && l.redraw) l.redraw();
+  }
+};
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
   try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
@@ -9868,6 +9884,9 @@ const Actions = {
     UI.opTarget = sel.includes(k) && k !== sel[0] ? k : UI.opTarget;
     MapView.setLayer(sel[0], true); setView('map'); syncStackUI();
   },
+  'lo-pick'(el) { UI.opTarget = el.dataset.k; syncStackUI(); },
+  'ct-color'(el) { Contour.set({ color: el.dataset.c }); },
+  'ct-w'(el) { Contour.set({ w: +el.dataset.v }); },
   'layer-set'(el) {
     const k = el.dataset.layer;
     if (k === 'radar') setView('radar');
@@ -10028,6 +10047,8 @@ function bindUI() {
     else { S.settings.stackOps = Object.assign({}, S.settings.stackOps, { [k]: v }); if (MapView.overMap && MapView.overMap[k]) MapView.overMap[k].setOpacity(v); }
   });
   $('#stack-op').addEventListener('change', () => saveSettings());
+  $('#lo-iv').addEventListener('change', e => Contour.set({ iv: +e.target.value }));
+  $('#lo-labels').addEventListener('change', e => Contour.set({ labels: e.target.checked }));
   $('#set-fabz').addEventListener('change', e => { S.settings.fabZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-fontz').addEventListener('change', e => { S.settings.fontZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-hidebtns').addEventListener('change', e => { S.settings.hideBtns = e.target.checked; saveSettings(); Fabs.apply(); });

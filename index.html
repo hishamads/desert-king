@@ -217,9 +217,32 @@
       <button type="button" class="layer-card" data-act="ov-toggle" data-k="contour"><span class="lc-img lc-contour"></span>كنتور</button>
       <button class="layer-card" data-act="layer-set" data-layer="vec"><span class="lc-img lc-vec"></span>رسومية</button>
     </div>
-    <label class="fld" id="stack-op-row"><span id="stack-op-lbl">شفافية الطبقة</span>
-      <input type="range" id="stack-op" min="0.2" max="1" step="0.05">
-    </label>
+    <div class="lay-opts" id="lay-opts">
+      <div class="lo-chips" id="lo-chips"></div>
+      <label class="fld" id="stack-op-row"><span id="stack-op-lbl">شفافية الطبقة</span>
+        <input type="range" id="stack-op" min="0.2" max="1" step="0.05">
+      </label>
+      <div id="lo-contour" hidden>
+        <div class="lo-lbl">لون الخطوط</div>
+        <div class="lo-colors" id="lo-colors">
+          <button type="button" data-act="ct-color" data-c="#ffb703" style="background:#ffb703" aria-label="كهرماني"></button>
+          <button type="button" data-act="ct-color" data-c="#ffffff" style="background:#ffffff" aria-label="أبيض"></button>
+          <button type="button" data-act="ct-color" data-c="#ff3b30" style="background:#ff3b30" aria-label="أحمر"></button>
+          <button type="button" data-act="ct-color" data-c="#00e5ff" style="background:#00e5ff" aria-label="سماوي"></button>
+          <button type="button" data-act="ct-color" data-c="#39ff14" style="background:#39ff14" aria-label="أخضر"></button>
+          <button type="button" data-act="ct-color" data-c="#ff2fd0" style="background:#ff2fd0" aria-label="وردي"></button>
+          <button type="button" data-act="ct-color" data-c="#111111" style="background:#111111" aria-label="أسود"></button>
+        </div>
+        <div class="lo-lbl">سماكة الخطوط</div>
+        <div class="seg" id="lo-w">
+          <button type="button" data-act="ct-w" data-v="0.7">رفيع</button><button type="button" data-act="ct-w" data-v="1">عادي</button><button type="button" data-act="ct-w" data-v="1.6">سميك</button><button type="button" data-act="ct-w" data-v="2.4">سميك جداً</button>
+        </div>
+        <label class="fld">الفاصل بين الخطوط
+          <select id="lo-iv"><option value="0">تلقائي (حسب التكبير)</option><option value="2">كل 2 م</option><option value="5">كل 5 م</option><option value="10">كل 10 م</option><option value="20">كل 20 م</option><option value="50">كل 50 م</option><option value="100">كل 100 م</option></select>
+        </label>
+        <label class="switch-row"><span>أرقام الارتفاع على الخطوط</span><input type="checkbox" id="lo-labels"></label>
+      </div>
+    </div>
         <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
     <div class="ov-grid" id="ov-grid">
       <button type="button" class="ov-btn" data-act="ov-toggle" data-k="spring"><i>🌱</i><b>كشف الربيع</b><small>الخضرة من الأقمار الصناعية</small></button>

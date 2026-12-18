@@ -1303,3 +1303,16 @@ html.fz .sheet, html.fz.uiz .sheet { zoom: calc(var(--uiz, 1) * var(--fontz)); }
 #layer-grid .layer-card { position: relative; font-size: 13px; }
 #layer-grid .lc-img { width: 56px; height: 56px; }
 #layer-grid .layer-card.sel::after { content: "✓"; position: absolute; top: -4px; inset-inline-end: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 13px; line-height: 20px; text-align: center; }
+
+/* v3.46.5 — per-layer settings panel */
+.lay-opts { margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(0,0,0,.025); }
+.lo-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.lo-chips button { min-height: 44px; padding: 6px 16px; border-radius: 22px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; color: var(--ink); }
+.lo-chips button.on { border-color: var(--blue); color: var(--blue); background: #e8f0fe; }
+.lo-lbl { font-size: 13px; color: #4a4f55; margin: 10px 0 6px; }
+.lo-colors { display: flex; gap: 10px; flex-wrap: wrap; }
+.lo-colors button { width: 44px; height: 44px; border-radius: 50%; border: 3px solid rgba(0,0,0,.18); }
+.lo-colors button.on { box-shadow: 0 0 0 3px var(--blue); border-color: #fff; }
+.seg { display: flex; gap: 6px; }
+.seg button { flex: 1; min-height: 44px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; color: var(--ink); }
+.seg button.on { border-color: var(--blue); color: var(--blue); background: #e8f0fe; }
