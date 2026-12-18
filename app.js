@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.45.0';
+const APP_VERSION = '3.46.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -5546,13 +5546,16 @@ const MapView = {
   setLayer(key, silent) {
     if (key === 'vec') return this.setVectorLayer(silent);
     if (!LAYERS[key]) key = 'sat';
-    for (const l of [this.base, this.fb, this.bg, this.bgSat, this.vec]) if (l) this.map.removeLayer(l);
-    this.vec = null;
+    for (const l of [this.base, this.fb, this.bg, this.bgSat, this.vec, ...(this.over || [])]) if (l) this.map.removeLayer(l);
+    this.vec = null; this.over = [];
     // Bottom → top: Kingdom terrain (z≤9), Kingdom satellite (z≤11), other detailed layer, selected layer.
     this.bg = this.makeLayer(BG_LAYER, { cacheOnly: true, maxNative: BG_MAX_ZOOM, zIndex: 1 });
     this.bgSat = this.makeLayer('sat', { cacheOnly: true, maxNative: BG_SAT_MAX_ZOOM, zIndex: 2 });
     this.fb = this.makeLayer(key === 'sat' ? 'topo' : 'sat', { cacheOnly: true, zIndex: 3 });
     this.base = this.makeLayer(key, { zIndex: 4 });
+    // custom stack: chosen layers above the base, bottom → top = terrain, streets
+    const st = S.settings.stackOver || [], op = S.settings.stackOp || 0.55;
+    ['topo', 'osm'].forEach((k, i) => { if (st.includes(k) && k !== key) { const l = this.makeLayer(k, { zIndex: 5 + i }); l.setOpacity(op); this.over.push(l); } });
     S.settings.layer = key;
     saveSettings();
     updateLayerCards();
@@ -9062,7 +9065,13 @@ function setView(mode, auto = false) {
 }
 
 /** Highlight the active map type in the layers sheet. */
+function syncStackUI() {
+  const st = S.settings.stackOver || [];
+  $$('#stack-grid .ov-btn').forEach(b => b.classList.toggle('on', st.includes(b.dataset.layer) && b.dataset.layer !== S.settings.layer));
+  $('#stack-op-row').hidden = !st.length; $('#stack-op').value = S.settings.stackOp || 0.55;
+}
 function updateLayerCards() {
+  try { syncStackUI(); } catch (e) {}
   try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
   $$('.layer-card').forEach(c => c.classList.toggle('sel',
     S.view === 'radar' ? c.dataset.layer === 'radar' : c.dataset.layer === S.settings.layer));
@@ -9841,6 +9850,13 @@ const Actions = {
   'ex-kind'(el) { Explore.kind = el.dataset.k; Explore.render(); },
   'ex-go'(el) { Explore.pick(+el.dataset.i); },
   'open-layers'() { updateLayerCards(); syncSettingsForm(); Overlays.syncUI(); UI.openSheet('sheet-layers'); },
+  'stack-toggle'(el) {
+    const k = el.dataset.layer, st = new Set(S.settings.stackOver || []);
+    st.has(k) ? st.delete(k) : st.add(k);
+    S.settings.stackOver = [...st]; saveSettings();
+    if (MapView.map && S.settings.layer !== 'vec') MapView.setLayer(S.settings.layer, true);
+    syncStackUI();
+  },
   'layer-set'(el) {
     const k = el.dataset.layer;
     if (k === 'radar') setView('radar');
@@ -9995,6 +10011,8 @@ function bindUI() {
     S.settings.headingUp = e.target.checked; saveSettings(); syncSettingsForm(); Radar.draw(); MapView.applyBearing(); updateCompass();
   });
   $('#set-btnside').addEventListener('change', e => { S.settings.btnSide = e.target.value; saveSettings(); Fabs.apply(); });
+  $('#stack-op').addEventListener('input', e => { S.settings.stackOp = +e.target.value; (MapView.over || []).forEach(l => l.setOpacity(S.settings.stackOp)); });
+  $('#stack-op').addEventListener('change', () => saveSettings());
   $('#set-fabz').addEventListener('change', e => { S.settings.fabZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-fontz').addEventListener('change', e => { S.settings.fontZ = +e.target.value; saveSettings(); Fabs.apply(); });
   $('#set-hidebtns').addEventListener('change', e => { S.settings.hideBtns = e.target.checked; saveSettings(); Fabs.apply(); });

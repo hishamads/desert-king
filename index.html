@@ -215,6 +215,15 @@
       <button class="layer-card" data-act="layer-set" data-layer="osm"><span class="lc-img lc-osm"></span>شوارع</button>
       <button class="layer-card" data-act="layer-set" data-layer="vec"><span class="lc-img lc-vec"></span>رسومية</button>
     </div>
+    <h3 class="sub-h">تركيب شرائح فوق القاعدة <small class="muted">(مخصص)</small></h3>
+    <div class="ov-grid" id="stack-grid">
+      <button type="button" class="ov-btn" data-act="stack-toggle" data-layer="topo"><i>⛰️</i><b>تضاريس فوقها</b><small>شبه شفافة</small></button>
+      <button type="button" class="ov-btn" data-act="stack-toggle" data-layer="osm"><i>🛣️</i><b>شوارع فوقها</b><small>شبه شفافة</small></button>
+    </div>
+    <label class="fld" id="stack-op-row" hidden>شفافية الشرائح العلوية
+      <input type="range" id="stack-op" min="0.2" max="1" step="0.05">
+    </label>
+    <p class="hint">الترتيب: القاعدة (مثل قمر صناعي) في الأسفل، ثم التضاريس، ثم الشوارع، ثم طبقات الذكاء المكاني، والخطوط الكنتورية دائماً في الأعلى.</p>
     <p class="hint">إذا لم تتوفر صورة القمر الصناعي تظهر التضاريس المحفوظة مكانها تلقائياً. الرادار يعمل دائماً بدون خرائط.</p>
     <h3 class="sub-h">الذكاء المكاني (يحتاج إنترنت)</h3>
     <div class="ov-grid" id="ov-grid">
