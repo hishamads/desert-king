@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.47.2';
+const APP_VERSION = '3.47.3';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -661,17 +661,14 @@ const SpeedLimit = {
   paint(kmh) {
     this.show(this.cur);
     const lim = this.cur, now = Date.now(), margin = +S.settings.speedMargin || 5;
-    const overNow = lim != null && kmh != null && kmh > lim + margin;
-    if (overNow) {
+    // visual alert: immediately when you are even 1 km/h over the limit; clears the moment you are back at or under it
+    this.over = lim != null && kmh != null && Math.round(kmh) > lim;
+    // the chime keeps its own tolerance (setting) and a 3 s delay, once a minute
+    const overSound = lim != null && kmh != null && kmh > lim + margin;
+    if (overSound) {
       if (!this.overSince) this.overSince = now;
-      if (!this.over && now - this.overSince > 3000) {
-        this.over = true;
-        if (S.settings.speedWarn !== false && now - this.lastAlert > 60000) { this.lastAlert = now; this.beep(); }
-      }
-    } else {
-      this.overSince = 0;
-      if (this.over && (lim == null || kmh == null || kmh < lim + margin - 3)) this.over = false;
-    }
+      if (now - this.overSince > 3000 && S.settings.speedWarn !== false && now - this.lastAlert > 60000) { this.lastAlert = now; this.beep(); }
+    } else this.overSince = 0;
     document.body.classList.toggle('overspeed', this.over);
   },
   show(lim) {
@@ -6900,7 +6897,7 @@ const Cams = {
       (document.getElementById('stage') || document.body).appendChild(el);
     }
     const en = S.settings.voiceLang === 'en', t = this.TYPE[best.c[2]] || this.TYPE[9], ms = best.c[3];
-    const d = Math.max(0, Math.round(best.dist / 10) * 10), kmh = (p.speed || 0) * 3.6, over = ms && kmh > ms + 3;
+    const d = Math.max(0, Math.round(best.dist / 10) * 10), kmh = (p.speed || 0) * 3.6, over = ms && Math.round(kmh) > ms;
     el.querySelector('b').textContent = en ? `${t[1]} ahead` : `${t[0]} أمامك — نراقبك`;
     el.querySelector('small').textContent = over ? (en ? `Slow down — limit ${ms}` : `خفّف السرعة — المسموح ${ms}`) : (ms ? (en ? `Limit ${ms}` : `السرعة المحددة ${ms}`) : (en ? 'Watch your speed' : 'انتبه لسرعتك'));
     el.querySelector('strong').textContent = d + (en ? ' m' : ' م');
