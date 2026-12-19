@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.49.3';
+const APP_VERSION = '3.49.4';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3737,7 +3737,7 @@ const Guide = {
     $('#guide-bottom').hidden = false;
     document.body.classList.add('guiding');
     $('#guide').classList.remove('arrived');
-    UI.closeSheet();
+    if (!silent) UI.closeSheet();     // a silent re-plan (reroute / add-stop) must not shut the radio, chat or settings the driver has open
     this.update();
     MapView.renderPlan();
     MapView.renderGuide();
