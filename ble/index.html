@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>كاشف البلوتوث — الثلاجة</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0d1520;color:#e8eef6;font:15px/1.5 -apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;padding:14px 14px 90px}
+h1{font-size:19px;margin:4px 0 2px}
+p.s{margin:0 0 12px;color:#8fa1b6;font-size:13px}
+.card{background:#16212f;border:1px solid #243349;border-radius:14px;padding:12px;margin:10px 0}
+button{font:inherit;border:0;border-radius:11px;padding:11px 14px;background:#2a3b52;color:#e8eef6}
+button.p{background:#4ea1ff;color:#06203d;font-weight:700}
+button:disabled{opacity:.45}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>button{flex:1;min-width:120px}
+textarea,input{width:100%;background:#0d1520;border:1px solid #243349;border-radius:10px;color:#e8eef6;padding:9px;font:13px monospace;direction:ltr}
+label{font-size:13px;color:#8fa1b6;display:block;margin:8px 0 4px}
+#log{white-space:pre-wrap;word-break:break-all;font:12px/1.55 ui-monospace,Menlo,monospace;direction:ltr;text-align:left;max-height:55vh;overflow:auto;background:#0a111a;border-radius:10px;padding:10px;border:1px solid #1d2b3e}
+.ok{color:#43d17a}.er{color:#ff6b6b}.nt{color:#ffc65a}.hd{color:#6fb6ff}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;background:#243349}
+</style>
+</head>
+<body>
+<h1>🧊 كاشف بلوتوث الثلاجة</h1>
+<p class="s">للقراءة فقط: يعرض ما تبثّه الثلاجة وخدماتها وقيمها، دون إرسال أي أمر لها.</p>
+
+<div class="card">
+  <span class="badge" id="sup">…</span>
+  <p class="s" style="margin:8px 0 0">قبل البدء: أغلق تطبيق ARB تماماً (الثلاجة تقبل اتصالاً واحداً)، وتأكد أن الثلاجة تعمل وبلوتوث الجوال مفتوح.</p>
+</div>
+
+<div class="card">
+  <div class="row">
+    <button class="p" id="go">① ابحث واتصل</button>
+    <button id="adv" disabled>② راقب البث فقط</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="rd" disabled>قراءة كل القيم</button>
+    <button id="disc" disabled>قطع الاتصال</button>
+  </div>
+  <label>UUID إضافي للخدمات (اختياري، واحد في كل سطر)</label>
+  <textarea id="extra" rows="2" placeholder="مثال: 0000abcd-0000-1000-8000-00805f9b34fb"></textarea>
+</div>
+
+<div class="card">
+  <div class="row">
+    <button id="copy">📋 نسخ السجل</button>
+    <button id="clr">مسح</button>
+  </div>
+  <div id="log" style="margin-top:10px"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (i) { return document.getElementById(i); };
+  var logEl = $('log'), lines = [];
+  function log(t, c) {
+    var ts = new Date().toTimeString().slice(0, 8);
+    lines.push('[' + ts + '] ' + t);
+    var d = document.createElement('div'); d.className = c || ''; d.textContent = '[' + ts + '] ' + t;
+    logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+  }
+  function hex(dv) {
+    var o = []; for (var i = 0; i < dv.byteLength; i++) o.push(('0' + dv.getUint8(i).toString(16)).slice(-2));
+    return o.join(' ');
+  }
+  function decode(dv) {
+    var n = dv.byteLength, s = '', i, out = [];
+    for (i = 0; i < n; i++) { var b = dv.getUint8(i); s += (b >= 32 && b < 127) ? String.fromCharCode(b) : '.'; }
+    out.push('ascii="' + s + '"');
+    if (n >= 1) out.push('u8=' + Array.prototype.map.call(new Uint8Array(dv.buffer, dv.byteOffset, n), function (x) { return x; }).join(','));
+    if (n >= 2) {
+      var le = [], be = [];
+      for (i = 0; i + 1 < n; i += 2) { le.push(dv.getInt16(i, true)); be.push(dv.getInt16(i, false)); }
+      out.push('i16le=' + le.join(',')); out.push('i16be=' + be.join(','));
+    }
+    return out.join(' | ');
+  }
+  function props(p) {
+    var a = []; ['broadcast', 'read', 'writeWithoutResponse', 'write', 'notify', 'indicate'].forEach(function (k) { if (p[k]) a.push(k); });
+    return a.join('+') || '-';
+  }
+
+  var supported = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+  $('sup').textContent = supported ? '✓ المتصفح يدعم Web Bluetooth' : '✗ هذا المتصفح لا يدعم Web Bluetooth';
+  $('sup').style.background = supported ? '#173b27' : '#4a1d1d';
+  if (!supported) {
+    log('Safari على آيفون لا يدعم Web Bluetooth. افتح هذا الرابط داخل تطبيق Bluefy (مجاني من App Store) أو Chrome على أندرويد.', 'er');
+    $('go').disabled = true;
+  }
+
+  var dev = null, server = null, chars = [];
+
+  function serviceList() {
+    var l = ['generic_access', 'generic_attribute', 'device_information', 'battery_service', 'environmental_sensing', 'automation_io',
+      '6e400001-b5a3-f393-e0a9-e50e24dcca9e', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000fe59-0000-1000-8000-00805f9b34fb'];
+    var i; try {
+      for (i = 0xFF00; i <= 0xFFFF; i++) l.push(i);
+      for (i = 0xFE00; i <= 0xFEFF; i++) l.push(i);
+    } catch (e) {}
+    $('extra').value.split(/\s+/).forEach(function (u) { u = u.trim().toLowerCase(); if (u) l.push(u); });
+    return l;
+  }
+
+  function advHandler(ev) {
+    var s = 'ADV name=' + (ev.name || '?') + ' rssi=' + ev.rssi;
+    if (ev.txPower !== undefined && ev.txPower !== null) s += ' tx=' + ev.txPower;
+    if (ev.uuids && ev.uuids.length) s += ' uuids=' + ev.uuids.join(',');
+    log(s, 'nt');
+    if (ev.manufacturerData) ev.manufacturerData.forEach(function (v, k) { log('  mfr 0x' + k.toString(16) + ' : ' + hex(v) + '   ' + decode(v), 'hd'); });
+    if (ev.serviceData) ev.serviceData.forEach(function (v, k) { log('  svcdata ' + k + ' : ' + hex(v) + '   ' + decode(v), 'hd'); });
+  }
+  var advOn = false;
+  function startAdv() {
+    if (!dev || advOn || !dev.watchAdvertisements) return Promise.resolve();
+    dev.addEventListener('advertisementreceived', advHandler);
+    return dev.watchAdvertisements().then(function () { advOn = true; log('بدأت مراقبة البث (advertisements)…', 'ok'); })
+      .catch(function (e) { log('مراقبة البث غير مدعومة هنا: ' + e.message, 'nt'); });
+  }
+
+  $('go').onclick = function () {
+    log('فتح نافذة اختيار الجهاز… اختر الثلاجة (قد يكون اسمها ARB أو رقماً).', 'hd');
+    navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: serviceList() }).then(function (d) {
+      dev = d; log('تم اختيار: ' + (d.name || '(بلا اسم)') + '  id=' + d.id, 'ok');
+      $('adv').disabled = false;
+      d.addEventListener('gattserverdisconnected', function () { log('انقطع الاتصال', 'nt'); $('rd').disabled = true; $('disc').disabled = true; });
+      return startAdv().then(function () { return d.gatt.connect(); });
+    }).then(function (s) {
+      if (!s) return;
+      server = s; log('متصل بالخادم GATT', 'ok');
+      $('disc').disabled = false;
+      return server.getPrimaryServices();
+    }).then(function (svcs) {
+      if (!svcs) return;
+      log('الخدمات المتاحة: ' + svcs.length, 'hd');
+      chars = [];
+      return svcs.reduce(function (pr, sv) {
+        return pr.then(function () {
+          log('SERVICE ' + sv.uuid, 'hd');
+          return sv.getCharacteristics().then(function (cs) {
+            cs.forEach(function (c) { chars.push(c); log('  CHAR ' + c.uuid + '  [' + props(c.properties) + ']'); });
+          }).catch(function (e) { log('  تعذّر سرد الخصائص: ' + e.message, 'er'); });
+        });
+      }, Promise.resolve());
+    }).then(function () {
+      if (!chars.length) { if (server) log('لم تظهر خدمات. جرّب إضافة UUID للخدمة في الخانة أعلاه، أو راقب البث فقط.', 'nt'); return; }
+      $('rd').disabled = false;
+      return readAll();
+    }).catch(function (e) { log('خطأ: ' + (e && e.message || e), 'er'); });
+  };
+
+  function readAll() {
+    var rs = chars.filter(function (c) { return c.properties.read; });
+    var ns = chars.filter(function (c) { return c.properties.notify || c.properties.indicate; });
+    log('قراءة ' + rs.length + ' قيمة، والاشتراك في ' + ns.length + ' إشعار…', 'hd');
+    var p = Promise.resolve();
+    rs.forEach(function (c) {
+      p = p.then(function () {
+        return c.readValue().then(function (v) { log('READ ' + c.uuid + ' = ' + hex(v) + '   ' + decode(v), 'ok'); })
+          .catch(function (e) { log('READ ' + c.uuid + ' فشل: ' + e.message, 'er'); });
+      });
+    });
+    ns.forEach(function (c) {
+      p = p.then(function () {
+        c.addEventListener('characteristicvaluechanged', function (ev) {
+          var v = ev.target.value; log('NOTIFY ' + c.uuid + ' = ' + hex(v) + '   ' + decode(v), 'ok');
+        });
+        return c.startNotifications().then(function () { log('مشترك في ' + c.uuid, 'ok'); })
+          .catch(function (e) { log('اشتراك ' + c.uuid + ' فشل: ' + e.message, 'er'); });
+      });
+    });
+    return p.then(function () { log('انتهت القراءة الأولى. اترك الصفحة مفتوحة نصف دقيقة لتظهر الإشعارات.', 'nt'); });
+  }
+
+  $('rd').onclick = function () { readAll(); };
+  $('adv').onclick = function () { startAdv(); };
+  $('disc').onclick = function () { if (dev && dev.gatt.connected) dev.gatt.disconnect(); };
+  $('clr').onclick = function () { logEl.textContent = ''; lines = []; };
+  $('copy').onclick = function () {
+    var t = lines.join('\n');
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { log('نُسخ السجل', 'ok'); })
+      .catch(function () {
+        var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); log('نُسخ السجل', 'ok'); } catch (e) { log('تعذّر النسخ، حدّد النص يدوياً', 'er'); }
+        document.body.removeChild(ta);
+      });
+  };
+  log('جاهز. اضغط ① ثم اختر الثلاجة.');
+})();
+</script>
+</body>
+</html>
