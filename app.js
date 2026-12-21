@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.52.0';
+const APP_VERSION = '3.53.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1918,7 +1918,7 @@ const Push = {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) try { if (Group.joined) { Group._lastPos = 0; Group._lastInfo = 0; Group.timers(); Group.tick(); } } catch (e) {} });
 const Group = {
   cur: null,                      // { gid, lid, ln, at, dest, seen } — the group known on this frequency
-  joined: false, members: {}, hist: [], declined: {}, lastDest: 0, lay: null, _t: null, _lastInfo: 0, _lastPos: 0,
+  joined: false, members: {}, hist: [], declined: {}, lastDest: 0, route: null, myRoute: null, _rT: 0, lay: null, _t: null, _lastInfo: 0, _lastPos: 0,
   COL: ['#e8590c', '#7b1fa2', '#00897b', '#c2185b', '#1565c0', '#827717', '#d84315', '#455a64'],
   me() { return Radio.me(); },
   on() { return !!(S.settings.radioOn && Radio.topic()); },
@@ -1937,7 +1937,7 @@ const Group = {
     this.joined = true; this.members = {}; this.lastDest = 0; this.hist = []; this.topic = Radio.topic();
     this.beat(); this.timers(); this.render();
     UI.toast('👑 أنشأت المجموعة — أنت الرئيس. المشتركون على التردد سيصلهم طلب انضمام', 5000);
-    if (S.target && S.target.dest) this.autoDest(S.target.dest);
+    if (S.target && S.target.dest) { this.autoDest(S.target.dest); if (S.target.pts) this.autoRoute(S.target.pts, S.target.dest); }
   },
   join(auto) {
     if (!this.cur || this.joined) return;
@@ -1958,7 +1958,7 @@ const Group = {
     this.send('gend', { n: Radio.name() }); this.cleanup(); UI.toast('أُنهيت المجموعة');
   },
   cleanup() {
-    this.joined = false; this.cur = null; this.members = {}; this.hist = []; this.lastDest = 0; this.stopTimers(); this.ask(null); this.drawMembers(); this.render();
+    this.joined = false; this.cur = null; this.members = {}; this.hist = []; this.lastDest = 0; this.route = null; this.myRoute = null; this.stopTimers(); this.ask(null); this.drawMembers(); this.render();
   },
   dissolve(msg) { this.cleanup(); if (msg) UI.toast(msg, 5000); },
   /* ---- timers ---- */
@@ -1993,11 +1993,12 @@ const Group = {
     const c = this.cur;
     if (d.t === 'ginfo') return this.onInfo(d);
     if (!c || d.gid !== c.gid) return;
-    if (d.t === 'gjoin') { if (this.joined) { this.members[d.from] = Object.assign(this.members[d.from] || {}, { n: d.n, t: Date.now() }); if (this.isLeader()) { this.send('ginfo', { lid: c.lid, ln: c.ln, cat: c.at, dest: c.dest }, d.from); if (this.hist.length) this.send('ghist', { hist: this.hist }, d.from); } this.render(); } }
+    if (d.t === 'gjoin') { if (this.joined) { this.members[d.from] = Object.assign(this.members[d.from] || {}, { n: d.n, t: Date.now() }); if (this.isLeader()) { this.send('ginfo', { lid: c.lid, ln: c.ln, cat: c.at, dest: c.dest }, d.from); if (this.hist.length) this.send('ghist', { hist: this.hist }, d.from); if (this.myRoute) this.send('groute', { did: this.myRoute.did, pts: this.myRoute.pts }, d.from); } this.render(); } }
     else if (d.t === 'gpos') { if (this.joined) { this.members[d.from] = { n: d.n, lat: d.lat, lon: d.lon, v: d.v, hd: d.hd, t: Date.now() }; this.drawMembers(); this.render(); } }
     else if (d.t === 'ghist') { (d.hist || []).forEach(x => this.remember(x)); this.render(); }
     else if (d.t === 'gleave') { delete this.members[d.from]; this.drawMembers(); this.render(); }
     else if (d.t === 'gend') { if (d.from === c.lid) this.dissolve('أنهى «' + (d.n || c.ln) + '» المجموعة'); }
+    else if (d.t === 'groute') { if (this.joined && d.from === c.lid && Array.isArray(d.pts) && d.pts.length > 1) { this.route = { did: d.did, pts: d.pts.slice(0, 160) }; this.drawMembers(); } }
     else if (d.t === 'gdest') { if (this.joined && d.from === c.lid && d.dest) { c.dest = d.dest; this.onDest(d.dest); } }
   },
   onInfo(d) {
@@ -2040,9 +2041,35 @@ const Group = {
     if (d && haversine(d.lat, d.lon, +to.lat, +to.lon) < 50) return;
     this.sendDest({ name: to.name || 'وجهة', lat: to.lat, lon: to.lon });
   },
+  /** Few points are enough to draw the leader's road on a member's map (≈35 m tolerance, ≤100 points). */
+  thin(pts) {
+    const n = pts.length; if (n <= 2) return pts.slice();
+    const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const st = [[0, n - 1]], T = 0.00032;
+    while (st.length) {
+      const [a, b] = st.pop(); let md = 0, mi = -1;
+      const ax = pts[a][1], ay = pts[a][0], bx = pts[b][1], by = pts[b][0], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      for (let i = a + 1; i < b; i++) {
+        let t = L ? ((pts[i][1] - ax) * dx + (pts[i][0] - ay) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+        const ex = ax + t * dx - pts[i][1], ey = ay + t * dy - pts[i][0], d = ex * ex + ey * ey;
+        if (d > md) { md = d; mi = i; }
+      }
+      if (mi > 0 && md > T * T) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+    }
+    let out = pts.filter((_, i) => keep[i]);
+    while (out.length > 100) out = out.filter((_, i) => i % 2 === 0 || i === out.length - 1);
+    return out;
+  },
+  /** The leader's guided route → the group (once per change, at most every 12 s). */
+  autoRoute(pts, to) {
+    if (!this.isLeader() || !this.cur || !this.cur.dest || !pts || pts.length < 2) return;
+    const d = this.cur.dest; if (to && haversine(d.lat, d.lon, +to.lat, +to.lon) > 80) return;
+    this.myRoute = { did: d.id, pts: this.thin(pts).map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]) };
+    const now = Date.now(); if (now - this._rT < 12000) return; this._rT = now;
+    this.send('groute', { did: this.myRoute.did, pts: this.myRoute.pts });
+  },
   onDest(dest) {
     if (!dest || dest.id <= this.lastDest || this.isLeader()) return;
-    this.lastDest = dest.id; this.remember(dest);
+    this.lastDest = dest.id; this.remember(dest); if (this.route && this.route.did !== dest.id) { this.route = null; this.drawMembers(); }
     if (S.settings.groupAuto) { UI.toast('📍 وجهة المجموعة: ' + dest.name, 3500); this.go(dest); return; }
     this.ask('📍 وجهة المجموعة', 'حدد الرئيس «' + (this.cur ? this.cur.ln : '') + '» الوجهة: ' + dest.name, '🚗 توجّه', 'لاحقاً', () => this.go(dest), null);
     try { Radio.sndIn(); } catch (e) {}
@@ -2068,6 +2095,11 @@ const Group = {
     const m = MapView.map; if (!m) return;
     this.lay = this.lay || L.layerGroup().addTo(m); this.lay.clearLayers();
     if (!this.joined || !this.cur) return;
+    if (this.route && !this.isLeader() && this.cur.dest && this.route.did === this.cur.dest.id) {      // the leader's road, dashed in the leader's colour
+      const lc = this.col(this.cur.lid);
+      L.polyline(this.route.pts, { color: '#fff', weight: 8, opacity: .8, interactive: false }).addTo(this.lay);
+      L.polyline(this.route.pts, { color: lc, weight: 5, opacity: .95, dashArray: '10 9', interactive: false }).addTo(this.lay);
+    }
     const now = Date.now();
     Object.keys(this.members).forEach(id => {
       const p = this.members[id]; if (p.lat == null || id === this.me()) return;
@@ -3739,7 +3771,7 @@ const Guide = {
     Store.kvSet('activePlan', plan).catch(() => {});
     if (S.settings.speedLimit) setTimeout(() => SpeedLimit.prefetchRoute(plan.pts), 1500);
     this.setPath(plan.name, plan.pts, { isPlan: true, segKind: plan.segKind, steps: plan.steps, parts: plan.parts, dest: plan.to, segT: plan.segT, stops: plan.stops || [] }, silent);
-    try { Group.autoDest(plan.to); } catch (e) {}      // the group leader's destination goes to the group by itself
+    try { Group.autoDest(plan.to); Group.autoRoute(plan.pts, plan.to); } catch (e) {}      // the group leader's destination goes to the group by itself
   },
 
   /** Common set-up for any polyline target. */
