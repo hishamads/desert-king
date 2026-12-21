@@ -1462,3 +1462,14 @@ html.night .fab { background: #2b2f36; color: #e8eaed; border-color: rgba(255,25
 body.no-fix .tele-speed small, body.no-fix .nav-spd small { font-size: 0; }
 body.no-fix .tele-speed small::after, body.no-fix .nav-spd small::after { content: "لا إشارة GPS"; font-size: 11px; }
 html.night .tour-card { background: #202124; } html.night .tour-ic { background: #1b2a41; } html.night .set-q { background: #2b2f36; color: #e8eaed; }
+
+/* v3.54 — the graphic map is the base: a wide first card, the photo layers below as options */
+#layer-grid .layer-main { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 14px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 16px; background: var(--card); font-size: 15px; color: var(--ink); text-align: start; }
+#layer-grid .layer-main .lc-img { width: 64px; height: 64px; flex: none; }
+#layer-grid .layer-main .lm-t { display: flex; flex-direction: column; gap: 2px; }
+#layer-grid .layer-main .lm-t b { font-size: 16px; }
+#layer-grid .layer-main .lm-t small { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+#layer-grid .layer-main.sel { border-color: var(--blue); background: #e8f0fe; }
+#layer-grid .layer-main.sel .lm-t b { color: var(--blue); }
+html.night #layer-grid .layer-main.sel { background: #1b2a41; }
+#layer-grid .layer-main + .layer-card { margin-top: 0; }

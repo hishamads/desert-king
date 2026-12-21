@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.53.0';
+const APP_VERSION = '3.54.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2851,7 +2851,7 @@ const DEFAULT_SETTINGS = {
   wakeLock: true,    // keep screen on
   autoRadar: false,  // switch to radar automatically when tiles are missing (off: the vector map is used)
   headingUp: false,  // radar rotates with heading
-  layer: 'sat',
+  layer: 'vec',      // the graphic (vector) map is the base map; the photo layers are options on top
   uiLang: 'ar',      // app language: 'ar' | 'en'
   voiceOn: true,     // spoken guidance
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
@@ -5825,7 +5825,7 @@ const MapView = {
   },
 
   /** Switch base layer (and rebuild the fallback stack). */
-  setLayer(key, silent) {
+  setLayer(key, silent, keep) {
     if (key === 'vec') return this.setVectorLayer(silent);
     if (!LAYERS[key]) key = 'sat';
     for (const l of [this.base, this.fb, this.bg, this.bgSat, this.vec, ...(this.over || [])]) if (l) this.map.removeLayer(l);
@@ -5839,8 +5839,7 @@ const MapView = {
     const st = S.settings.stackOver || [], ops = S.settings.stackOps || {};
     this.overMap = {};
     ['topo', 'osm'].forEach((k, i) => { if (st.includes(k) && k !== key) { const l = this.makeLayer(k, { zIndex: 5 + i }); l.setOpacity(ops[k] || 0.55); this.over.push(l); this.overMap[k] = l; } });
-    S.settings.layer = key;
-    saveSettings();
+    if (!keep) { S.settings.layer = key; saveSettings(); }      // keep = shown only as a stand-in; the saved choice stays
     updateLayerCards();
     if (!silent) UI.toast('الخريطة: ' + LAYERS[key].name);
   },
@@ -5849,9 +5848,9 @@ const MapView = {
   async setVectorLayer(silent) {
     const layer = await Vector.makeLayer();
     if (!layer) {
-      if (!Vector.broken) UI.toast('الخريطة الرسومية غير محفوظة بعد — نزّلها من «حفظ المنطقة» (تحتاج إنترنت مرة واحدة)', 4500);
-      if (S.settings.layer === 'vec') { S.settings.layer = 'sat'; saveSettings(); }
-      if (!this.base) this.setLayer('sat', true);
+      if (!Vector.broken && !this._vecHint) { this._vecHint = 1; UI.toast('الخريطة الرسومية تحتاج إنترنت أو تنزيلاً مرة واحدة — تُعرض الأقمار الصناعية الآن', 5000); }
+      if (!silent && S.settings.layer === 'vec') { S.settings.layer = 'sat'; saveSettings(); }      // you asked for another map by hand
+      if (!this.base) this.setLayer('sat', true, true);                                             // stand-in; the saved choice stays «رسومية»
       updateLayerCards();
       return;
     }
@@ -8365,7 +8364,10 @@ const Vector = {
     const online = navigator.onLine !== false;
     if (!meta) {
       if (!online) return null;
-      UI.toast('🌐 الخريطة الرسومية تُعرض من الإنترنت — نزّلها من «حفظ المنطقة» لتعمل بدونه', 5000);
+      try {   // it is the default map now, so remind only once every three days, not at every start
+        const last = +localStorage.getItem('dk_vecweb') || 0;
+        if (Date.now() - last > 3 * 86400000) { localStorage.setItem('dk_vecweb', String(Date.now())); UI.toast('🌐 الخريطة الرسومية تُعرض من الإنترنت — نزّلها من «حفظ المنطقة» لتعمل بدونه', 5000); }
+      } catch (e) {}
       return this.remoteLayer();
     }
     if (meta.apk) {
@@ -9399,7 +9401,8 @@ function setView(mode, auto = false) {
 
 /** Highlight the active map type in the layers sheet. */
 function syncStackUI() {
-  const vec = S.settings.layer === 'vec', st = vec ? [] : [S.settings.layer, ...(S.settings.stackOver || [])];
+  const shown = (typeof MapView !== 'undefined' && MapView.vec) ? 'vec' : (S.settings.layer === 'vec' ? 'sat' : S.settings.layer);   // what is really on screen
+  const vec = shown === 'vec', st = vec ? [] : [shown, ...(S.settings.stackOver || [])];
   $$('#layer-grid [data-layer]').forEach(b => b.classList.toggle('sel', b.dataset.layer === 'vec' ? vec : st.includes(b.dataset.layer)));
   $$('#layer-grid [data-k]').forEach(b => b.classList.toggle('sel', Overlays.on(b.dataset.k)));
   // settings panel: one chip per layer that has its own settings; the last one touched is open
@@ -9425,7 +9428,7 @@ const Contour = {
 };
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
-  try { const k = S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
+  try { const k = (typeof MapView !== 'undefined' && MapView.vec) ? 'vec' : S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
 }
 
 /** Bottom bar: which tab looks active. */
@@ -10723,6 +10726,7 @@ async function boot() {
   // Load persisted data.
   const saved = await Store.kvGet('settings', null).catch(() => null);
   if (saved) S.settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (!S.settings.layerV3) { S.settings.layer = 'vec'; S.settings.layerV3 = 1; saveSettings(); }     // v3.54: the graphic map became the default, once for everybody
   if (!S.settings.meStylePicked) S.settings.meStyle = 'arrow';      // the arrow, unless you picked another shape yourself
   // Safe start: if the last start never finished (the page crashed, e.g. out of memory on an
   // iPhone) or the address has ?safe, start without 3D and country maps, and say so.
