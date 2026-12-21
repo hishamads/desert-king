@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.54.0';
+const APP_VERSION = '3.55.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -9893,6 +9893,8 @@ const SetUI = {
       h.addEventListener('click', tgl);
       h.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgl(); } });
     });
+    const fs = document.getElementById('set-faststart');
+    if (fs) { fs.checked = S.settings.fastStart !== false; fs.addEventListener('change', () => { S.settings.fastStart = fs.checked; saveSettings(); UI.toast(fs.checked ? '⚡ البدء السريع مفعّل' : 'ستظهر شاشة البداية عند كل تشغيل'); }); }
     const q = document.getElementById('set-q'); if (!q) return;
     q.addEventListener('input', () => {
       const t = q.value.trim().toLowerCase();
@@ -9929,10 +9931,25 @@ const Tour = {
 };
 
 const Actions = {
+  /** Installed app that was started once before: no start screen — straight to the map and GPS.
+   *  The compass prompt and keep-awake need a finger, so they run on the first tap. */
+  fastStart() {
+    $('#start-overlay').hidden = true; S.started = true; GPS.start();
+    if (S.settings.wakeLock) WakeLock.acquire().catch(() => {});
+    const evs = ['touchend', 'click'];
+    const once = () => {
+      evs.forEach(t => document.removeEventListener(t, once, true));
+      try { Heading.enable(); } catch (e) {}
+      try { if (S.settings.wakeLock && !WakeLock.sentinel) WakeLock.acquire().catch(() => {}); } catch (e) {}
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
+    };
+    evs.forEach(t => document.addEventListener(t, once, { capture: true, passive: true }));
+  },
   /* ----- start overlay: one user gesture unlocks GPS, compass, wake lock ----- */
   async start() {
     $('#start-overlay').hidden = true;
     S.started = true;
+    try { localStorage.setItem('dk_started', '1'); } catch (e) {}
     GPS.start();
     await Heading.enable();
     if (S.settings.wakeLock) await WakeLock.acquire();
@@ -10743,14 +10760,15 @@ async function boot() {
   }
   LG.setUI(S.settings.uiLang);
   Voice.init();
-  S.tracks = await Store.getAll('tracks').catch(() => []);
-  S.waypoints = await Store.getAll('waypoints').catch(() => []);
+  {   // three independent reads at once instead of one after another (each is a database round trip)
+    const [trk, wps, rgs] = await Promise.all([Store.getAll('tracks').catch(() => []), Store.getAll('waypoints').catch(() => []), Store.kvGet('regions', []).catch(() => [])]);
+    S.tracks = trk; S.waypoints = wps; S.regions = rgs || [];
+  }
   if (!S.waypoints.length) {
     const n = await restoreWpBackup();
     if (n) setTimeout(() => UI.toast(`✔ تمت استعادة ${n} موقع من النسخة الاحتياطية`), 1500);
   } else scheduleWpBackup();
   try { await CampClean.run(); } catch (e) {}
-  S.regions = (await Store.kvGet('regions', []).catch(() => [])) || [];
   await Recorder.restore();
 
   Waypoints.initForm();
@@ -10795,13 +10813,21 @@ async function boot() {
       const av2 = $('#app-version'); if (av2) av2.textContent += ` · آخر إصدار على GitHub: ${j.v}`;
     }).catch(() => {}); }
   registerSW();
-  ApkUpdate.auto();
   if (window.AndroidApp) document.body.classList.add('apk');
-  Share.start();
-  Radio.start();
+  setTimeout(() => {          // network things wait until the map is on screen — they never delay the first paint
+    try { ApkUpdate.auto(); } catch (e) {}
+    try { Share.start(); } catch (e) {}
+    try { Radio.start(); } catch (e) {}
+  }, 900);
   Quick.render(); try { Chat.mark(); } catch (e) {}
   FabFit.init();
   Vector.refreshUI();
+
+  // Installed app, started before: open straight onto the map (no start screen).
+  try {
+    const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (standalone && localStorage.getItem('dk_started') === '1' && S.settings.fastStart !== false && !window.SAFE_MODE && !S.started && !/[?&]slow/.test(location.search)) Actions.fastStart();
+  } catch (e) {}
 
   // First run (or storage was wiped): add the bundled camping sites automatically.
   if (!(await Store.kvGet('sitesLoaded', false).catch(() => false))) {
