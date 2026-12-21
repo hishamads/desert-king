@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.56.0';
+const APP_VERSION = '3.57.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -10823,6 +10823,26 @@ async function boot() {
   Quick.render(); try { Chat.mark(); } catch (e) {}
   FabFit.init();
   Vector.refreshUI();
+
+  // Safari sometimes drops the map canvases (memory pressure → white screen). Look again when the app comes back,
+  // and every few seconds while it is open; if the map has no tiles at all, rebuild the layer (at most once every 20 s).
+  const Heal = {
+    last: 0,
+    tiles() { return document.querySelectorAll('.leaflet-tile-pane canvas, .leaflet-tile-pane img').length; },
+    check(why) {
+      try {
+        const m = MapView.map; if (!m || S.view !== 'map' || document.visibilityState !== 'visible') return;
+        m.invalidateSize(false);
+        if (this.tiles() > 0 || Date.now() - this.last < 20000) return;
+        if (navigator.onLine === false && !(MapView.vec || Vector.hasData)) return;       // nothing could be drawn anyway
+        this.last = Date.now();
+        if (S.settings.layer === 'vec' || MapView.vec) MapView.setVectorLayer(true, MapView.standIn); else MapView.setLayer(S.settings.layer, true, true);
+      } catch (e) {}
+    }
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => Heal.check('vis'), 1200); });
+  addEventListener('pageshow', () => setTimeout(() => Heal.check('show'), 1200));
+  setInterval(() => Heal.check('tick'), 6000);
 
   // Back online: put the chosen map back if a stand-in was on screen (saved graphic map for streets, or photos for the graphic map).
   addEventListener('online', () => { try {

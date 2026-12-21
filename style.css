@@ -1397,9 +1397,9 @@ button:focus-visible, [data-act]:focus-visible, input:focus-visible, select:focu
 /* the floating buttons: one family — same size, ring and shadow */
 .fab { box-shadow: var(--shadow); border: 1px solid rgba(60, 64, 67, .08); }
 /* sheets: softer lift and a clearer grab handle */
-.sheet { box-shadow: 0 -8px 32px rgba(32, 33, 36, .22); border-radius: 22px 22px 0 0; }
+.sheet { box-shadow: 0 -4px 14px rgba(32, 33, 36, .22); border-radius: 22px 22px 0 0; }
 .sheet::before { width: 40px; height: 5px; background: #c4c7cc; }
-.backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+/* (no backdrop-filter: blurring the live map under every sheet is what makes Safari drop the screen to white) */
 /* top search pill and bottom tabs: light glass so the map stays visible beneath */
 .topbar { box-shadow: var(--shadow); }
 /* start screen: the three permissions as a tidy card */
@@ -1436,7 +1436,7 @@ html.night .fab { background: #2b2f36; color: #e8eaed; border-color: rgba(255,25
 /* =====================================================================
  * v3.52 — onboarding tour, tidy settings, honest speed widget
  * ===================================================================== */
-.tour { position: fixed; inset: 0; z-index: 5000; background: rgba(20, 24, 30, .6); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+.tour { position: fixed; inset: 0; z-index: 5000; background: rgba(20, 24, 30, .6); 
   display: flex; align-items: flex-end; justify-content: center; padding: 16px calc(var(--sar) + 16px) calc(var(--sab) + 20px) calc(var(--sal) + 16px); }
 .tour[hidden] { display: none; }
 .tour-card { width: 100%; max-width: 440px; background: var(--card); border-radius: 26px; padding: 26px 22px 18px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.4); }
