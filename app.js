@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.51.0';
+const APP_VERSION = '3.52.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3359,6 +3359,7 @@ const GPS = {
     // a readable word next to the dot, so the colour isn't the only signal
     const lbl = { off: 'GPS متوقف', search: 'يبحث…', good: 'GPS', fair: 'GPS متوسط', poor: 'GPS ضعيف', denied: 'GPS مرفوض' }[st] || 'GPS';
     const l = $('#gps-lbl'); if (l) l.textContent = lbl;
+    document.body.classList.toggle('no-fix', !(st === 'good' || st === 'fair' || st === 'poor'));   // speed widgets say WHY they show --
     const c = $('#gps-chip'); if (c) c.className = 'gps-chip gps-' + st;
   }
 };
@@ -9844,6 +9845,54 @@ function syncSettingsForm() {
 const findTrack = id => S.tracks.find(t => t.id === id);
 const findWp = id => S.waypoints.find(w => w.id === id);
 
+/* ---- settings: collapsible groups + search (tap a title to open / close) ---- */
+const SetUI = {
+  init() {
+    const sh = document.getElementById('sheet-menu'); if (!sh || this._on) return; this._on = true;
+    const groups = [].slice.call(sh.querySelectorAll('.menu-group'));
+    groups.forEach((g, i) => {
+      const h = g.querySelector(':scope > h3'); if (!h) return;
+      h.classList.add('mg-h'); h.setAttribute('role', 'button'); h.setAttribute('tabindex', '0');
+      if (i > 0) g.classList.add('collapsed');                               // the first group stays open as a hint
+      const tgl = () => g.classList.toggle('collapsed');
+      h.addEventListener('click', tgl);
+      h.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgl(); } });
+    });
+    const q = document.getElementById('set-q'); if (!q) return;
+    q.addEventListener('input', () => {
+      const t = q.value.trim().toLowerCase();
+      sh.classList.toggle('searching', !!t);
+      groups.forEach(g => {
+        const hit = !t || g.textContent.toLowerCase().indexOf(t) >= 0;
+        g.classList.toggle('nomatch', !hit);
+        if (t && hit) g.classList.remove('collapsed');
+      });
+    });
+  }
+};
+
+/* ---- first-run tour: three short cards, shown once ---- */
+const Tour = {
+  KEY: 'dk_tour_v1',
+  STEPS: [
+    ['🧭', 'ابحث وانطلق', 'اكتب وجهتك في الشريط العلوي «إلى أين؟»، أو اضغط مطولاً على أي مكان في الخريطة. أثناء التوجيه يضيف زر ➕ محطة في طريقك.'],
+    ['⭐', 'نقاطك ومساراتك', 'احفظ مواقع المخيم والآبار، وسجّل رحلاتك من الزر الأحمر، وتجدها كلها في تبويب «محفوظاتي».'],
+    ['📻', 'يعمل في البرّ', 'الخرائط تُحمَّل للاستخدام بدون إنترنت من «الإعدادات». ومن اللاسلكي تتحدثون على نفس التردد وتتشاركون المواقع.']
+  ],
+  maybe() { let seen = false; try { seen = !!localStorage.getItem(this.KEY); } catch (e) {} if (!seen) this.show(0); },
+  show(i) {
+    let o = document.getElementById('tour');
+    if (!o) { o = document.createElement('div'); o.id = 'tour'; o.className = 'tour'; document.body.appendChild(o); }
+    const st = this.STEPS[i], last = i === this.STEPS.length - 1;
+    o.hidden = false;
+    o.innerHTML = '<div class="tour-card" role="dialog" aria-modal="true"><div class="tour-ic">' + st[0] + '</div><h3>' + st[1] + '</h3><p>' + st[2] + '</p>' +
+      '<div class="tour-dots">' + this.STEPS.map((_, k) => '<i' + (k === i ? ' class="on"' : '') + '></i>').join('') + '</div>' +
+      '<div class="tour-btns">' + (last ? '' : '<button class="tour-skip" data-act="tour-skip">تخطّي</button>') +
+      '<button class="tour-next" data-act="tour-next" data-i="' + i + '">' + (last ? 'ابدأ' : 'التالي') + '</button></div></div>';
+  },
+  done() { try { localStorage.setItem(this.KEY, '1'); } catch (e) {} const o = document.getElementById('tour'); if (o) o.hidden = true; }
+};
+
 const Actions = {
   /* ----- start overlay: one user gesture unlocks GPS, compass, wake lock ----- */
   async start() {
@@ -9853,6 +9902,7 @@ const Actions = {
     await Heading.enable();
     if (S.settings.wakeLock) await WakeLock.acquire();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    try { Tour.maybe(); } catch (e) {}
   },
 
   /* ----- «خروج»: end the session and return the screen to its first state.
@@ -10215,6 +10265,8 @@ const Actions = {
   },
   'close-sheet'() { UI.closeSheet(); },
   'loc-hide'() { GPS.hideDenied(true); },
+  'tour-next'(el) { const i = +(el && el.dataset.i || 0); if (i >= Tour.STEPS.length - 1) Tour.done(); else Tour.show(i + 1); },
+  'tour-skip'() { Tour.done(); },
   'loc-retry'() { GPS.hideDenied(); GPS.restart(); },
   tab(el) { Lists.setTab(el.dataset.tab); },
 
@@ -10267,6 +10319,7 @@ function bindUI() {
   });
   try { VoiceSearch.init(); } catch (e) {}
   $('#srch-q').addEventListener('input', () => { clearTimeout(_srchT); _srchT = setTimeout(() => Search.render(), 150); clearTimeout(_srchN); _srchN = setTimeout(() => Search.fetchOnline($('#srch-q').value), 350); clearTimeout(_srchG); _srchG = setTimeout(() => Search.fetchGoogle($('#srch-q').value), 450); });
+  try { SetUI.init(); } catch (e) {}
   // Delegated click handling (also works for buttons inside Leaflet popups).
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');

@@ -1432,3 +1432,33 @@ body.guiding .wp-lbl { display: none; }
 }
 /* night: a little more contrast on the white floating buttons so they don't glare */
 html.night .fab { background: #2b2f36; color: #e8eaed; border-color: rgba(255,255,255,.12); }
+
+/* =====================================================================
+ * v3.52 — onboarding tour, tidy settings, honest speed widget
+ * ===================================================================== */
+.tour { position: fixed; inset: 0; z-index: 5000; background: rgba(20, 24, 30, .6); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  display: flex; align-items: flex-end; justify-content: center; padding: 16px calc(var(--sar) + 16px) calc(var(--sab) + 20px) calc(var(--sal) + 16px); }
+.tour[hidden] { display: none; }
+.tour-card { width: 100%; max-width: 440px; background: var(--card); border-radius: 26px; padding: 26px 22px 18px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+.tour-ic { width: 72px; height: 72px; margin: 0 auto 12px; border-radius: 22px; background: #e8f0fe; display: grid; place-items: center; font-size: 36px; }
+.tour-card h3 { margin: 0 0 8px; font-size: 21px; }
+.tour-card p { margin: 0 0 16px; color: var(--muted); font-size: 15.5px; line-height: 1.75; }
+.tour-dots { display: flex; justify-content: center; gap: 7px; margin-bottom: 16px; }
+.tour-dots i { width: 8px; height: 8px; border-radius: 4px; background: #d0d4da; transition: width .2s var(--ease); }
+.tour-dots i.on { width: 24px; background: var(--blue); }
+.tour-btns { display: flex; gap: 10px; }
+.tour-btns button { flex: 1; min-height: 52px; border: 0; border-radius: 16px; font: 700 17px var(--font); }
+.tour-next { background: var(--blue); color: #fff; flex: 2 !important; }
+.tour-skip { background: #eef0f3; color: var(--muted); }
+/* settings */
+.set-q { width: 100%; min-height: 48px; margin: 0 0 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: #f4f6f8; font: 15px var(--font); }
+.menu-group > h3.mg-h { cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin: 0; user-select: none; }
+.menu-group > h3.mg-h::after { content: "⌄"; font-size: 20px; color: var(--muted); transition: transform .18s var(--ease); }
+.menu-group.collapsed > h3.mg-h::after { transform: rotate(90deg); }
+.menu-group.collapsed > :not(h3) { display: none !important; }
+.menu-group.nomatch { display: none; }
+#sheet-menu.searching .set-sec { display: none; }
+/* the speed widgets say why they show "--" */
+body.no-fix .tele-speed small, body.no-fix .nav-spd small { font-size: 0; }
+body.no-fix .tele-speed small::after, body.no-fix .nav-spd small::after { content: "لا إشارة GPS"; font-size: 11px; }
+html.night .tour-card { background: #202124; } html.night .tour-ic { background: #1b2a41; } html.night .set-q { background: #2b2f36; color: #e8eaed; }
