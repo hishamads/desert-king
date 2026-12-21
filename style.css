@@ -1408,3 +1408,27 @@ button:focus-visible, [data-act]:focus-visible, input:focus-visible, select:focu
 .start-card img { width: 104px; height: 104px; }
 /* respect "reduce motion" */
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } .cam-banner.red { animation: none; } }
+
+/* =====================================================================
+ * v3.51 — driving mode: bigger targets, fewer things on screen
+ * ===================================================================== */
+body.guiding .fab { width: 54px; height: 54px; font-size: 16px; }
+body.guiding .fab-blue { width: 60px; height: 60px; }
+body.guiding .nb-x, body.guiding .nb-ov { width: 54px; height: 54px; font-size: 22px; }
+body.guiding #guide-voice { min-width: 52px; min-height: 52px; width: 52px; height: 52px; font-size: 22px; }
+body.guiding .nb-info { min-height: 54px; }
+body.guiding .nav-bottom { gap: 14px; }
+body.guiding .fab-col { gap: 14px; }
+/* declutter while driving: the layers picker can wait until you stop; pin names are noise at speed */
+body.guiding #btn-layers, body.guiding .fab[data-act="open-layers"] { display: none; }
+body.guiding .wp-lbl { display: none; }
+/* in the car / on a tablet: bigger still, for a finger at arm's length on a bumpy road */
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) {
+  body.guiding .fab { width: 64px; height: 64px; font-size: 18px; }
+  body.guiding .fab-blue { width: 68px; height: 68px; }
+  body.guiding .nb-x, body.guiding .nb-ov { width: 62px; height: 62px; font-size: 26px; }
+  body.guiding #guide-voice { width: 60px; height: 60px; min-width: 60px; min-height: 60px; font-size: 26px; }
+  body.guiding .nb-info { min-height: 62px; font-size: 18px; }
+}
+/* night: a little more contrast on the white floating buttons so they don't glare */
+html.night .fab { background: #2b2f36; color: #e8eaed; border-color: rgba(255,255,255,.12); }
