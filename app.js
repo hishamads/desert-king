@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.49.4';
+const APP_VERSION = '3.50.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -277,9 +277,11 @@ const Poi = {
     for (const k of Object.keys(POI_KINDS)) {
       const K = POI_KINDS[k];
       if (!this.on(k) || !this.data[k] || z < K.minZ) continue;
+      const thin = z < 12, seen = thin ? new Set() : null;           // far out: one dot per ~24 px cell, so a district isn't a carpet of dots
       for (const p of this.data[k]) {
         if (budget <= 0) return;
         if (!b.contains([p[0], p[1]])) continue;
+        if (thin) { const q = m.project([p[0], p[1]], z), key = Math.floor(q.x / 24) + ':' + Math.floor(q.y / 24); if (seen.has(key)) continue; seen.add(key); }
         budget--;
         const mk = big
           ? L.marker([p[0], p[1]], { pane: 'fuel', icon: L.divIcon({ className: 'fuel-ic poi-ic', html: K.icon, iconSize: [26, 26], iconAnchor: [13, 13] }) })
@@ -3249,6 +3251,26 @@ const GPS = {
     );
   },
 
+  /** A readable card instead of a cut-off toast: what happened, how to fix it, and a retry. */
+  showDenied() {
+    if (this._deniedHidden) return;
+    let c = document.getElementById('loc-card');
+    if (!c) {
+      c = document.createElement('div'); c.id = 'loc-card'; c.className = 'loc-card';
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const steps = ios
+        ? ['افتح «الإعدادات» في الجوال', 'الخصوصية والأمان ← خدمات الموقع', 'اختر Safari (أو التطبيق) ← «أثناء استخدام التطبيق»']
+        : ['اضغط على القفل بجوار عنوان الصفحة', 'الأذونات ← الموقع ← «سماح»', 'ارجع هنا واضغط «جرّب مرة أخرى»'];
+      c.innerHTML = '<div class="lc-h"><span class="lc-ic">📍</span><b>الموقع غير مفعّل</b><button class="lc-x" data-act="loc-hide" aria-label="إخفاء">✕</button></div>' +
+        '<p class="lc-p">بدون إذن الموقع لا يعمل التوجيه ولا تظهر مكانك على الخريطة.</p>' +
+        '<ol class="lc-ol">' + steps.map(t => '<li>' + t + '</li>').join('') + '</ol>' +
+        '<div class="lc-btns"><button class="lc-b p" data-act="loc-retry">جرّب مرة أخرى</button></div>';
+      document.body.appendChild(c);
+    }
+    c.hidden = false;
+  },
+  hideDenied(perm) { const c = document.getElementById('loc-card'); if (c) c.hidden = true; if (perm) this._deniedHidden = true; },
+
   /** Restart the watch (iOS sometimes stops delivering after backgrounding). */
   restart() {
     if (S.gpsWatchId != null) navigator.geolocation.clearWatch(S.gpsWatchId);
@@ -3262,6 +3284,7 @@ const GPS = {
    */
   onPos(p) {
     if (Sim.on && !p._sim) { S.realPos = p; return; }              // simulating: the real GPS waits aside
+    this._deniedHidden = false; this.hideDenied();
     const c = p.coords;
     const t = p.timestamp || Date.now();
     const prev = S.pos;
@@ -3314,7 +3337,7 @@ const GPS = {
   onErr(e) {
     if (e.code === 1) {
       this.setStatus('denied');
-      UI.toast('إذن الموقع مرفوض — فعّله: الإعدادات ← الخصوصية ← خدمات الموقع ← Safari', 9000);
+      this.showDenied();
     } else if (e.code === 2) {
       this.setStatus('poor');
       UI.toast('تعذّر تحديد الموقع — تأكد من رؤية السماء');
@@ -5724,6 +5747,7 @@ const MapView = {
     this.map.on('movestart zoomstart', () => { this.tileOk = 0; this.tileErr = 0; });
     // Markers scale with zoom (small when zoomed out, full size up close).
     this.map.on('zoomend', () => this.scaleMarkers());
+    this.map.on('zoomend', () => { clearTimeout(this._clT); this._clT = setTimeout(() => this.renderWaypoints(), 120); });
     this.map.on('zoomend', () => { const f = View3D.far(); if (f !== this._far3d) { this._far3d = f; if (S.settings.view3d || S.nav3d) View3D.apply(); } });
     this.scaleMarkers();
     setTimeout(() => Overlays.apply(), 800);
@@ -6273,17 +6297,33 @@ const MapView = {
   renderWaypoints() {
     if (!this.map) return;
     this.wpLayer.clearLayers();
-    for (const w of S.waypoints) {
+    const mk = w => {
       const c = CATS[w.cat] || CATS.other;
-      L.marker([w.lat, w.lon], {
+      return L.marker([w.lat, w.lon], {
         icon: L.divIcon({
           className: '',
           html: `<div class="wp-mk"><div class="wp-ico"><span>${c.icon}</span></div><div class="wp-lbl">${escapeHtml(w.name)}</div></div>`,
           iconSize: [120, 60], iconAnchor: [60, 40]
         })
-      }).on('click', () => Place.openWp(w))      // Google-style info card
-        .addTo(this.wpLayer);
+      }).on('click', () => Place.openWp(w)).addTo(this.wpLayer);       // Google-style info card
+    };
+    const z = this.map.getZoom(), list = S.waypoints;
+    if (z >= 13 || list.length < 8) { list.forEach(mk); return; }        // close enough: every pin on its own
+    // far out: merge pins that would overlap (≈56 px grid) into one numbered bubble
+    const cell = 56, cells = new Map();
+    for (const w of list) {
+      const pt = this.map.project([w.lat, w.lon], z), key = Math.floor(pt.x / cell) + ':' + Math.floor(pt.y / cell);
+      (cells.get(key) || cells.set(key, []).get(key)).push(w);
     }
+    cells.forEach(g => {
+      if (g.length === 1) { mk(g[0]); return; }
+      const lat = g.reduce((a, w) => a + w.lat, 0) / g.length, lon = g.reduce((a, w) => a + w.lon, 0) / g.length;
+      const kinds = {}; g.forEach(w => { kinds[w.cat] = (kinds[w.cat] || 0) + 1; });
+      const top = Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])[0], ic = (CATS[top] || CATS.other).icon;
+      L.marker([lat, lon], {
+        icon: L.divIcon({ className: '', html: `<div class="wp-cl"><span class="wp-cl-i">${ic}</span><b>${g.length}</b></div>`, iconSize: [46, 46], iconAnchor: [23, 23] })
+      }).on('click', () => this.map.fitBounds(L.latLngBounds(g.map(w => [w.lat, w.lon])).pad(0.4), { maxZoom: 14 })).addTo(this.wpLayer);
+    });
   },
 
   /* ---- dropped pin (long-press) ---- */
@@ -10174,6 +10214,8 @@ const Actions = {
     Guide.setTrack('↩ ' + t.name, t.segments, true);
   },
   'close-sheet'() { UI.closeSheet(); },
+  'loc-hide'() { GPS.hideDenied(true); },
+  'loc-retry'() { GPS.hideDenied(); GPS.restart(); },
   tab(el) { Lists.setTab(el.dataset.tab); },
 
   /* ----- settings & tools ----- */

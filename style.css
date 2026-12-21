@@ -1351,3 +1351,60 @@ html.night .grp-dest { background: #18335c; }
 .grp-ask { position: fixed; z-index: 4000; top: calc(var(--sat) + 70px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); padding: 14px 16px; border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 8px 28px rgba(0,0,0,.4); border: 2px solid var(--blue); direction: rtl; }
 .grp-ask[hidden] { display: none; } .grp-ask b { font-size: 17px; } .grp-ask p { margin: 6px 0 10px; }
 .grp-ask div { display: flex; gap: 8px; } .grp-ask .btn { flex: 1; min-height: 48px; }
+
+/* ---- location-permission card ---- */
+.loc-card { position: fixed; z-index: 1300; left: 12px; right: 12px; top: calc(var(--sat) + 132px); max-width: 460px; margin: 0 auto;
+  background: var(--card); border-radius: 18px; padding: 14px 16px 14px; box-shadow: 0 10px 30px rgba(32,33,36,.28); border: 1px solid var(--line); }
+.loc-card[hidden] { display: none; }
+.lc-h { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.lc-h b { flex: 1; }
+.lc-ic { width: 38px; height: 38px; border-radius: 12px; background: #fdecea; display: grid; place-items: center; font-size: 20px; }
+.lc-x { width: 40px; height: 40px; border: 0; background: transparent; font-size: 18px; color: var(--muted); border-radius: 20px; }
+.lc-p { margin: 8px 0 6px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.lc-ol { margin: 0 0 12px; padding-inline-start: 22px; font-size: 14px; line-height: 1.85; }
+.lc-b { width: 100%; min-height: 48px; border: 0; border-radius: 14px; background: var(--blue); color: #fff; font: 700 16px var(--font); }
+/* ---- clustered pins ---- */
+.wp-cl { position: relative; width: 46px; height: 46px; border-radius: 50%; background: #fff; border: 3px solid var(--blue); box-shadow: 0 2px 8px rgba(0,0,0,.35);
+  display: grid; place-items: center; font-size: 18px; }
+.wp-cl b { position: absolute; top: -8px; inset-inline-end: -8px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: var(--blue); color: #fff;
+  font: 700 12px/22px var(--font); text-align: center; border: 2px solid #fff; }
+
+/* =====================================================================
+ * v3.50 — alert stacking + professional polish (additive layer)
+ * ===================================================================== */
+/* One lane for alerts while driving: camera first, then group/location/talker above it,
+   and the toast moves to the top so nothing sits on top of anything else. */
+body.guiding:has(#cam-banner:not([hidden])) .loc-banner,
+body.guiding:has(#cam-banner:not([hidden])) .ptt-talker { bottom: calc(var(--sab, 0px) + 276px); }
+body.guiding:has(.loc-banner:not([hidden])) .ptt-talker { bottom: calc(var(--sab, 0px) + 190px); }
+body.guiding:has(#cam-banner:not([hidden])) .toast { top: calc(var(--sat) + 128px); bottom: auto; }
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) {
+  body.guiding:has(#cam-banner:not([hidden])) .toast { top: calc(var(--sat) + 12px); }
+}
+
+/* design tokens: calmer, layered elevation */
+:root {
+  --shadow: 0 1px 2px rgba(32, 33, 36, .18), 0 6px 16px -2px rgba(32, 33, 36, .20);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+/* numbers never jump around while they change */
+.nav-spd b, #guide-spd, .cam-banner strong, [id^="guide-"] b, .gps-chip b { font-variant-numeric: tabular-nums; }
+/* tactile press feedback on everything tappable */
+button, .fab, .chip, .tab, [data-act] { transition: transform .12s var(--ease), box-shadow .15s var(--ease), background-color .15s; }
+button:active:not(:disabled), .fab:active, .chip:active { transform: scale(.96); }
+/* visible keyboard / switch-control focus */
+button:focus-visible, [data-act]:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(26, 115, 232, .55); outline-offset: 2px; }
+/* the floating buttons: one family — same size, ring and shadow */
+.fab { box-shadow: var(--shadow); border: 1px solid rgba(60, 64, 67, .08); }
+/* sheets: softer lift and a clearer grab handle */
+.sheet { box-shadow: 0 -8px 32px rgba(32, 33, 36, .22); border-radius: 22px 22px 0 0; }
+.sheet::before { width: 40px; height: 5px; background: #c4c7cc; }
+.backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+/* top search pill and bottom tabs: light glass so the map stays visible beneath */
+.topbar { box-shadow: var(--shadow); }
+/* start screen: the three permissions as a tidy card */
+.start-list { background: rgba(255, 255, 255, .55); border: 1px solid rgba(178, 106, 0, .18); border-radius: 18px; padding: 10px 16px; margin: 20px 0 22px; line-height: 1.9; }
+.start-overlay .btn-primary { min-height: 56px; border-radius: 18px; font-size: 18px; box-shadow: 0 8px 18px rgba(178, 106, 0, .35); }
+.start-card img { width: 104px; height: 104px; }
+/* respect "reduce motion" */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } .cam-banner.red { animation: none; } }
