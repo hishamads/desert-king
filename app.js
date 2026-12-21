@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.55.0';
+const APP_VERSION = '3.56.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2851,7 +2851,7 @@ const DEFAULT_SETTINGS = {
   wakeLock: true,    // keep screen on
   autoRadar: false,  // switch to radar automatically when tiles are missing (off: the vector map is used)
   headingUp: false,  // radar rotates with heading
-  layer: 'vec',      // the graphic (vector) map is the base map; the photo layers are options on top
+  layer: 'vec',      // the graphic map: saved on the device it never goes blank (street photos are empty wherever nothing was saved)
   uiLang: 'ar',      // app language: 'ar' | 'en'
   voiceOn: true,     // spoken guidance
   voiceLang: 'ar',   // voice language: 'ar' | 'en' (independent of the app language)
@@ -5845,7 +5845,7 @@ const MapView = {
   },
 
   /** Offline vector map of the whole Kingdom (roads, names, villages). */
-  async setVectorLayer(silent) {
+  async setVectorLayer(silent, keep) {
     const layer = await Vector.makeLayer();
     if (!layer) {
       if (!Vector.broken && !this._vecHint) { this._vecHint = 1; UI.toast('الخريطة الرسومية تحتاج إنترنت أو تنزيلاً مرة واحدة — تُعرض الأقمار الصناعية الآن', 5000); }
@@ -5858,8 +5858,8 @@ const MapView = {
     this.base = this.fb = this.bg = this.bgSat = null;
     this.vec = layer.addTo(this.map);
     this.tileErr = 0; clearTimeout(this._fallbackTimer);
-    S.settings.layer = 'vec';
-    saveSettings();
+    if (!keep) { S.settings.layer = 'vec'; saveSettings(); }          // keep = automatic stand-in: the saved choice (streets) stays
+    this.standIn = !!keep;
     updateLayerCards();
     if (!silent) UI.toast('الخريطة: رسومية (بدون إنترنت)');
   },
@@ -5878,8 +5878,8 @@ const MapView = {
         // Prefer the offline vector map when it is saved (always); radar otherwise (if enabled).
         let has = Vector.hasData; if (!has) { try { has = !!(await Vector.meta()); } catch (e) {} }
         if (S.settings.layer !== 'vec' && has) {
-          this.setLayer('vec', true);
-          UI.toast('🗺️ لا توجد صور محفوظة هنا — تم التحويل للخريطة الرسومية', 4500);
+          this.setVectorLayer(true, true);
+          UI.toast('🗺️ لا توجد صور شوارع محفوظة هنا — تُعرض الخريطة الرسومية المخزّنة', 4500);
           return;
         }
         return;   // radar removed in v3.44: the vector map is always used
@@ -9428,7 +9428,7 @@ const Contour = {
 };
 function updateLayerCards() {
   try { syncStackUI(); } catch (e) {}
-  try { const k = (typeof MapView !== 'undefined' && MapView.vec) ? 'vec' : S.settings.layer; document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
+  try { const k = (typeof MapView !== 'undefined' && MapView.vec) ? 'vec' : (S.settings.layer === 'vec' ? 'sat' : S.settings.layer); document.documentElement.classList.toggle('map-vec', k === 'vec'); document.documentElement.classList.toggle('map-street', k === 'osm' || k === 'topo'); } catch (e) {}
 }
 
 /** Bottom bar: which tab looks active. */
@@ -10284,6 +10284,7 @@ const Actions = {
   'layer-multi'(el) {
     const k = el.dataset.layer, order = ['sat', 'topo', 'osm'];
     if (!MapView.map) { UI.toast('مكتبة الخرائط غير محمّلة — افتح التطبيق مرة مع الإنترنت'); return; }
+    if (MapView.vec && S.settings.layer !== 'vec' && k === S.settings.layer) { MapView.setLayer(k, true); syncStackUI(); return; }   // streets tapped while the saved map stands in: bring them back
     let sel = S.settings.layer === 'vec' ? [] : [S.settings.layer, ...(S.settings.stackOver || [])].filter(x => order.includes(x));
     sel = sel.includes(k) ? sel.filter(x => x !== k) : [...sel, k];
     if (!sel.length) { UI.toast('اختر طبقة واحدة على الأقل'); return; }
@@ -10822,6 +10823,13 @@ async function boot() {
   Quick.render(); try { Chat.mark(); } catch (e) {}
   FabFit.init();
   Vector.refreshUI();
+
+  // Back online: put the chosen map back if a stand-in was on screen (saved graphic map for streets, or photos for the graphic map).
+  addEventListener('online', () => { try {
+    if (!MapView.map) return;
+    if (S.settings.layer === 'vec' && !MapView.vec) MapView.setVectorLayer(true);
+    else if (S.settings.layer !== 'vec' && MapView.vec && MapView.standIn) MapView.setLayer(S.settings.layer, true);
+  } catch (e) {} });
 
   // Installed app, started before: open straight onto the map (no start screen).
   try {
