@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.72.0';
+const APP_VERSION = '3.73.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -960,6 +960,32 @@ const Overlays = {
       bits.push(`المدى اليوم بين ${r(t0.mn)}° و${r(t0.mx)}°.`);
       const rainDay = days.findIndex(x => (x.p || 0) >= 40 || x.mm >= 1);
       if (rainDay === 0) bits.push(`احتمال مطر اليوم ${r(t0.p)}%.`); else if (rainDay > 0) bits.push(`أول مطر متوقع ${new Date(days[rainDay].t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' })}.`);
+      // Windy-style table: time runs across (3-hourly, all week), one row per measure, colour-coded cells, row names stay put while you scroll
+      const mx = (() => {
+        const Hh = d.hourly; if (!Hh) return '';
+        const idx = []; for (let i = hi; i < Hh.time.length; i++) if (+Hh.time[i].slice(11, 13) % 3 === 0) idx.push(i);
+        if (idx.length < 4) return '';
+        const wc = v => v == null ? '' : v >= 55 ? '#ef4444' : v >= 40 ? '#fb923c' : v >= 30 ? '#facc15' : v >= 20 ? '#86efac' : v >= 10 ? '#bae6fd' : '#f0f9ff';
+        const rc = v => v == null || v < 0.1 ? '' : v >= 5 ? '#a78bfa' : v >= 1 ? '#60a5fa' : '#bae6fd';
+        const hc = v => v == null ? '' : `hsl(255 70% ${Math.round(97 - v * 0.38)}%)`;
+        const dkey = i => Hh.time[i].slice(0, 10), groups = [];
+        idx.forEach(i => { const g = groups[groups.length - 1]; if (g && g.d === dkey(i)) g.n++; else groups.push({ d: dkey(i), n: 1, i0: i }); });
+        const dn = (dt, k) => k === 0 && dt === today ? 'اليوم' : new Date(dt + 'T12:00').toLocaleDateString('ar-SA-u-nu-latn', { weekday: 'long', day: 'numeric' });
+        const get = (key, i) => Hh[key] ? Hh[key][i] : null;
+        const row = (label, fn) => `<tr><th>${label}</th>${idx.map((i, k) => { const c = fn(i); return `<td${c.bg ? ` style="background:${c.bg}${c.dk ? ';color:#111' : ''}"` : ''}${c.cls || (k === 0) ? ` class="${(c.cls || '') + (k === 0 ? ' now' : '')}"` : ''}>${c.h}</td>`; }).join('')}</tr>`;
+        const strip = groups.map((g, k) => { const mxw = Math.max(...idx.filter(i => dkey(i) === g.d).map(i => get('wind_gusts_10m', i) != null ? get('wind_gusts_10m', i) : get('wind_speed_10m', i) || 0)); return `<button type="button" class="wxm-d" data-d="${g.d}" style="flex:${g.n};background:${wc(mxw) || '#f0f9ff'}"><b>${dn(g.d, k).split(' ')[0]}</b></button>`; }).join('');
+        return `<div class="wx-card"><h4>🗓️ جدول الساعات — أسبوع كامل</h4><div class="wxm-strip" dir="ltr">${strip}</div>
+          <div class="wxm" dir="ltr"><table><tr class="wxm-dr"><th></th>${groups.map((g, k) => `<td colspan="${g.n}" data-d="${g.d}">${dn(g.d, k)}</td>`).join('')}</tr>
+          ${row('الساعة', i => ({ h: `<small>${new Date(Hh.time[i]).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric' })}</small>` }))}
+          ${row('', i => ({ h: this.wmo(get('weather_code', i))[0] }))}
+          ${row('حرارة °', i => ({ h: `<b>${r(get('temperature_2m', i))}°</b>`, bg: `color-mix(in srgb, ${tc(get('temperature_2m', i))} 28%, transparent)` }))}
+          ${row('رياح كم/س', i => ({ h: `${arrow(get('wind_direction_10m', i))}${r(get('wind_speed_10m', i))}`, bg: wc(get('wind_speed_10m', i)), dk: 1 }))}
+          ${row('هبّات', i => ({ h: `${r(get('wind_gusts_10m', i))}`, bg: wc(get('wind_gusts_10m', i)), dk: 1 }))}
+          ${row('مطر مم', i => { const mm = Hh.precipitation ? idx.length && [0, 1, 2].reduce((p, o) => p + (Hh.precipitation[i - o] || 0), 0) : null; return { h: mm >= 0.1 ? mm.toFixed(1) : '·', bg: rc(mm), dk: 1 }; })}
+          ${row('احتمال %', i => { const p = get('precipitation_probability', i); return { h: p == null ? '–' : p, bg: p >= 40 ? '#bfdbfe' : '', dk: 1 }; })}
+          ${row('رطوبة %', i => ({ h: r(get('relative_humidity_2m', i)), bg: hc(get('relative_humidity_2m', i)), dk: 1 }))}
+          </table></div></div>`;
+      })();
       const tile = (ic, h, v, sub) => `<div class="wx-tile"><small>${ic} ${h}</small><b>${v}</b><span>${sub || ''}</span></div>`;
       box.innerHTML = (cached ? `<p class="hint wx-off">⚠️ بدون إنترنت — توقعات محفوظة من ${fmtDate(d._at)}</p>` : '') +
         `<div class="wx-hero"><small>${d._me ? '📍 ' : ''}${place}</small><b class="ltr">${r(cur.temperature_2m)}°</b><span>${w[0]} ${w[1]}</span><em class="ltr">أعلى ${r(t0.mx)}° · أدنى ${r(t0.mn)}°</em></div>
@@ -971,7 +997,7 @@ const Overlays = {
           return `<div class="fc-row2"><b class="fc-d">${dn}</b><span class="fc-i">${this.wmo(x.c)[0]}${x.p >= 20 ? `<small>${x.p}%</small>` : ''}</span><span class="fc-lo ltr">${r(x.mn)}°</span>
             <span class="fc-bar"><i style="inset-inline-start:${a.toFixed(1)}%;width:${bw.toFixed(1)}%;background:linear-gradient(270deg,${tc(x.mn)},${tc(x.mx)})"></i>${k === 0 && cur.temperature_2m != null ? `<u style="inset-inline-start:${Math.max(0, Math.min(100, (cur.temperature_2m - lo) / span * 100)).toFixed(1)}%"></u>` : ''}</span><span class="fc-hi ltr">${r(x.mx)}°</span>
             <div class="fc-w"><span>💨 ${r(x.wind)}${x.gust ? '–' + r(x.gust) : ''} كم/س</span><span>${arrow(x.dir)} ${dirName(x.dir)}</span><span>💧 رطوبة ${r(x.rh)}%</span>${x.mm >= 0.1 ? `<span>🌧️ ${x.mm.toFixed(1)} مم</span>` : ''}</div></div>`;
-        }).join('') + `</div>
+        }).join('') + `</div>${mx}
         <div class="wx-tiles">${tile('🌡️', 'الإحساس', r(cur.apparent_temperature) + '°', cur.apparent_temperature < cur.temperature_2m - 1 ? 'أبرد بسبب الرياح' : cur.apparent_temperature > cur.temperature_2m + 1 ? 'أدفأ بسبب الرطوبة' : 'قريب من الفعلية')}
           ${tile('💧', 'الرطوبة', r(cur.relative_humidity_2m) + '%', cur.relative_humidity_2m < 30 ? 'جو جاف' : cur.relative_humidity_2m > 70 ? 'رطب' : 'معتدلة')}
           ${tile('💨', 'الرياح', `${r(cur.wind_speed_10m)}<small> كم/س</small>`, `${arrow(cur.wind_direction_10m)} ${dirName(cur.wind_direction_10m)}`)}
@@ -1011,13 +1037,17 @@ const Overlays = {
         box.querySelectorAll('.wx-chip').forEach(b => b.classList.toggle('on', +b.dataset.k === k));
       };
       box.querySelectorAll('.wx-chip').forEach(b => b.onclick = () => showDay(+b.dataset.k));
+      box.querySelectorAll('.wxm-d').forEach(b => b.onclick = () => {                 // jump to a day in the table
+        const sc = box.querySelector('.wxm'), td = sc && sc.querySelector(`.wxm-dr td[data-d="${b.dataset.d}"]`);
+        if (sc && td) sc.scrollTo({ left: td.offsetLeft - 76, behavior: 'smooth' });
+      });
       showDay(0);
     };
     box.innerHTML = '<p class="hint">جارٍ تحميل الطقس…</p>';
     try {
       const u = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(3)}&longitude=${c.lng.toFixed(3)}` +
         '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,precipitation' +
-        '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant' +
+        '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant' +
         '&forecast_days=7&past_days=1&timezone=auto&wind_speed_unit=kmh';
       const r = await fetch(u); const d = await r.json(); if (!d.daily) throw new Error('bad');
       d._at = Date.now(); d._me = !!c.me;
