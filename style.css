@@ -1537,3 +1537,21 @@ html.night #layer-grid .layer-main.sel { background: #1b2a41; }
 .btn-save-big{display:block;width:100%;font-size:18px;font-weight:700;padding:15px 12px;border-radius:14px;margin:0 0 12px;box-shadow:0 4px 14px rgba(26,115,232,.35)}
 .rec-save{margin-inline-start:8px;padding:3px 10px;border-radius:12px;background:#fff;color:#1a73e8;font-weight:700;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 html.night .rec-save{background:#1d3557;color:#cfe2ff}
+
+/* v3.63 — offline maps sheet: sections, package cards, sticky action bar */
+#sheet-dl .dl-sec{margin:14px 0 6px}
+#sheet-dl .dl-sec h3{margin:0 0 8px;font-size:14px;font-weight:700;opacity:.7}
+.dl-card{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0;background:var(--card)}
+.dl-card.rec{border-color:#1a73e8;box-shadow:0 0 0 1px #1a73e8 inset}
+.dl-ct{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.dl-ct b{font-size:15px;margin-inline-end:auto}
+.dl-card .chip{font-size:11.5px;padding:2px 8px;border-radius:10px;background:rgba(128,128,128,.18);font-weight:600}
+.dl-card .chip.ok{background:#e6f4ea;color:#137333}
+.dl-card p{margin:4px 0;font-size:13px;opacity:.8;line-height:1.55}
+.dl-card p.dl-st{opacity:1;font-weight:600;font-size:12.5px}
+.dl-ca{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}.dl-ca .btn{min-width:96px}
+.dl-foot{position:sticky;bottom:-1px;background:var(--bg,#fff);padding:8px 0 4px;border-top:1px solid var(--line);margin-top:10px;z-index:2}
+.dl-foot .dl-est{margin:0 0 4px;font-weight:700}
+#sheet-dl .dl-adv{margin-top:10px}
+.dl-ca .btn{width:auto;flex:0 0 auto;display:inline-flex;justify-content:center;padding:9px 16px}
+.dl-foot .dl-est{font-size:13px}.dl-foot .hint{margin:0 0 6px;font-size:12px}
+.dl-foot .btn-row .btn{padding:11px 10px}

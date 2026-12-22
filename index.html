@@ -823,36 +823,69 @@
   </section>
 
   <!-- 4e. Offline area download -->
-  <section class="sheet" id="sheet-dl" aria-label="حفظ المنطقة">
-    <div class="sheet-head"><h2>حفظ المنطقة الظاهرة</h2><button class="x" data-act="close-sheet">✕</button></div>
-    <button class="btn btn-block btn-primary" data-act="dl-screen">📱 حفظ المعروض على الشاشة فقط</button>
-    <p class="hint">يحفظ ما تراه الآن بنفس نوع الخريطة، مع مستويين تكبير أقرب. أو اختر الإعدادات يدوياً:</p>
-    <label class="fld">نوع الخريطة
-      <select id="dl-layer"></select>
-    </label>
-    <div class="row2">
-      <label class="fld">من مستوى تكبير<select id="dl-zmin" class="ltr"></select></label>
-      <label class="fld">إلى مستوى تكبير<select id="dl-zmax" class="ltr"></select></label>
+  <section class="sheet" id="sheet-dl" aria-label="حفظ الخرائط للاستخدام بدون إنترنت">
+    <div class="sheet-head"><h2>📥 خرائط بدون إنترنت</h2><button class="x" data-act="close-sheet">✕</button></div>
+
+    <div class="dl-sec">
+      <h3>١ · المنطقة التي أمامك</h3>
+      <button class="btn btn-block btn-primary" data-act="dl-screen">📱 حفظ المعروض على الشاشة الآن</button>
+      <p class="hint">يحفظ ما تراه بنفس نوع الخريطة مع مستويين تكبير أقرب، ويبدأ فورًا.</p>
     </div>
-    <button class="btn btn-block" id="vec-dl" data-act="vec-dl">🗺️ الخريطة الرسومية للمملكة كاملة (≈255 م.ب)</button>
-    <button class="btn btn-block" id="vec-rm" data-act="vec-rm" hidden>حذف الخريطة الرسومية</button>
-    <button class="btn btn-block" data-act="dl-ksa-sat">🛰️ المملكة كاملة — قمر صناعي (تكبير 5–11 · ≈350 م.ب)</button>
-    <div class="row2">
-      <label class="fld">〰️ كنتور بدون إنترنت لدولة خليجية<select id="dl-elev-cc">
-        <option value="KW">الكويت</option><option value="BH">البحرين</option><option value="QA">قطر</option>
-        <option value="AE">الإمارات</option><option value="OM">عُمان</option></select></label>
-      <button class="btn" data-act="dl-gcc-elev" style="align-self:end">تجهيز التنزيل</button>
+
+    <div class="dl-sec">
+      <h3>٢ · دولة كاملة</h3>
+      <div class="row2">
+        <label class="fld">الدولة<select id="dl-country"></select></label>
+        <label class="fld">نوع الخريطة<select id="dl-cmap">
+          <option value="sat">🛰️ قمر صناعي</option><option value="osm">🛣️ شوارع</option>
+          <option value="topo">⛰️ تضاريس</option><option value="elev">〰️ كنتور (ارتفاعات)</option></select></label>
+      </div>
+      <button class="btn btn-block" data-act="dl-country">تجهيز تنزيل الدولة</button>
+      <p class="hint">يختار التطبيق أقصى تكبير ممكن ضمن حجم معقول، ويعرض الحجم قبل البدء.</p>
     </div>
-    <button class="btn btn-block" data-act="dl-ksa-elev">〰️ ارتفاعات المملكة كاملة — كنتور بدون إنترنت (تكبير 6–10 · ≈130 م.ب)</button>
-    <button class="btn btn-block" data-act="dl-ksa">🏜️ خلفية تضاريس المملكة كاملة (تكبير 5–9 · ≈35 م.ب)</button>
-    <p class="hint">تُنزَّل مرة واحدة، وتظهر خلف الخريطة في أي مكان لا تتوفر فيه صور محفوظة.</p>
-    <p class="dl-est" id="dl-est">—</p>
-    <div class="progress" hidden id="dl-progress"><div id="dl-bar"></div></div>
-    <p class="hint ltr" id="dl-status"></p>
-    <div class="btn-row">
-      <button class="btn btn-primary" id="dl-start" data-act="dl-start">ابدأ التنزيل</button>
-      <button class="btn" id="dl-cancel" data-act="dl-cancel" hidden>إيقاف</button>
-      <button class="btn" data-act="close-sheet">إغلاق</button>
+
+    <div class="dl-sec">
+      <h3>٣ · حزم المملكة الجاهزة</h3>
+      <div class="dl-card rec">
+        <div class="dl-ct"><b>🗺️ الخريطة الرسومية</b><span class="chip">≈255 م.ب</span><span class="chip ok">موصى بها</span></div>
+        <p>الأساس: شوارع وأسماء بدون إنترنت، ولا تترك خريطة فارغة.</p>
+        <p class="dl-st" id="vec-dl-st"></p>
+        <div class="dl-ca"><button class="btn btn-primary" id="vec-dl" data-act="vec-dl">⬇️ تنزيل</button><button class="btn btn-danger" id="vec-rm" data-act="vec-rm" hidden>حذف</button></div>
+      </div>
+      <div class="dl-card">
+        <div class="dl-ct"><b>🛰️ قمر صناعي</b><span class="chip">≈350 م.ب</span></div>
+        <p>صور المملكة كاملة حتى تكبير 11. يُفضّل واي فاي.</p>
+        <div class="dl-ca"><button class="btn" data-act="dl-ksa-sat">تجهيز</button></div>
+      </div>
+      <div class="dl-card">
+        <div class="dl-ct"><b>〰️ كنتور المملكة</b><span class="chip">≈130 م.ب</span></div>
+        <p>ارتفاعات تُرسم منها خطوط الكنتور بدون إنترنت (تكبير 6–10).</p>
+        <div class="dl-ca"><button class="btn" data-act="dl-ksa-elev">تجهيز</button></div>
+      </div>
+      <div class="dl-card">
+        <div class="dl-ct"><b>🏜️ خلفية التضاريس</b><span class="chip">≈35 م.ب</span></div>
+        <p>خلفية خفيفة تظهر حيث لا توجد صور محفوظة (تكبير 5–9).</p>
+        <div class="dl-ca"><button class="btn" data-act="dl-ksa">تجهيز</button></div>
+      </div>
+    </div>
+
+    <details class="rf-set dl-adv"><summary>⚙️ خيارات يدوية (النوع والتكبير)</summary>
+      <label class="fld">نوع الخريطة<select id="dl-layer"></select></label>
+      <div class="row2">
+        <label class="fld">من تكبير<select id="dl-zmin" class="ltr"></select></label>
+        <label class="fld">إلى تكبير<select id="dl-zmax" class="ltr"></select></label>
+      </div>
+    </details>
+
+    <div class="dl-foot">
+      <p class="dl-est" id="dl-est">—</p>
+      <div class="progress" hidden id="dl-progress"><div id="dl-bar"></div></div>
+      <p class="hint" id="dl-status"></p>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="dl-start" data-act="dl-start">ابدأ التنزيل</button>
+        <button class="btn" id="dl-cancel" data-act="dl-cancel" hidden>إيقاف</button>
+        <button class="btn" data-act="close-sheet">إغلاق</button>
+      </div>
     </div>
   </section>
 
