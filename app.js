@@ -1,5 +1,5 @@
 /* =====================================================================
- * ملاحة ملك الصحراء — app.js
+ * ملاحة أبو فيصل — app.js
  * ---------------------------------------------------------------------
  * Offline-first desert navigation & GPS track recorder (vanilla JS).
  *
@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.80.0';
+const APP_VERSION = '3.81.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1061,6 +1061,16 @@ const Overlays = {
       box.querySelectorAll('.wk-sec').forEach(x => x.classList.toggle('wxs-cur', x.dataset.n === b.dataset.n));
     });
     box._setTab = set;
+    try {          // when the big temperature scrolls away, a small readout joins the sticky tab bar
+      const hero2 = box.querySelector('.wx-hero');
+      if (hero2 && 'IntersectionObserver' in window) {
+        const mini = document.createElement('span'); mini.className = 'wx-mini';
+        mini.textContent = ((hero2.querySelector('b') || {}).textContent || '') + ' ' + (((hero2.querySelector('span') || {}).textContent || '').trim());
+        bar.prepend(mini);
+        const sc = (el => { while (el && el !== document.body) { const o = getComputedStyle(el).overflowY; if (o === 'auto' || o === 'scroll') return el; el = el.parentElement; } return null; })(box);
+        new IntersectionObserver(en => bar.classList.toggle('stuck', !en[0].isIntersecting), { root: sc, threshold: 0 }).observe(hero2);
+      }
+    } catch (e) {}
     this.detTabs(box);
 set(this._wxTab != null ? this._wxTab : 0);
   },
@@ -1265,7 +1275,7 @@ const SOS = {
     const L1 = [];
     const t = new Date(), p = S.pos;
     const fmtT = d => d.toLocaleString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
-    L1.push('🆘 استغاثة — ملاحة ملك الصحراء');
+    L1.push('🆘 استغاثة — ملاحة أبو فيصل');
     L1.push('وقت الرسالة: ' + fmtT(t));
     if (p) {
       L1.push(`موقعي الآن: ${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}${p.acc ? ' (±' + Math.round(p.acc) + ' م)' : ''}`);
@@ -11146,7 +11156,7 @@ function bindUI() {
     if (!window.AndroidApp || !AndroidApp.floatSet) return;
     let r = ''; try { r = AndroidApp.floatSet(e.target.checked); } catch (x) { r = 'err'; }
     setTimeout(floatStatus, 800);
-    UI.toast(r === 'on' ? '🫧 الزر العائم يعمل — اضغط زر الشاشة الرئيسية لتراه' : r === 'perm' ? 'فعّل «الظهور فوق التطبيقات الأخرى» لهذا التطبيق ثم ارجع — يظهر الزر تلقائياً' : r === 'usage' ? 'فعّل «الوصول إلى بيانات الاستخدام» لهذا التطبيق ثم ارجع — ليظهر الزر في الشاشة الرئيسية فقط' : r === 'noperm' ? '⚠️ شاشة السيارة لا تفتح صفحة الإذن — افتحها يدوياً: الإعدادات ← التطبيقات ← ملاحة ملك الصحراء ← الظهور فوق التطبيقات' : r === 'off' ? 'أُخفي الزر العائم' : '⚠️ تعذّر تشغيل الزر العائم على هذه الشاشة', 6000);
+    UI.toast(r === 'on' ? '🫧 الزر العائم يعمل — اضغط زر الشاشة الرئيسية لتراه' : r === 'perm' ? 'فعّل «الظهور فوق التطبيقات الأخرى» لهذا التطبيق ثم ارجع — يظهر الزر تلقائياً' : r === 'usage' ? 'فعّل «الوصول إلى بيانات الاستخدام» لهذا التطبيق ثم ارجع — ليظهر الزر في الشاشة الرئيسية فقط' : r === 'noperm' ? '⚠️ شاشة السيارة لا تفتح صفحة الإذن — افتحها يدوياً: الإعدادات ← التطبيقات ← ملاحة أبو فيصل ← الظهور فوق التطبيقات' : r === 'off' ? 'أُخفي الزر العائم' : '⚠️ تعذّر تشغيل الزر العائم على هذه الشاشة', 6000);
   });
   $('#set-showregions').addEventListener('change', e => { S.settings.showRegions = e.target.checked; saveSettings(); MapView.renderRegions(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });

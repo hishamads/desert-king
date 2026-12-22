@@ -1,5 +1,5 @@
 /* =====================================================================
- * ملاحة ملك الصحراء — Service Worker (sw.js)
+ * ملاحة أبو فيصل — Service Worker (sw.js)
  * ---------------------------------------------------------------------
  * Responsibilities:
  *   1. Pre-cache the app shell (HTML/CSS/JS/icons/manifest) at install
@@ -16,7 +16,7 @@
  * app.js, otherwise installed devices keep serving the old cached files.
  * ===================================================================== */
 
-const VERSION = 'v3.80.0';
+const VERSION = 'v3.81.0';
 const SHELL_CACHE = `desertnav-shell-${VERSION}`; // replaced on each release
 const CDN_CACHE = 'desertnav-cdn-v1';             // Leaflet (rarely changes)
 const TILE_CACHE = 'desertnav-tiles-v1';          // map tiles — NEVER auto-deleted on update
@@ -205,7 +205,7 @@ self.addEventListener('push', event => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch (e) { try { d = { notification: { title: event.data.text() } }; } catch (x) {} }
   const n = d.notification || d || {};
-  const title = n.title || 'ملاحة ملك الصحراء', body = n.body || '';
+  const title = n.title || 'ملاحة أبو فيصل', body = n.body || '';
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
     const front = cs.some(c => c.visibilityState === 'visible');
     return self.registration.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'radio', renotify: !front, silent: front })

@@ -14,7 +14,7 @@
 
 const EN = {
   /* ---- main screen ---- */
-  'ملاحة ملك الصحراء': 'Desert King Navigation', 'ملاحة': 'Navigation', 'ملك الصحراء': 'Desert King',
+  'ملاحة أبو فيصل': 'Abu Faisal Navigation', 'ملاحة': 'Navigation', 'أبو فيصل': 'Abu Faisal',
   'الخريطة': 'Map', 'رادار الإحداثيات': 'Coordinate radar', 'إلى أين؟': 'Where to?', 'حالة GPS': 'GPS status',
   'خروج': 'Exit', '📍 حفظ الموقع': '📍 Save place', '↩ العودة على الأثر': '↩ Backtrack', '⬇ حفظ المنطقة': '⬇ Save area',
   'بدون إنترنت': 'Offline', 'رادار': 'Radar', 'طبقات الخريطة': 'Map layers',
@@ -227,7 +227,7 @@ const LG = {
     root.lang = lang;
     root.dir = lang === 'en' ? 'ltr' : 'rtl';
     root.classList.toggle('lang-en', lang === 'en');
-    document.title = lang === 'en' ? 'Desert King Navigation' : 'ملاحة ملك الصحراء';
+    document.title = lang === 'en' ? 'Abu Faisal Navigation' : 'ملاحة أبو فيصل';
     if (lang === 'en') {
       this._walk(document.body);
       this._obs = new MutationObserver(muts => {
