@@ -1332,6 +1332,8 @@ body.guiding .acc-circle { display: none; }
 .cam-banner.yellow { background: #ffd54a; } .cam-banner.orange { background: #ff9f2e; }
 .cam-banner.red { background: #e53935; color: #fff; border-color: #fff; animation: cam-pulse 0.9s ease-in-out infinite; }
 @keyframes cam-pulse { 50% { transform: translateX(-50%) scale(1.04); } }
+@keyframes cam-pulse-side { 50% { transform: scale(1.04); } }
+body.guiding .cam-banner.red[style*="width"] { animation-name: cam-pulse-side; transform-origin: bottom left; }
 body.guiding .cam-banner { bottom: calc(var(--sab) + 190px); }
 @media (min-width: 900px) { .cam-banner { bottom: calc(var(--sab) + 120px); } body.guiding .cam-banner { bottom: calc(var(--sab) + 150px); } }
 
@@ -1555,3 +1557,9 @@ html.night .rec-save{background:#1d3557;color:#cfe2ff}
 .dl-ca .btn{width:auto;flex:0 0 auto;display:inline-flex;justify-content:center;padding:9px 16px}
 .dl-foot .dl-est{font-size:13px}.dl-foot .hint{margin:0 0 6px;font-size:12px}
 .dl-foot .btn-row .btn{padding:11px 10px}
+/* alert pinned above the speed widgets: compact so it stays a small card, not a wall of text */
+.cam-banner[style*="width"] { padding: 8px 12px; gap: 10px; }
+.cam-banner[style*="width"] i { font-size: 28px; }
+.cam-banner[style*="width"] b { font-size: 15px; }
+.cam-banner[style*="width"] small { font-size: 12.5px; }
+.cam-banner[style*="width"] strong { font-size: 26px; min-width: 62px; }

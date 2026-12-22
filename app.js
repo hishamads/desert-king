@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.63.0';
+const APP_VERSION = '3.64.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6189,9 +6189,10 @@ const MapView = {
     if (!this.map || !S.pos) return;
     const ll = [S.pos.lat, S.pos.lon];
     if (!this.me) {
+      if (!this.map.getPane('me')) { const pn = this.map.createPane('me'); pn.style.zIndex = 665; pn.style.pointerEvents = 'none'; }   // above pins, labels and tooltips, below popups
       this.me = L.marker(ll, {
         icon: L.divIcon({ className: '', html: meMarkerHtml(), iconSize: [70, 70], iconAnchor: [35, 35] }),
-        interactive: false, zIndexOffset: 1000, keyboard: false
+        interactive: false, zIndexOffset: 1000, keyboard: false, pane: 'me'
       }).addTo(this.map);
       this.acc = L.circle(ll, { radius: S.pos.acc, color: '#1a73e8', weight: 1, fillOpacity: .1, interactive: false, className: 'acc-circle' }).addTo(this.map);
     } else {
@@ -7415,6 +7416,20 @@ window.addEventListener('resize', () => setTimeout(() => LeftFit.run(), 120));
  *  GitHub workflow; works offline). Icons on the map from zoom 14, and while driving a chime +
  *  voice for a camera ahead: «كاميرا ساهر للسرعة بعد 400 متر — السرعة المحددة 80».
  *  Only cameras mapped in OSM are known — mobile cameras and new ones are not. */
+/** While guiding, a driving alert sits right above the speed + road-limit widgets, on the same side — never in the middle of the map. */
+function placeAlert(el) {
+  if (!el) return;
+  const clear = () => { el.style.left = el.style.right = el.style.bottom = el.style.transform = el.style.maxWidth = el.style.width = ''; };
+  if (!document.body.classList.contains('guiding')) { clear(); return; }
+  const rs = ['nav-spd', 'sl-sign'].map(i => document.getElementById(i)).filter(e => e && !e.hidden && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
+  if (!rs.length) { clear(); return; }
+  const top = Math.min(...rs.map(r => r.top)), l = Math.min(...rs.map(r => r.left)), r = Math.max(...rs.map(r => r.right)), W = innerWidth, left = (l + r) / 2 < W / 2;
+  const w = Math.min(300, W - 20);
+  el.style.transform = 'none'; el.style.width = w + 'px'; el.style.maxWidth = 'none'; el.style.bottom = Math.round(innerHeight - top + 10) + 'px';
+  if (left) { el.style.right = 'auto'; el.style.left = Math.max(8, Math.min(l, W - w - 8)) + 'px'; }
+  else { el.style.left = 'auto'; el.style.right = Math.max(8, Math.min(W - r, W - w - 8)) + 'px'; }
+}
+addEventListener('resize', () => { const e = document.getElementById('cam-banner'); if (e && !e.hidden) placeAlert(e); });
 const Cams = {
   d: null, loading: null, layer: null, said: new Map(),
   TYPE: { 1: ['كاميرا سرعة', 'Speed camera'], 2: ['كاميرا إشارة', 'Red-light camera'], 3: ['كاميرا حزام الأمان والجوال', 'Seat-belt camera'],
@@ -7467,6 +7482,7 @@ const Cams = {
     el.querySelector('strong').textContent = d + (en ? ' m' : ' م');
     el.className = 'cam-banner ' + (over || d <= 150 ? 'red' : d <= 300 ? 'orange' : 'yellow');
     el.hidden = false;
+    placeAlert(el);
   },
   onPos(p) {
     if (!this.d) { this.load(); return; }
