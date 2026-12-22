@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.76.0';
+const APP_VERSION = '3.77.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -975,6 +975,46 @@ const Overlays = {
     draw(0);
     box.querySelectorAll('.wx-chip').forEach(b => b.addEventListener('click', () => draw(+b.dataset.k)));
   },
+  /** Day details as sub-tabs: temperature / rain / wind / humidity / tides (one chart at a time). */
+  detTabs(box) {
+    const detc = box.querySelector('#wx-detc'), det = box.querySelector('#wx-det'); if (!detc || !det) return;
+    const tide = box.querySelector('#wx-tide');
+    const items = [...det.children].map(el => { const h = el.querySelector('h5'); return { el, t: h ? h.textContent : '' }; }).filter(x => x.t);
+    if (tide && !tide.hidden) items.push({ el: tide, t: 'المد والجزر' });
+    let bar = detc.querySelector('.wx-subtabs');
+    if (!bar) { bar = document.createElement('div'); bar.className = 'wx-subtabs'; bar.setAttribute('role', 'tablist'); const chips = detc.querySelector('.wx-chips'); (chips ? chips.after(bar) : detc.prepend(bar)); bar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { this._wxSub = b.dataset.t; this.detTabs(box); } }); }
+    const cur = items.find(x => x.t === this._wxSub) || items[0]; if (cur) this._wxSub = cur.t;
+    const ic = { 'درجة الحرارة': '🌡️', 'احتمال الهطول': '🌧️', 'إجمالي الهطول': '💧', 'الرياح': '💨', 'الرطوبة': '💦', 'المد والجزر': '🌊' };
+    bar.innerHTML = items.map(x => `<button type="button" role="tab" data-t="${x.t}" aria-selected="${x === cur}">${ic[x.t] || ''} ${x.t}</button>`).join('');
+    detc.classList.add('wx-subbed');
+    items.forEach(x => x.el.classList.toggle('wxs-cur', x === cur));
+    if (tide && tide.hidden) tide.classList.remove('wxs-cur');
+    try { const sb = bar.querySelector('[aria-selected="true"]'); if (sb) bar.scrollTo({ left: sb.offsetLeft - bar.clientWidth / 2 + sb.offsetWidth / 2 }); } catch (e) {}
+  },
+  /** Weather tabs: the long page is split into Now / 7 days / Hourly table / Day details / Tides. */
+  wxTabs(box) {
+    const map = [['🌡️', 'الآن', null], ['📅', '7 أيام', '7 أيام'], ['🗓️', 'الجدول', 'جدول الساعات'], ['📈', 'تفاصيل', 'تفاصيل اليوم']];
+    const kids = [...box.children], tabOf = el => {
+      if (el.classList.contains('wx-hero') || el.classList.contains('wx-off') || el.classList.contains('srch-gby')) return -1;
+      const h = el.querySelector && el.querySelector('h4'), t = h ? h.textContent : '';
+      for (let i = 1; i < map.length; i++) if (map[i][2] && t.includes(map[i][2])) return i;
+      return 0;
+    };
+    kids.forEach(el => { const i = tabOf(el); if (i >= 0) el.dataset.wxt = i; });
+    const bar = document.createElement('div'); bar.className = 'wx-tabs'; bar.setAttribute('role', 'tablist');
+    bar.innerHTML = map.map((m, i) => `<button type="button" role="tab" data-i="${i}"><span>${m[0]}</span> ${m[1]}</button>`).join('');
+    const hero = box.querySelector('.wx-hero'); (hero ? hero.after(bar) : box.prepend(bar));
+    const set = i => {
+      this._wxTab = i; box.classList.add('wx-tabbed');
+      box.querySelectorAll('[data-wxt]').forEach(el => el.classList.toggle('wxt-cur', +el.dataset.wxt === i));
+      bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', +b.dataset.i === i ? 'true' : 'false'));
+    };
+    bar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { set(+b.dataset.i); const sc = box.closest('.sheet-body, .sheet') || box; try { bar.scrollIntoView({ block: 'nearest' }); } catch (x) {} } });
+    const tide = box.querySelector('#wx-tide'), detc = box.querySelector('#wx-detc');
+    if (tide && detc) { detc.appendChild(tide); delete tide.dataset.wxt; new MutationObserver(() => this.detTabs(box)).observe(tide, { attributes: true, attributeFilter: ['hidden'] }); }
+    this.detTabs(box);
+set(this._wxTab != null ? this._wxTab : 0);
+  },
   async forecast(boxSel, at) {
     const box = $(boxSel || '#rain-fc'); if (!box) return; box.hidden = false;
     const mc = MapView.map ? MapView.map.getCenter() : null;
@@ -1078,6 +1118,7 @@ const Overlays = {
           sec('الرياح', `حتى ${r(x.wind)} كم/س ${arrow(x.dir)} ${dirName(x.dir)}`, ok(WS) ? chart(WS, { color: '#10b981', min: 0 }) : '') +
           sec('الرطوبة', `المتوسط ${r(x.rh)}%`, ok(RH) ? chart(RH, { color: '#8b5cf6', min: 0, max: 100 }) : '');
         box.querySelectorAll('.wx-chip').forEach(b => b.classList.toggle('on', +b.dataset.k === k));
+        try { this.detTabs(box); } catch (e) {}
       };
       box.querySelectorAll('.wx-chip').forEach(b => b.onclick = () => showDay(+b.dataset.k));
       box.querySelectorAll('.wxm-d').forEach(b => b.onclick = () => {                 // jump to a day in the table
@@ -1086,6 +1127,7 @@ const Overlays = {
       });
       showDay(0);
       try { this.tides(box, c, days, chart, dayIdx, H); } catch (e) {}
+      try { this.wxTabs(box); } catch (e) {}
     };
     box.innerHTML = '<p class="hint">جارٍ تحميل الطقس…</p>';
     try {

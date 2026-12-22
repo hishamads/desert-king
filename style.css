@@ -1604,3 +1604,20 @@ body.guiding .nb-x, body.guiding .nb-ov { width: 50px; height: 50px; }
 .wxm .wxm-dr td { text-align: start; padding: 6px 8px; font-weight: 700; font-size: 12.5px; background: rgba(128,128,128,.12); border-inline-start: 2px solid var(--line); }
 .wxm small { font-size: 11.5px; color: var(--muted); }
 .wxm .wx-ar { display: inline-block; margin-inline-end: 2px; font-style: normal; }
+
+/* weather tabs */
+.wx-tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 2px;margin:4px 0 8px;position:sticky;top:0;z-index:5;background:var(--bg,#fff);scrollbar-width:none}
+.wx-tabs::-webkit-scrollbar{display:none}
+.wx-tabs button{flex:0 0 auto;border:1px solid rgba(128,128,128,.3);background:transparent;color:inherit;border-radius:999px;padding:8px 14px;font:inherit;font-size:14px;min-height:40px;white-space:nowrap}
+.wx-tabs button[aria-selected="true"]{background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:600}
+.wx-tabs button[hidden]{display:none}
+.wx-tabbed [data-wxt]:not(.wxt-cur){display:none}
+
+.wx-subtabs{display:flex;gap:6px;overflow-x:auto;padding:6px 0;scrollbar-width:none}
+.wx-subtabs::-webkit-scrollbar{display:none}
+.wx-subtabs button{flex:0 0 auto;border:1px solid rgba(128,128,128,.3);background:transparent;color:inherit;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;min-height:36px;white-space:nowrap}
+.wx-subtabs button[aria-selected="true"]{background:rgba(26,115,232,.14);border-color:#1a73e8;color:#1a73e8;font-weight:600}
+.wx-subbed #wx-det > :not(.wxs-cur){display:none}
+.wx-subbed #wx-tide{border:0;padding:0;margin:0;box-shadow:none;background:none}
+.wx-subbed #wx-tide:not(.wxs-cur){display:none}
+.wx-subbed #wx-tide > h4{display:none}
