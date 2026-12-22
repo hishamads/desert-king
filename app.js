@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.68.0';
+const APP_VERSION = '3.69.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -10146,6 +10146,21 @@ const Fabs = {
     });
   }
 };
+/** While guiding the map buttons are hidden; touching the map brings them back for a few seconds. */
+const GuideUI = {
+  t: 0,
+  show(ms = 6000) {
+    if (!document.body.classList.contains('guiding')) return;
+    document.body.classList.add('ui-show'); clearTimeout(this.t);
+    this.t = setTimeout(() => document.body.classList.remove('ui-show'), ms);
+  },
+  init() {
+    const m = document.getElementById('map'); if (!m || this._i) return; this._i = 1;
+    m.addEventListener('click', () => this.show());
+    m.addEventListener('touchend', () => this.show(), { passive: true });
+    document.addEventListener('click', e => { if (document.body.classList.contains('ui-show') && e.target.closest('.fab-right, .fab-br, .quick-col')) this.show(); }, true);
+  }
+};
 function saveSettings() { Store.kvSet('settings', S.settings).catch(() => {}); }
 
 /** Save the last point of a track as a place with the same name, so the place
@@ -10202,6 +10217,7 @@ function syncSettingsForm() {
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
   $('#set-jview').checked = S.settings.jview === true;
+  $('#set-guidemin').checked = S.settings.guideMin !== false; document.body.classList.toggle('ui-keep', S.settings.guideMin === false);
   $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
   $('#set-speedlimit').checked = !!S.settings.speedLimit;
   $('#set-snaproads').checked = S.settings.snapRoads !== false;
@@ -10814,6 +10830,7 @@ function bindUI() {
   $('#set-reroute').addEventListener('change', e => { S.settings.autoReroute = e.target.checked; saveSettings(); });
   $('#set-autozoom').addEventListener('change', e => { S.settings.autoZoom = e.target.checked; saveSettings(); });
   $('#set-jvstyle').addEventListener('change', e => { S.settings.jvStyle = e.target.value; saveSettings(); JView._k = ''; });
+  $('#set-guidemin').addEventListener('change', e => { S.settings.guideMin = e.target.checked; saveSettings(); document.body.classList.toggle('ui-keep', !e.target.checked); });
   $('#set-jview').addEventListener('change', e => { S.settings.jview = e.target.checked; saveSettings(); Guide.render(); });
   $('#set-camalert').addEventListener('change', e => { S.settings.camAlert = e.target.checked; saveSettings(); });
   $('#set-camshow').addEventListener('change', e => { S.settings.camShow = e.target.checked; saveSettings(); Cams.draw(); });
@@ -11122,6 +11139,7 @@ async function boot() {
   const mapOk = MapView.init();
   if (mapOk) try { OneWayArrows.init(); } catch (e) {}
   if (mapOk) try { Cams.init(); } catch (e) {}
+  if (mapOk) try { GuideUI.init(); } catch (e) {}
   setTimeout(() => { try { Night.init(); } catch (e) {} }, 200);
   setTimeout(() => { try { View3D.apply(); } catch (e) {} }, 300);
   setTimeout(async () => {

@@ -1569,3 +1569,9 @@ html.night .rec-save{background:#1d3557;color:#cfe2ff}
 .cam-ic.cam-sm i { display: none; }
 .nb-dest { font-size: 14px; font-weight: 700; line-height: 1.25; color: var(--text, #222); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; max-width: 100%; margin-bottom: 1px; }
 .nb-dest[hidden] { display: none; }
+
+/* v3.69 — while guiding: only what is essential stays on screen; touching the map shows the rest for a few seconds */
+.fab-right, .fab-br, .quick-col { transition: opacity .25s, transform .25s; }
+body.guiding:not(.ui-keep):not(.ui-show) .fab-right,
+body.guiding:not(.ui-keep):not(.ui-show) .fab-br,
+body.guiding:not(.ui-keep):not(.ui-show) .quick-col { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
