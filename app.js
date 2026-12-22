@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.79.0';
+const APP_VERSION = '3.80.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -961,6 +961,11 @@ const Overlays = {
       if (m) this._tc[key] = m;
     }
     if (!m || !m.v) { card.innerHTML = '<p class="hint">🌊 لا تتوفر بيانات مد وجزر قريبة من هذا الموقع (أو لا يوجد اتصال).</p>'; card.hidden = false; return; }
+    try {
+      const tiles = box.querySelector('.wx-tiles');
+      if (tiles && !tiles.querySelector('.wx-tide-tile')) { const cmx = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2), ni = this._tideNow(m, cmx);
+        if (ni.when !== undefined) { const d = document.createElement('div'); d.className = 'wx-tile wx-tide-tile'; d.innerHTML = `<small>🌊 المد والجزر</small><b>${ni.rising ? '▲ مد' : '▼ جزر'}</b><span>${ni.rising ? 'ذروة' : 'أدنى'} بعد ${ni.when}</span>`; d.onclick = () => box._setTab && box._setTab(3); tiles.appendChild(d); } }
+    } catch (e) {}
     // tide row inside the hourly table: arrow + level, strong blue = high tide, amber = lowest ebb
     try {
       const ex = []; for (let q = 1; q < m.v.length - 1; q++) { const a1 = m.v[q - 1], b1 = m.v[q], d1 = m.v[q + 1]; if (a1 == null || b1 == null || d1 == null) continue; if (b1 > a1 && b1 >= d1) ex.push({ q, hi: 1 }); else if (b1 < a1 && b1 <= d1) ex.push({ q, hi: 0 }); }
@@ -993,14 +998,7 @@ const Overlays = {
       const cm = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
       const rows = ext.map(e => `<div><small>${e.hi ? '🔼 مد (أعلى)' : '🔽 جزر (أدنى)'}</small><b class="ltr">${e.t.toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</b><small class="ltr">${cm(e.h)} م</small></div>`).join('');
       const rng = Math.max(...V) - Math.min(...V);
-      const nowT = Date.now(); let nowTxt = '';
-      { const q = m.t.findIndex(t => new Date(t).getTime() > nowT);
-        if (q > 0 && m.v[q] != null && m.v[q - 1] != null) {
-          const rising = m.v[q] > m.v[q - 1]; let n2 = null;
-          for (let u = q; u < m.v.length - 1; u++) { const aa = m.v[u - 1], bb = m.v[u], dd = m.v[u + 1]; if (aa == null || bb == null || dd == null) continue; if (rising ? (bb >= aa && bb > dd) : (bb <= aa && bb < dd)) { n2 = u; break; } }
-          const mins = n2 ? Math.round((new Date(m.t[n2]).getTime() - nowT) / 60000) : null;
-          nowTxt = `<div class="wx-sec"><h5>الآن</h5><p>${rising ? '🔼 المد يرتفع' : '🔽 الماء ينخفض (جزر)'}${mins != null ? ` — ${rising ? 'ذروة المد' : 'أدنى جزر'} بعد ${Math.floor(mins / 60)} س ${mins % 60} د` : ''}. المستوى الحالي ${cm(m.v[q])} م.</p></div>`;
-        } }
+      const nowTxt = k === 0 ? this._tideNow(m, cm).html : '';
       const chips = `<div class="wx-chips">${days.map((x, q) => `<button type="button" class="wx-chip tc${q === k ? ' on' : ''}" data-k="${q}"><small>${q ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' }) : 'اليوم'}</small><b>${new Date(x.t + 'T12:00').toLocaleDateString('ar-SA-u-nu-latn', { day: 'numeric' })}</b></button>`).join('')}</div>`;
       card.innerHTML = `<h4>🌊 المد والجزر</h4>${chips}${k === 0 ? nowTxt : ''}<p class="wx-cmp">المدى اليوم ${rng.toFixed(2)} م — ${rng < 0.5 ? 'ضعيف' : rng < 1.2 ? 'متوسط' : 'كبير'}.${m.km > 3 ? ` (أقرب نقطة بحرية على بُعد نحو ${Math.round(m.km)} كم)` : ''}</p>
         <div class="wx-rows">${rows || '<small>لا ذروة واضحة اليوم</small>'}</div>${chart(V, { color: '#0ea5e9', mark: 1, dec: 1, unit: ' م' })}
@@ -1010,14 +1008,26 @@ const Overlays = {
     draw(0);
     card.addEventListener('click', e => { const b = e.target.closest('.tc'); if (b) draw(+b.dataset.k); });
   },
+  /** Tide right now: rising or falling, time to the next peak/low, current level. Also fills a tile on the Now tab. */
+  _tideNow(m, cm) {
+    const nowT = Date.now(), q = m.t.findIndex(t => new Date(t).getTime() > nowT);
+    if (!(q > 0 && m.v[q] != null && m.v[q - 1] != null)) return { html: '' };
+    const rising = m.v[q] > m.v[q - 1]; let n2 = null;
+    for (let u = q; u < m.v.length - 1; u++) { const aa = m.v[u - 1], bb = m.v[u], dd = m.v[u + 1]; if (aa == null || bb == null || dd == null) continue; if (rising ? (bb >= aa && bb > dd) : (bb <= aa && bb < dd)) { n2 = u; break; } }
+    const mins = n2 ? Math.round((new Date(m.t[n2]).getTime() - nowT) / 60000) : null;
+    const when = mins != null ? `${Math.floor(mins / 60)} س ${mins % 60} د` : '';
+    return { rising, mins, when, lvl: cm(m.v[q]), html: `<div class="wx-sec"><h5>الآن</h5><p>${rising ? '🔼 المد يرتفع' : '🔽 الماء ينخفض (جزر)'}${mins != null ? ` — ${rising ? 'ذروة المد' : 'أدنى جزر'} بعد ${when}` : ''}. المستوى الحالي ${cm(m.v[q])} م.</p></div>` };
+  },
   /** Day details as sub-tabs: temperature / rain / wind / humidity / tides (one chart at a time). */
   detTabs(box) {
     const detc = box.querySelector('#wx-detc'), det = box.querySelector('#wx-det'); if (!detc || !det) return;
     const items = [...det.children].map(el => { const h = el.querySelector('h5'); return { el, t: h ? h.textContent : '' }; }).filter(x => x.t);
     let bar = detc.querySelector('.wx-subtabs');
     if (!bar) { bar = document.createElement('div'); bar.className = 'wx-subtabs'; bar.setAttribute('role', 'tablist'); const chips = detc.querySelector('.wx-chips'); (chips ? chips.after(bar) : detc.prepend(bar)); bar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { this._wxSub = b.dataset.t; this.detTabs(box); } }); }
+    const tb = detc.querySelector('.wx-tbl'); if (tb) items.push({ el: tb, t: 'جدول الأسبوع' });
     const cur = items.find(x => x.t === this._wxSub) || items[0]; if (cur) this._wxSub = cur.t;
-    const ic = { 'درجة الحرارة': '🌡️', 'احتمال الهطول': '🌧️', 'إجمالي الهطول': '💧', 'الرياح': '💨', 'الرطوبة': '💦', 'المد والجزر': '🌊' };
+    detc.classList.toggle('wx-tblon', !!(cur && cur.el === tb));
+    const ic = { 'درجة الحرارة': '🌡️', 'احتمال الهطول': '🌧️', 'إجمالي الهطول': '💧', 'الرياح': '💨', 'الرطوبة': '💦', 'المطر': '🌧️', 'جدول الأسبوع': '🗓️' };
     bar.innerHTML = items.map(x => `<button type="button" role="tab" data-t="${x.t}" aria-selected="${x === cur}">${ic[x.t] || ''} ${x.t}</button>`).join('');
     detc.classList.add('wx-subbed');
     items.forEach(x => x.el.classList.toggle('wxs-cur', x === cur));
@@ -1025,12 +1035,12 @@ const Overlays = {
   },
   /** Weather tabs: the long page is split into Now / 7 days / Hourly table / Day details / Tides. */
   wxTabs(box) {
-    const map = [['🌡️', 'الآن', null], ['📅', '7 أيام', '7 أيام'], ['🗓️', 'الجدول', 'جدول الساعات'], ['📈', 'رسوم اليوم', 'تفاصيل اليوم'], ['🌊', 'المد والجزر', null]];
+    const map = [['🌡️', 'الآن', null], ['📅', 'الأيام', null], ['⏱️', 'الساعات', null], ['🌊', 'المد والجزر', null]];
     const kids = [...box.children], tabOf = el => {
       if (el.dataset && el.dataset.wxt) return +el.dataset.wxt;
       if (el.classList.contains('wx-hero') || el.classList.contains('wx-off') || el.classList.contains('srch-gby')) return -1;
       const h = el.querySelector && el.querySelector('h4'), t = h ? h.textContent : '';
-      for (let i = 1; i < map.length; i++) if (map[i][2] && t.includes(map[i][2])) return i;
+      if (t.includes('مقارنة')) return 1;
       return 0;
     };
     kids.forEach(el => { const i = tabOf(el); if (i >= 0) el.dataset.wxt = i; });
@@ -1044,6 +1054,13 @@ const Overlays = {
     };
     bar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { set(+b.dataset.i); const sc = box.closest('.sheet-body, .sheet') || box; try { bar.scrollIntoView({ block: 'nearest' }); } catch (x) {} } });
     const tide = box.querySelector('#wx-tide'), detc = box.querySelector('#wx-detc');
+    const tcard = kids.find(el => el.querySelector && el.querySelector('.wxm'));
+    if (tcard && detc) { delete tcard.dataset.wxt; tcard.classList.add('wx-tbl'); detc.appendChild(tcard); }
+    box.querySelectorAll('.wk-tabs button').forEach(b => b.onclick = () => {
+      box.querySelectorAll('.wk-tabs button').forEach(x => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
+      box.querySelectorAll('.wk-sec').forEach(x => x.classList.toggle('wxs-cur', x.dataset.n === b.dataset.n));
+    });
+    box._setTab = set;
     this.detTabs(box);
 set(this._wxTab != null ? this._wxTab : 0);
   },
@@ -1090,11 +1107,13 @@ set(this._wxTab != null ? this._wxTab : 0);
         return `<svg class="wx-svg" viewBox="0 0 ${W} ${Hh + 12}" direction="ltr" role="img">${ax}${body}</svg>`;
       };
       const wsec = (h, sub, svg) => `<div class="wx-sec"><h5>${h}</h5><p>${sub}</p>${svg}</div>`;
-      const wkCard = `<div class="wx-card" data-wxt="1"><h4>📊 رسوم الأسبوع</h4>` +
-        wsec('الحرارة', 'العظمى (برتقالي) والصغرى (أزرق)', wkc([{ v: days.map(x => x.mx), c: '#f59e0b' }, { v: days.map(x => x.mn), c: '#3b82f6' }], {})) +
-        (days.some(x => x.mm >= 0.1) ? wsec('الأمطار', 'مجموع اليوم بالمليمتر', wkc([{ v: days.map(x => x.mm || 0), c: '#3b82f6' }], { bars: 1, min: 0, dec: 1 })) : '') +
-        wsec('الرياح', 'أقصى سرعة كم/س', wkc([{ v: days.map(x => x.wind == null ? 0 : x.wind), c: '#10b981' }], { bars: 1, min: 0 })) +
-        (days.some(x => x.rh != null) ? wsec('الرطوبة', 'متوسط اليوم %', wkc([{ v: days.map(x => x.rh), c: '#8b5cf6' }], { min: 0 })) : '') + `</div>`;
+      const wkSecs = [
+        ['الرياح', 'أقصى سرعة كم/س', wkc([{ v: days.map(x => x.wind == null ? 0 : x.wind), c: '#10b981' }], { bars: 1, min: 0 })],
+        days.some(x => x.mm >= 0.1) ? ['المطر', 'مجموع اليوم بالمليمتر', wkc([{ v: days.map(x => x.mm || 0), c: '#3b82f6' }], { bars: 1, min: 0, dec: 1 })] : null,
+        days.some(x => x.rh != null) ? ['الرطوبة', 'متوسط اليوم %', wkc([{ v: days.map(x => x.rh), c: '#8b5cf6' }], { min: 0 })] : null
+      ].filter(Boolean);
+      const wkCard = `<div class="wx-card wx-wk" data-wxt="1"><h4>📊 اتجاهات الأسبوع</h4><div class="wx-subtabs wk-tabs">${wkSecs.map((q, n) => `<button type="button" data-n="${n}" aria-selected="${n === 0}">${q[0]}</button>`).join('')}</div>` +
+        wkSecs.map((q, n) => `<div class="wx-sec wk-sec${n === 0 ? ' wxs-cur' : ''}" data-n="${n}"><p>${q[1]}</p>${q[2]}</div>`).join('') + `</div>`;
       // Windy-style table: time runs across (3-hourly, all week), one row per measure, colour-coded cells, row names stay put while you scroll
       const mx = (() => {
         const Hh = d.hourly; if (!Hh) return '';
@@ -1126,7 +1145,7 @@ set(this._wxTab != null ? this._wxTab : 0);
         `<div class="wx-hero"><small>${d._me ? '📍 ' : ''}${place}</small><b class="ltr">${r(cur.temperature_2m)}°</b><span>${w[0]} ${w[1]}</span><em class="ltr">أعلى ${r(t0.mx)}° · أدنى ${r(t0.mn)}°</em></div>
         <div class="wx-card wx-sum">${bits.join(' ')}</div>
         <div class="wx-card"><h4>🕐 الساعات القادمة</h4><div class="wx-hours">${hrs.map((h, k) => `<div><small>${k ? new Date(h.t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric' }) : 'الآن'}</small><span>${this.wmo(h.c)[0]}</span><b class="ltr">${r(h.temp)}°</b>${h.p >= 10 ? `<small class="wx-p">${h.p}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div></div>
-        <div class="wx-card"><h4>📅 توقعات 7 أيام</h4>` + days.map((x, k) => {
+        <div class="wx-card" data-wxt="1"><h4>📅 توقعات 7 أيام</h4><p class="hint wx-tap">اضغط أي يوم لعرض ساعاته</p>` + days.map((x, k) => {
           const dn = k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' }) : 'اليوم';
           const a = (x.mn - lo) / span * 100, bw = Math.max(6, (x.mx - x.mn) / span * 100);
           return `<div class="fc-row2"><b class="fc-d">${dn}</b><span class="fc-i">${this.wmo(x.c)[0]}${x.p >= 20 ? `<small>${x.p}%</small>` : ''}</span><span class="fc-lo ltr">${r(x.mn)}°</span>
@@ -1135,12 +1154,12 @@ set(this._wxTab != null ? this._wxTab : 0);
         }).join('') + `</div>${wkCard}${mx}
         <div class="wx-tiles">${tile('🌡️', 'الإحساس', r(cur.apparent_temperature) + '°', cur.apparent_temperature < cur.temperature_2m - 1 ? 'أبرد بسبب الرياح' : cur.apparent_temperature > cur.temperature_2m + 1 ? 'أدفأ بسبب الرطوبة' : 'قريب من الفعلية')}
           ${tile('💧', 'الرطوبة', r(cur.relative_humidity_2m) + '%', cur.relative_humidity_2m < 30 ? 'جو جاف' : cur.relative_humidity_2m > 70 ? 'رطب' : 'معتدلة')}
+          ${tile('🌧️', 'المطر', `${r(Math.max(0, ...hrs.map(h => h.p || 0)))}<small>%</small>`, 'أعلى احتمال خلال 12 ساعة')}
           ${tile('💨', 'الرياح', `${r(cur.wind_speed_10m)}<small> كم/س</small>`, `${arrow(cur.wind_direction_10m)} ${dirName(cur.wind_direction_10m)}`)}
           ${tile('🌬️', 'الهبّات', cur.wind_gusts_10m != null ? `${r(cur.wind_gusts_10m)}<small> كم/س</small>` : '–', cur.wind_gusts_10m >= 50 ? 'قوية — احذر الغبار' : cur.wind_gusts_10m >= 35 ? 'نشطة' : 'خفيفة')}</div>
-        <div class="wx-card" id="wx-detc"><h4>📈 تفاصيل اليوم</h4><div class="wx-chips">${days.map((x, k) => `<button type="button" class="wx-chip${k ? '' : ' on'}" data-k="${k}"><small>${k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' }) : 'اليوم'}</small><b>${new Date(x.t + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric' })}</b></button>`).join('')}</div><div id="wx-det"></div></div>
-        <div class="wx-card" id="wx-tide" data-wxt="4"></div>
+        <div class="wx-card" id="wx-detc" data-wxt="2"><h4>📈 الساعات</h4><div class="wx-chips">${days.map((x, k) => `<button type="button" class="wx-chip${k ? '' : ' on'}" data-k="${k}"><small>${k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' }) : 'اليوم'}</small><b>${new Date(x.t + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric' })}</b></button>`).join('')}</div><div id="wx-det"></div></div>
+        <div class="wx-card" id="wx-tide" data-wxt="3"></div>
         ${yday ? `<div class="wx-card"><h4>↔️ مقارنة يومية</h4><p class="wx-cmp">${(() => { const df = Math.round(t0.mx - yday.mx); return df === 0 ? 'العظمى اليوم مثل أمس.' : `العظمى اليوم أ${df > 0 ? 'على' : 'برد'} من أمس بـ ${Math.abs(df)}°.`; })()}</p>${[['اليوم', t0], ['أمس', yday]].map(([n, x]) => `<div class="fc-row2 cmp"><b class="fc-d">${n}</b><span></span><span class="fc-lo ltr">${r(x.mn)}°</span><span class="fc-bar"><i style="inset-inline-start:${((x.mn - lo) / span * 100).toFixed(1)}%;width:${Math.max(6, (x.mx - x.mn) / span * 100).toFixed(1)}%;background:linear-gradient(270deg,${tc(x.mn)},${tc(x.mx)})"></i></span><span class="fc-hi ltr">${r(x.mx)}°</span></div>`).join('')}</div>` : ''}
-        <div class="wx-card"><h4>🌡️ عن درجة الحرارة المحسوسة</h4><p class="wx-cmp">المحسوسة هي ما يشعر به جسمك من دفء أو برودة، وتختلف عن الفعلية: الرطوبة تزيد الإحساس بالحرارة، والرياح والظل تُنقصه.</p></div>
         <p class="srch-gby">Open-Meteo</p>`;
       // day detail charts (temperature curve, rain chance, wind, humidity) for the chosen day
       const H = d.hourly || {}, dayIdx = dt => (H.time || []).map((t, i) => t.slice(0, 10) === dt ? i : -1).filter(i => i >= 0);
@@ -1164,11 +1183,11 @@ set(this._wxTab != null ? this._wxTab : 0);
         const sum = a => a.reduce((p, q) => p + (q || 0), 0);
         const nowI = (H.time || []).findIndex(t => t.slice(0, 13) >= nowH), last24 = nowI > 0 ? sum((H.precipitation || []).slice(Math.max(0, nowI - 24), nowI)) : null, next24 = nowI >= 0 ? sum((H.precipitation || []).slice(nowI, nowI + 24)) : null;
         const sec = (h, sub, svg) => svg ? `<div class="wx-sec"><h5>${h}</h5><p>${sub}</p>${svg}</div>` : '';
+        const rainTot = x.mm != null ? `<div class="wx-rows"><div><small>آخر 24 ساعة</small><b>${last24 == null ? '–' : last24.toFixed(1)} مم</b></div><div><small>الـ 24 ساعة القادمة</small><b>${next24 == null ? '–' : next24.toFixed(1)} مم</b></div><div><small>مجموع هذا اليوم</small><b>${x.mm.toFixed(1)} مم</b></div></div>` : '';
         $('#wx-det', box).innerHTML =
           sec('درجة الحرارة', `بين ${r(x.mn)}° و${r(x.mx)}°`, ok(T) ? chart(T, { color: '#f59e0b', mark: 1, unit: '°' }) : '') +
-          sec('احتمال الهطول', `الأعلى ${r(x.p || 0)}%`, ok(P) ? chart(P, { color: '#3b82f6', bars: 1, min: 0, max: 100 }) : '') +
-          (x.mm != null ? `<div class="wx-sec"><h5>إجمالي الهطول</h5><div class="wx-rows"><div><small>آخر 24 ساعة</small><b>${last24 == null ? '–' : last24.toFixed(1)} مم</b></div><div><small>الـ 24 ساعة القادمة</small><b>${next24 == null ? '–' : next24.toFixed(1)} مم</b></div><div><small>مجموع هذا اليوم</small><b>${x.mm.toFixed(1)} مم</b></div></div></div>` : '') +
           sec('الرياح', `حتى ${r(x.wind)} كم/س ${arrow(x.dir)} ${dirName(x.dir)}`, ok(WS) ? chart(WS, { color: '#10b981', min: 0 }) : '') +
+          sec('المطر', `احتمال الهطول — الأعلى ${r(x.p || 0)}%`, ok(P) ? chart(P, { color: '#3b82f6', bars: 1, min: 0, max: 100 }) + rainTot : rainTot) +
           sec('الرطوبة', `المتوسط ${r(x.rh)}%`, ok(RH) ? chart(RH, { color: '#8b5cf6', min: 0, max: 100 }) : '');
         box.querySelectorAll('#wx-detc .wx-chip').forEach(b => b.classList.toggle('on', +b.dataset.k === k));
         try { this.detTabs(box); } catch (e) {}
@@ -1181,6 +1200,7 @@ set(this._wxTab != null ? this._wxTab : 0);
       showDay(0);
       try { this.tides(box, c, days, chart, dayIdx, H); } catch (e) {}
       try { this.wxTabs(box); } catch (e) {}
+      box.querySelectorAll('.fc-row2').forEach((el, k) => { el.tabIndex = 0; el.setAttribute('role', 'button'); const go = () => { showDay(k); if (box._setTab) box._setTab(2); try { box.querySelector('.wx-tabs').scrollIntoView({ block: 'nearest' }); } catch (e) {} }; el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
     };
     box.innerHTML = '<p class="hint">جارٍ تحميل الطقس…</p>';
     try {

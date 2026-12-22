@@ -1626,3 +1626,12 @@ body.guiding .nb-x, body.guiding .nb-ov { width: 50px; height: 50px; }
 .wxm .tide-hi{background:#0284c7!important;color:#fff!important;border-radius:6px}
 .wxm .tide-lo{background:#f59e0b!important;color:#111!important;border-radius:6px}
 .wxm .tide-x small{opacity:.9}
+
+.wx-tbl > h4{display:none}
+.wx-subbed > .wx-tbl{border:0;padding:0;margin:0;box-shadow:none;background:none}
+.wx-subbed > .wx-tbl:not(.wxs-cur){display:none}
+.wx-tblon .wx-chips{display:none}
+.wk-sec:not(.wxs-cur){display:none}
+.wx-tap{margin:0 0 4px;font-size:12.5px;opacity:.7}
+.fc-row2{cursor:pointer}
+.wx-tide-tile{cursor:pointer}
