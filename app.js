@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.66.0';
+const APP_VERSION = '3.67.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4562,18 +4562,18 @@ const JView = {
     if (d <= span && d > 0) { bar.hidden = false; $('#guide-bar-i').style.width = Math.max(0, Math.min(100, d / span * 100)).toFixed(1) + '%'; }
     else bar.hidden = true;
     // 3. lanes + junction view, only when close (≤ 900 m) and not past it
-    const on = S.settings.jview !== false && d < 900 && d > -15;
+    const on = d < 900 && d > -15;
     const sc = this.scene(st), lanes = on ? this.lanes(st, sc) : null;
     const lk = lanes ? lanes.map(l => l.join('')).join('|') : '';
     if (lk !== this._lk) { ln.innerHTML = lanes ? lanes.map(l => this.laneSvg(l[0], l[1])).join('') : ''; this._lk = lk; }
     ln.hidden = !lanes;
     const night = document.documentElement.classList.contains('night');
-    const showJv = on && sc && d < 750 && window.innerHeight >= 330;
+    const showJv = S.settings.jview === true && on && sc && d < 750 && window.innerHeight >= 330;   // picture is opt-in: the top bar is enough
     const gar = S.settings.jvStyle !== 'sygic' && sc && sc.k !== 'round' && (lanes || (st.x && st.x.ln) || sc.k === 'uturn');
     const gl = gar ? (lanes || (st.x && st.x.ln) || [['uturn', 1], ['left', 0], ['straight', 0], ['straight', 0]]) : null;
     const k = showJv ? JSON.stringify([sc, st.along, night, x.dst, gar, gar ? Math.round(d / 20) : 0]) : '';
     if (k !== this._k) { jv.innerHTML = showJv ? (gar ? this.gvSvg(st, gl, night, d) : this.jvSvg(sc, st, night)) : ''; this._k = k; }
-    if (gar) ln.hidden = true;                                   // lanes are on the road in this view
+    if (gar && showJv) ln.hidden = true;                                   // lanes are on the road in this view
     jv.hidden = !showJv;
     document.body.classList.toggle('jv-on', !!showJv);
     $('#guide').classList.toggle('jv-end', !!showJv && !lanes);
@@ -7423,8 +7423,15 @@ window.addEventListener('resize', () => setTimeout(() => LeftFit.run(), 120));
 /** A driving alert sits right above the speed + road-limit widgets, on the same side — never in the middle of the map. */
 function placeAlert(el) {
   if (!el) return;
-  const clear = () => { el.style.left = el.style.right = el.style.bottom = el.style.transform = el.style.maxWidth = el.style.width = ''; };
-  const rs = (document.body.classList.contains('guiding') ? ['nav-spd', 'sl-sign'] : ['tele', 'sl-sign']).map(i => document.getElementById(i)).filter(e => e && !e.hidden && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
+  const clear = () => { el.style.top = el.style.left = el.style.right = el.style.bottom = el.style.transform = el.style.maxWidth = el.style.width = ''; };
+  if (document.body.classList.contains('guiding')) {
+    const g = document.getElementById('guide'), gb = g && !g.hidden ? g.getBoundingClientRect() : null, W = innerWidth, w = Math.min(340, W - 20);
+    el.style.transform = 'none'; el.style.width = w + 'px'; el.style.maxWidth = 'none'; el.style.right = 'auto'; el.style.bottom = 'auto';
+    el.style.left = Math.round((W - w) / 2) + 'px'; el.style.top = Math.round((gb ? gb.bottom : 90) + 8) + 'px';
+    return;
+  }
+  el.style.top = '';
+  const rs = ['tele', 'sl-sign'].map(i => document.getElementById(i)).filter(e => e && !e.hidden && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
   if (!rs.length) { clear(); return; }
   const top = Math.min(...rs.map(r => r.top)), l = Math.min(...rs.map(r => r.left)), r = Math.max(...rs.map(r => r.right)), W = innerWidth, left = (l + r) / 2 < W / 2;
   const w = Math.min(300, W - 20);
@@ -7451,7 +7458,8 @@ const Cams = {
   icon(c) {
     const t = c[2], ms = c[3];
     const lab = t === 1 || t === 5 ? (ms ? ms : '📷') : t === 2 ? '🚦' : t === 3 || t === 4 ? (LG.ui === 'en' ? 'belt' : 'حزام') : '📷';
-    return L.divIcon({ className: 'cam-ic cam-t' + t, html: `<b>${lab}</b><i>📷</i>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+    const sm = MapView.map && MapView.map.getZoom() < 16;          // zoomed out: small, so they never bury the road or you
+    return L.divIcon({ className: 'cam-ic cam-t' + t + (sm ? ' cam-sm' : ''), html: `<b>${lab}</b><i>📷</i>`, iconSize: sm ? [20, 20] : [30, 30], iconAnchor: sm ? [10, 10] : [15, 15] });
   },
   draw() {
     const m = MapView.map, d = this.d; if (!m || !this.layer) return;
@@ -10192,7 +10200,7 @@ function syncSettingsForm() {
   if (window.AndroidApp && AndroidApp.floatSet) { $('#row-float').hidden = false; try { $('#set-float').checked = !!AndroidApp.floatOn(); } catch (e) {} floatStatus(); }
   $('#set-radiofab').checked = S.settings.radioFab !== false;
   $('#set-vengine').value = S.settings.voiceEngine || 'auto';
-  $('#set-jview').checked = S.settings.jview !== false;
+  $('#set-jview').checked = S.settings.jview === true;
   $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
   $('#set-speedlimit').checked = !!S.settings.speedLimit;
   $('#set-snaproads').checked = S.settings.snapRoads !== false;

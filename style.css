@@ -1563,3 +1563,7 @@ html.night .rec-save{background:#1d3557;color:#cfe2ff}
 .cam-banner[style*="width"] b { font-size: 15px; }
 .cam-banner[style*="width"] small { font-size: 12.5px; }
 .cam-banner[style*="width"] strong { font-size: 26px; min-width: 62px; }
+
+/* v3.67 — camera pins: small when zoomed out */
+.cam-ic.cam-sm b { border-width: 2px; font-size: 8px; }
+.cam-ic.cam-sm i { display: none; }
