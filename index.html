@@ -98,6 +98,7 @@
       <span class="ltr" id="rec-time">00:00:00</span>
       <span class="sep">·</span>
       <span class="ltr" id="rec-dist">0 م</span>
+      <span class="rec-save" data-act="rec-stop" role="button" aria-label="إنهاء وحفظ المسار">💾 حفظ</span>
     </button>
 
     <!-- 3. Right column: layers + north/heading-up -->
@@ -314,6 +315,8 @@
   <!-- Recording controls -->
   <section class="sheet" id="sheet-rec" aria-label="التسجيل">
     <div class="sheet-head"><h2>تسجيل المسار</h2><button class="x" data-act="close-sheet">✕</button></div>
+    <label class="fld rec-name">اسم المسار<input id="rs-name" type="text" maxlength="60" placeholder="مثال: كشتة النجبية — يمكنك تغييره عند الحفظ" autocomplete="off"></label>
+    <button type="button" class="btn btn-primary btn-save-big" id="btn-stop" data-act="rec-stop">💾 إنهاء وحفظ المسار</button>
     <div class="rec-stats">
       <div><small>الوقت</small><b class="ltr" id="rs-time">00:00:00</b></div>
       <div><small>المسافة</small><b class="ltr" id="rs-dist">0 م</b></div>
@@ -321,7 +324,6 @@
     </div>
     <div class="btn-row">
       <button class="btn" id="rs-toggle" data-act="rec-main">⏸ إيقاف مؤقت</button>
-      <button class="btn btn-primary" id="btn-stop" data-act="rec-stop">■ إنهاء وحفظ المسار</button>
     </div>
     <button class="btn btn-block" style="margin-top:8px" data-act="rec-backtrack">↩ العودة على الأثر (هذا التسجيل)</button>
   </section>

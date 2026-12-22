@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.62.0';
+const APP_VERSION = '3.62.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -3658,7 +3658,7 @@ const Recorder = {
   requestStop() {
     if (S.rec.status === 'idle') return;
     if (S.rec.status === 'recording') this.pause();
-    $('#trk-name').value = `مسار ${fmtDate(S.rec.startTime)}`;
+    $('#trk-name').value = (S.rec.name && S.rec.name.trim()) || `مسار ${fmtDate(S.rec.startTime)}`;
     $('#save-summary').textContent =
       `${fmtDist(S.rec.distance)} · ${fmtDuration(this.elapsed())} · ${this.pointCount()} pts`;
     const sc = $('#save-colors'); sc.innerHTML = swatchesHtml(TRK_COLORS[S.tracks.length % TRK_COLORS.length]); sc.dataset.val = TRK_COLORS[S.tracks.length % TRK_COLORS.length];
@@ -10407,7 +10407,7 @@ const Actions = {
     UI.closeSheet();
   },
   'tele-toggle'(el, e) { if (!e.target.closest('[data-act="copy-coords"]') || el.id === 'tele') $('#tele').classList.toggle('open'); },
-  'rec-sheet'() { Recorder.refreshUI(); UI.openSheet('sheet-rec'); },
+  'rec-sheet'() { Recorder.refreshUI(); const n = $('#rs-name'); if (n) n.value = (S.rec && S.rec.name) || ''; UI.openSheet('sheet-rec'); },
   'rec-backtrack-any'() {
     if (S.rec.status !== 'idle' && Recorder.pointCount() >= 2) return Actions['rec-backtrack']();
     const own = S.tracks.filter(t => !t.imported).sort((a, b) => b.created - a.created)[0];
@@ -10480,6 +10480,7 @@ function bindUI() {
     if (fn) { e.preventDefault(); fn(el, e); }
   });
 
+  const rsn = $('#rs-name'); if (rsn) rsn.addEventListener('input', () => { if (S.rec && S.rec.status !== 'idle') { S.rec.name = rsn.value; Recorder.persist(); } });
   $('#wp-form').addEventListener('submit', e => { e.preventDefault(); Waypoints.saveFromForm(); });
   $('#save-form').addEventListener('submit', async e => {
     e.preventDefault();
