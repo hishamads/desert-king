@@ -1575,3 +1575,17 @@ html.night .rec-save{background:#1d3557;color:#cfe2ff}
 body.guiding:not(.ui-keep):not(.ui-show) .fab-right,
 body.guiding:not(.ui-keep):not(.ui-show) .fab-br,
 body.guiding:not(.ui-keep):not(.ui-show) .quick-col { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+
+/* v3.71 — compact bottom card; speed, limit and buttons stand on top of it (its height is measured: --nbh) */
+.nb-dest { font-size: 12.5px; -webkit-line-clamp: 1; }
+body.guiding .nav-bottom .nb-main { font-size: 23px; line-height: 1.1; }
+body.guiding .nav-bottom .nb-sub { font-size: 13px; margin-top: 0; }
+body.guiding .nb-info { min-height: 0; }
+body.guiding .nav-bottom { padding-top: 8px; padding-bottom: calc(var(--sab) + 8px); }
+body.guiding .nb-x, body.guiding .nb-ov { width: 50px; height: 50px; }
+@media (orientation: portrait), (max-width: 639px) {
+  body.guiding .nav-spd { bottom: calc(var(--sab) + var(--nbh, 100px) + 14px); }
+  body.guiding .sl-sign { bottom: calc(var(--sab) + var(--nbh, 100px) + 92px); }
+  body.guiding .fab-br { bottom: calc(var(--sab) + var(--nbh, 100px) + 14px); }
+  body.guiding .ptt-fab { bottom: calc(var(--sab) + var(--nbh, 100px) + 14px); }
+}

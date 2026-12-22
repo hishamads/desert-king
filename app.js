@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.70.0';
+const APP_VERSION = '3.71.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -10193,6 +10193,9 @@ const GuideUI = {
   },
   init() {
     const m = document.getElementById('map'); if (!m || this._i) return; this._i = 1;
+    // the speed / limit / buttons always sit just above the bottom card, whatever its height
+    const gb = document.getElementById('guide-bottom');
+    if (gb && window.ResizeObserver) new ResizeObserver(() => document.body.style.setProperty('--nbh', Math.round(gb.getBoundingClientRect().height) + 'px')).observe(gb);
     m.addEventListener('click', () => this.show());
     m.addEventListener('touchend', () => this.show(), { passive: true });
     document.addEventListener('click', e => { if (document.body.classList.contains('ui-show') && e.target.closest('.fab-right, .fab-br, .quick-col')) this.show(); }, true);
