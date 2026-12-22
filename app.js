@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.60.0';
+const APP_VERSION = '3.60.1';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4561,7 +4561,7 @@ const Voice = {
     return `${H[h]}${rem === 50 ? ' وخمسين' : rem ? ' و' + rem : ''} متر`;
   },
   /** A small deterministic variety so the voice does not repeat itself word for word. */
-  pick(list, n) { return list[Math.abs(n | 0) % list.length]; },
+  vary(list, n) { return list[Math.abs(n | 0) % list.length]; },
 
   /** Clean an Arabic sentence for the speech engine: no emoji, symbols or dashes it would
    *  read aloud or stumble on; exit numbers as ordinals. */
@@ -4600,7 +4600,7 @@ const Voice = {
       txt = `Head ${dir}${road ? ' on ' + road : ''}.` + (first && first.along < 2000 ? ` Then ${stepLabel(first, lang, true).replace(/^./, c => c.toLowerCase())}.` : (ds ? ` ${ds} to ${nm || 'your destination'}.` : ''));
     } else {
       const AD = { 'شمال': 'الشمال', 'شمال شرق': 'الشمال الشرقي', 'شرق': 'الشرق', 'جنوب شرق': 'الجنوب الشرقي', 'جنوب': 'الجنوب', 'جنوب غرب': 'الجنوب الغربي', 'غرب': 'الغرب', 'شمال غرب': 'الشمال الغربي' };
-      txt = this.pick(['على بركة الله، ', 'تمام، ', 'لنبدأ، '], Math.floor(Date.now() / 60000)) + `توجّه ${dir ? 'نحو ' + (AD[dir] || dir) : ''}${road ? ' على ' + road : ''}` + (first && first.along < 2000 ? `، ثم ${stepLabel(first, lang, true)}.` : `.${ds ? ' المسافة إلى ' + (nm || 'وجهتك') + ' ' + ds + '.' : ''}`);
+      txt = this.vary(['على بركة الله، ', 'تمام، ', 'لنبدأ، '], Math.floor(Date.now() / 60000)) + `توجّه ${dir ? 'نحو ' + (AD[dir] || dir) : ''}${road ? ' على ' + road : ''}` + (first && first.along < 2000 ? `، ثم ${stepLabel(first, lang, true)}.` : `.${ds ? ' المسافة إلى ' + (nm || 'وجهتك') + ' ' + ds + '.' : ''}`);
     }
     this.say(txt, { urgent: true });
   },
@@ -4654,7 +4654,7 @@ const Voice = {
         this.say(en ? `You are off route by ${d}.` : `يبدو أنك خرجت عن المسار، أنت بعيد ${d}.`, { urgent: true, alert: true });
       } else if (v.offOn && off < 50) {
         v.offOn = false;
-        this.say(en ? 'Back on route.' : this.pick(['رجعت إلى المسار.', 'تمام، أنت على المسار.'], Math.floor(now / 1000)), { urgent: true, alert: true });
+        this.say(en ? 'Back on route.' : this.vary(['رجعت إلى المسار.', 'تمام، أنت على المسار.'], Math.floor(now / 1000)), { urgent: true, alert: true });
       }
     }
 
@@ -4692,8 +4692,8 @@ const Voice = {
             v.after = k;
           } else {
             const seq = k + (last === 'f' ? 1 : last === 'n' ? 2 : 3);
-            let msg = last === 'w' ? (en ? instr : (/^(استمر|اخرج|في |ادخل)/.test(instr) ? instr : this.pick(['الآن، ', 'هنا، ', ''], seq) + instr))
-              : (en ? `In ${this.dist(d, lang)}, ${instr}` : (last === 'f' ? this.pick(['بعد حوالي ', 'بعد '], seq) : this.pick(['بعد ', 'بعد ', 'بعد قرابة '], seq)) + this.dist(d, lang) + '، ' + instr);
+            let msg = last === 'w' ? (en ? instr : (/^(استمر|اخرج|في |ادخل)/.test(instr) ? instr : this.vary(['الآن، ', 'هنا، ', ''], seq) + instr))
+              : (en ? `In ${this.dist(d, lang)}, ${instr}` : (last === 'f' ? this.vary(['بعد حوالي ', 'بعد '], seq) : this.vary(['بعد ', 'بعد ', 'بعد قرابة '], seq)) + this.dist(d, lang) + '، ' + instr);
             const lp = last !== 'w' ? this.lanePhrase(st, en) : '';              // like Google: «التزم المسارين الأيمنين»
             if (lp) msg += en ? `. ${lp}` : `. ${lp}`;
             this.say(msg, { urgent: last === 'w' });
