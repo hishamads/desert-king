@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.67.0';
+const APP_VERSION = '3.68.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4309,6 +4309,7 @@ const Guide = {
       setTxt($('#guide-eta'), `${fmtDist(t.remaining)} · وصول ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
     } else { setTxt($('#guide-dist'), fmtDist(t.remaining)); setTxt($('#guide-eta'), ''); }
     $('#guide-bottom').classList.toggle('plan', !!t.isPlan);
+    { const de = $('#guide-dest'), nm = (t.name || '').trim(); if (de) { de.hidden = !nm; setTxt(de, nm ? '📍 ' + nm : ''); } }   // where you are going
     // next stop (several destinations): «📍 المحطة التالية: X · 12 د · 7 كم»
     const ns = (t.stops || []).find(x => x.along > (t.along || 0) + 20), sEl = $('#guide-stop');
     if (sEl) {
