@@ -455,18 +455,21 @@
     <div class="radio-face">
       <div class="rf-top"><button type="button" id="radio-power" class="rf-power" data-act="radio-power" aria-label="تشغيل/إيقاف"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span id="radio-state" class="rf-state">مغلق</span></div>
       <label class="rf-freq-l">التردد (رقم القناة)<input id="radio-freq" class="rf-freq ltr" inputmode="decimal" placeholder="146.520" maxlength="12"></label>
+      <div id="radio-recent" class="rf-recent" hidden></div>
       <div class="rf-row">
         <label>اسمك<input id="radio-name" maxlength="20" placeholder="مثال: أبو مشعل"></label>
         <label>رمز خاص (اختياري)<input id="radio-pin" maxlength="8" placeholder="—" class="ltr"></label>
       </div>
     </div>
     <button type="button" class="ptt ptt-big" aria-label="اضغط مطولاً وتكلّم"><span>🎙️</span><b>اضغط مطولاً وتكلّم</b></button>
-    <button type="button" class="btn btn-block chat-btn" data-act="chat-open">💬 محادثة التردد (نص ورسائل صوتية) <i class="chat-badge" hidden></i></button>
-    <button type="button" id="push-btn" class="btn btn-block chat-btn" data-act="push-toggle">🔔 إشعار عند وصول رسالة والتطبيق مغلق</button>
+    <div class="rf-acts"><button type="button" class="btn chat-btn" data-act="chat-open">💬 محادثة التردد (نص ورسائل صوتية) <i class="chat-badge" hidden></i></button>
+    <button type="button" id="push-btn" class="btn chat-btn" data-act="push-toggle">🔔 إشعار عند وصول رسالة والتطبيق مغلق</button>
+    </div>
     <div id="radio-talker" class="rf-talker" hidden></div>
     <div id="radio-links" class="rf-links" hidden></div>
     <p class="grp-h">👥 مجموعة التردد</p>
     <div id="grp-box" class="grp-box"></div>
+    <details class="rf-set"><summary>⚙️ إعدادات اللاسلكي</summary>
     <div class="vmode" id="radio-ptt" style="grid-template-columns:1fr 1fr;margin-top:10px" aria-label="طريقة الإرسال">
       <button type="button" data-act="radio-ptt" data-v="hold"><i>👆</i>اضغط مطولاً<br><small>يتوقف عند رفع الإصبع</small></button>
       <button type="button" data-act="radio-ptt" data-v="toggle"><i>🔘</i>ضغطة واحدة<br><small>والثانية تنهي الإرسال</small></button>
@@ -485,6 +488,7 @@
       </div>
     </details>
     <p class="hint">مثل جهاز اللاسلكي: كل من على نفس التردد (ونفس الرمز الخاص إن وُضع) متصل ببعض طوال تشغيل اللاسلكي. اضغط وتكلّم: يُسجَّل كلامك أثناء الضغط فقط ويصل للجميع خلال ثوانٍ (يُرسل كل 4 ثوانٍ)، ويُشغَّل عندهم تلقائياً بصوت «بيب». ارفع إصبعك لتسمعهم. الميكروفون يُغلق تماماً بعد الإرسال. اختر طريقة الإرسال من الزرين بالأعلى. يحتاج إنترنت.</p>
+    </details>
   </section>
 
   <section class="sheet" id="sheet-tools" aria-label="حفظ وأدوات">

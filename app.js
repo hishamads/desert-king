@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.60.1';
+const APP_VERSION = '3.61.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -1786,6 +1786,7 @@ const Radio = {
     if (st) st.textContent = !on ? 'مغلق' : this.talking ? '🔴 على الهواء…' : this.talker ? '🔊 ' + this.talker + ' يتكلم' : !this.online ? (this.lastErr ? '⚠️ ' + this.lastErr : '⏳ يتصل…') : n ? `🟢 متصل · ${n} على التردد${lv < n ? ` (${lv} مباشر)` : ''}` : '🟢 بانتظار من يدخل التردد';
     const pw = $('#radio-power'); if (pw) pw.classList.toggle('on', !!S.settings.radioOn);
     const f = $('#radio-freq'); if (f && document.activeElement !== f) f.value = S.settings.radioFreq || '';
+    try { this.renderRecent(); } catch (e) {}
     const nm = $('#radio-name'); if (nm && document.activeElement !== nm) nm.value = S.settings.radioName || '';
     const pn = $('#radio-pin'); if (pn && document.activeElement !== pn) pn.value = S.settings.radioPin || '';
     ['turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el && document.activeElement !== el) el.value = S.settings['radio' + k[0].toUpperCase() + k.slice(1)] || ''; });
@@ -1813,10 +1814,21 @@ const Radio = {
     try { Group.render(); } catch (e) {}
     const tk = $('#radio-talker'); if (tk) { tk.textContent = this.talker ? '🔊 ' + this.talker : ''; tk.hidden = !this.talker; }
   },
+  /** The last few frequencies, one tap to switch (a convoy often uses 2–3 channels). */
+  remember(f) {
+    f = String(f || '').trim(); if (!f) return;
+    const l = (S.settings.radioRecent || []).filter(x => x !== f); l.unshift(f); S.settings.radioRecent = l.slice(0, 5);
+  },
+  renderRecent() {
+    const box = $('#radio-recent'); if (!box) return;
+    const l = (S.settings.radioRecent || []).filter(x => x !== S.settings.radioFreq);
+    box.hidden = !l.length;
+    box.innerHTML = l.length ? '<small>آخر الترددات</small>' + l.map(f => `<button type="button" data-act="radio-recent" data-f="${escapeHtml(f)}">${escapeHtml(f)}</button>`).join('') : '';
+  },
   open() { UI.closeSheet(); this.unlock(); this.syncUI(); UI.openSheet('sheet-radio'); clearInterval(this._ui); this._ui = setInterval(() => this.syncUI(), 5000); },
   power() {
     if (!S.settings.radioOn && !this.topic()) { UI.toast('اكتب التردد أولاً'); $('#radio-freq').focus(); return; }
-    S.settings.radioOn = !S.settings.radioOn; saveSettings(); this.unlock();
+    S.settings.radioOn = !S.settings.radioOn; if (S.settings.radioOn) this.remember(S.settings.radioFreq); saveSettings(); this.unlock();
     // ask for the mic now (one question), then close it again until you talk
     if (S.settings.radioOn) { this.userTap = true; this.getMic().then(ok => { if (ok) this.micOk = true; if (!this.talking) this.releaseMic(); }); }
     if (!S.settings.radioOn) this.sig({ t: 'bye' });
@@ -2915,7 +2927,7 @@ const DEFAULT_SETTINGS = {
   autoReroute: true, // recalculate automatically when off a paved route
   autoZoom: true,    // zoom the map with speed while navigating
   driveView: true, navTilt: false, overlays: [], ovOpacity: {}, landmarks: true,
-  radioOn: false, radioFreq: '', radioName: '', radioPin: '', radioFab: true, radioPtt: 'hold',
+  radioOn: false, radioRecent: [], radioFreq: '', radioName: '', radioPin: '', radioFab: true, radioPtt: 'hold',
   speedLimit: true, speedWarn: true, speedMargin: 5,   // speed-limit sign + soft over-limit chime  // guidance start: heading-up, follow, close zoom
   meStyle: 'arrow',  // position marker (default: Google's arrow): car (sedan) | suv | pickup | arrow | dot | bike | walk
   carColor: 'blue',
@@ -10214,6 +10226,7 @@ const Actions = {
   'ov-toggle'(el) { if (el.dataset.k === 'contour') UI.opTarget = 'contour'; Overlays.toggle(el.dataset.k); },
   'rain-forecast'() { Overlays.forecast(); },
   'pl-wx'() { const i = Place.info(); UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box', { lat: i.lat, lon: i.lon, name: i.name }); },
+  'radio-recent'(el) { const f = el && el.dataset.f; if (!f) return; S.settings.radioFreq = f; Radio.remember(f); saveSettings(); Radio.start(); Radio.syncUI(); UI.toast('📻 التردد ' + f); },
   'wx-open'() { UI.closeSheet(); UI.openSheet('sheet-wx'); Overlays.forecast('#wx-box'); },
   'sos-open'() { SOS.open(); },
   'radio-open'() { Radio.open(); },
@@ -10570,7 +10583,7 @@ function bindUI() {
   $('#set-showregions').addEventListener('change', e => { S.settings.showRegions = e.target.checked; saveSettings(); MapView.renderRegions(); });
   $('#set-landmarks').addEventListener('change', e => { S.settings.landmarks = e.target.checked; saveSettings(); Landmarks._k = ''; Landmarks.draw(); });
   $('#set-navtilt').addEventListener('change', e => { S.settings.navTilt = e.target.checked; saveSettings(); if (!e.target.checked && S.nav3d) { S.nav3d = false; View3D.apply(); } else if (e.target.checked && S.target) DriveView.enter(); });
-  ['freq', 'name', 'pin', 'turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); saveSettings(); Radio.start(); }); });
+  ['freq', 'name', 'pin', 'turnu', 'turnp'].forEach(k => { const el = $('#radio-' + k); if (el) el.addEventListener('change', () => { S.settings['radio' + k[0].toUpperCase() + k.slice(1)] = el.value.trim(); if (k === 'freq') Radio.remember(el.value.trim()); saveSettings(); Radio.start(); Radio.syncUI(); }); });
   $$('.ptt').forEach(b => Radio.bindPTT(b));
   (() => {
     const m = $('#chat-mic'), i = $('#chat-in');
