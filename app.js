@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.75.0';
+const APP_VERSION = '3.76.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -933,6 +933,48 @@ const Overlays = {
          80: ['🌦️', 'زخات خفيفة'], 81: ['🌧️', 'زخات'], 82: ['⛈️', 'زخات غزيرة'], 85: ['🌨️', 'زخات ثلج'], 86: ['🌨️', 'زخات ثلج'],
          95: ['⛈️', 'عاصفة رعدية'], 96: ['⛈️', 'عاصفة رعدية وبَرَد'], 99: ['⛈️', 'عاصفة رعدية وبَرَد'] },
   wmo(c) { return this.WMO[c] || this.WMO[Math.floor(c / 10) * 10] || ['🌡️', '']; },
+  /** Tides (Open-Meteo marine sea level, which includes the tide): high/low times and a curve for the chosen day.
+   *  Hidden inland, where the marine model has no data. */
+  async tides(box, c, days, chart, dayIdx, H) {
+    const card = box.querySelector('#wx-tide'); if (!card) return;
+    const key = 'tide:' + c.lat.toFixed(1) + ',' + c.lng.toFixed(1);
+    this._tc = this._tc || {};
+    let m = this._tc[key];
+    if (!m) {
+      try { m = await Store.kvGet(key); if (m && Date.now() - (m.at || 0) > 6 * 3600e3) m = null; } catch (e) { m = null; }
+      if (!m) {
+        try {
+          const r = await fetch(`https://marine-api.open-meteo.com/v1/marine?latitude=${c.lat.toFixed(3)}&longitude=${c.lng.toFixed(3)}&hourly=sea_level_height_msl&timezone=auto&forecast_days=8`);
+          const j = await r.json();
+          if (j && j.hourly && j.hourly.time) { m = { at: Date.now(), t: j.hourly.time, v: j.hourly.sea_level_height_msl }; try { Store.kvSet(key, m); } catch (e) {} }
+        } catch (e) {}
+      }
+      if (m) this._tc[key] = m;
+    }
+    if (!m || !m.v || m.v.filter(v => v != null).length < 48) { card.hidden = true; return; }
+    const fm = t => new Date(t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
+    const draw = k => {
+      const dt = days[k].t, ix = m.t.map((t, i) => t.slice(0, 10) === dt ? i : -1).filter(i => i >= 0), V = ix.map(i => m.v[i]);
+      if (V.length < 20 || V.some(v => v == null)) { card.innerHTML = '<h4>🌊 المد والجزر</h4><p class="hint">لا بيانات لهذا اليوم.</p>'; return; }
+      const ext = [];
+      for (let q = 1; q < m.v.length - 1; q++) {
+        const a = m.v[q - 1], b = m.v[q], d = m.v[q + 1]; if (a == null || b == null || d == null) continue;
+        const hi = b > a && b >= d, lo = b < a && b <= d; if (!hi && !lo) continue;
+        if (m.t[q].slice(0, 10) !== dt) continue;
+        const den = a - 2 * b + d, off = den ? 0.5 * (a - d) / den : 0, tm = new Date(new Date(m.t[q]).getTime() + off * 3600e3);
+        ext.push({ hi, t: tm, h: b - 0.25 * (a - d) * off });
+      }
+      const cm = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+      const rows = ext.map(e => `<div><small>${e.hi ? '🔼 مد (أعلى)' : '🔽 جزر (أدنى)'}</small><b class="ltr">${e.t.toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</b><small class="ltr">${cm(e.h)} م</small></div>`).join('');
+      const rng = Math.max(...V) - Math.min(...V);
+      card.innerHTML = `<h4>🌊 المد والجزر</h4><p class="wx-cmp">المدى اليوم ${rng.toFixed(2)} م — ${rng < 0.5 ? 'ضعيف' : rng < 1.2 ? 'متوسط' : 'كبير'}.</p>
+        <div class="wx-rows">${rows || '<small>لا ذروة واضحة اليوم</small>'}</div>${chart(V, { color: '#0ea5e9', mark: 1, dec: 1, unit: ' م' })}
+        <p class="hint">مستوى سطح البحر بالمتر عن المتوسط (نموذج تقديري بدقة نحو 8 كم، لا يغني عن جداول الموانئ الرسمية).</p>`;
+      card.hidden = false;
+    };
+    draw(0);
+    box.querySelectorAll('.wx-chip').forEach(b => b.addEventListener('click', () => draw(+b.dataset.k)));
+  },
   async forecast(boxSel, at) {
     const box = $(boxSel || '#rain-fc'); if (!box) return; box.hidden = false;
     const mc = MapView.map ? MapView.map.getCenter() : null;
@@ -1003,6 +1045,7 @@ const Overlays = {
           ${tile('💨', 'الرياح', `${r(cur.wind_speed_10m)}<small> كم/س</small>`, `${arrow(cur.wind_direction_10m)} ${dirName(cur.wind_direction_10m)}`)}
           ${tile('🌬️', 'الهبّات', cur.wind_gusts_10m != null ? `${r(cur.wind_gusts_10m)}<small> كم/س</small>` : '–', cur.wind_gusts_10m >= 50 ? 'قوية — احذر الغبار' : cur.wind_gusts_10m >= 35 ? 'نشطة' : 'خفيفة')}</div>
         <div class="wx-card" id="wx-detc"><h4>📈 تفاصيل اليوم</h4><div class="wx-chips">${days.map((x, k) => `<button type="button" class="wx-chip${k ? '' : ' on'}" data-k="${k}"><small>${k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' }) : 'اليوم'}</small><b>${new Date(x.t + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric' })}</b></button>`).join('')}</div><div id="wx-det"></div></div>
+        <div class="wx-card" id="wx-tide" hidden></div>
         ${yday ? `<div class="wx-card"><h4>↔️ مقارنة يومية</h4><p class="wx-cmp">${(() => { const df = Math.round(t0.mx - yday.mx); return df === 0 ? 'العظمى اليوم مثل أمس.' : `العظمى اليوم أ${df > 0 ? 'على' : 'برد'} من أمس بـ ${Math.abs(df)}°.`; })()}</p>${[['اليوم', t0], ['أمس', yday]].map(([n, x]) => `<div class="fc-row2 cmp"><b class="fc-d">${n}</b><span></span><span class="fc-lo ltr">${r(x.mn)}°</span><span class="fc-bar"><i style="inset-inline-start:${((x.mn - lo) / span * 100).toFixed(1)}%;width:${Math.max(6, (x.mx - x.mn) / span * 100).toFixed(1)}%;background:linear-gradient(270deg,${tc(x.mn)},${tc(x.mx)})"></i></span><span class="fc-hi ltr">${r(x.mx)}°</span></div>`).join('')}</div>` : ''}
         <div class="wx-card"><h4>🌡️ عن درجة الحرارة المحسوسة</h4><p class="wx-cmp">المحسوسة هي ما يشعر به جسمك من دفء أو برودة، وتختلف عن الفعلية: الرطوبة تزيد الإحساس بالحرارة، والرياح والظل تُنقصه.</p></div>
         <p class="srch-gby">Open-Meteo</p>`;
@@ -1017,7 +1060,7 @@ const Overlays = {
         const body = o.bars ? vals.map((v, i) => `<rect x="${(X(i) - 4.5).toFixed(1)}" y="${Y(v)}" width="9" height="${Math.max(0, Hh - 8 - Y(v)).toFixed(1)}" rx="2" fill="${o.color}" opacity=".85"/>`).join('')
           : `<path d="${line} L${pts[n - 1][0]} ${Hh - 8} L${pts[0][0]} ${Hh - 8} Z" fill="${o.color}" opacity=".18"/><path d="${line}" fill="none" stroke="${o.color}" stroke-width="2.4" stroke-linejoin="round"/>`;
         const imax = vals.indexOf(Math.max(...vals)), imin = vals.indexOf(Math.min(...vals));
-        const mk = o.mark ? `<circle cx="${pts[imax][0]}" cy="${pts[imax][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imax][0]}" y="${pts[imax][1] - 7}" text-anchor="middle" font-size="11" fill="currentColor">${r(vals[imax])}${o.unit || ''}</text><circle cx="${pts[imin][0]}" cy="${pts[imin][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imin][0]}" y="${pts[imin][1] + 14}" text-anchor="middle" font-size="11" fill="currentColor">${r(vals[imin])}${o.unit || ''}</text>` : '';
+        const mk = o.mark ? `<circle cx="${pts[imax][0]}" cy="${pts[imax][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imax][0]}" y="${pts[imax][1] - 7}" text-anchor="middle" font-size="11" fill="currentColor">${o.dec ? vals[imax].toFixed(1) : r(vals[imax])}${o.unit || ''}</text><circle cx="${pts[imin][0]}" cy="${pts[imin][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imin][0]}" y="${pts[imin][1] + 14}" text-anchor="middle" font-size="11" fill="currentColor">${o.dec ? vals[imin].toFixed(1) : r(vals[imin])}${o.unit || ''}</text>` : '';
         const ax = [0, 6, 12, 18].map(h => `<text x="${X(h)}" y="${Hh + 12}" text-anchor="${h === 0 ? 'start' : 'middle'}" font-size="10" fill="currentColor" opacity=".6">${h === 0 ? '12ص' : h === 12 ? '12م' : (h % 12) + (h < 12 ? 'ص' : 'م')}</text><line x1="${X(h)}" x2="${X(h)}" y1="4" y2="${Hh - 8}" stroke="currentColor" opacity=".12" stroke-dasharray="3 3"/>`).join('');
         return `<svg class="wx-svg" viewBox="0 0 ${W} ${Hh + 16}" direction="ltr" role="img">${ax}${body}${mk}</svg>`;
       };
@@ -1042,6 +1085,7 @@ const Overlays = {
         if (sc && td) sc.scrollTo({ left: td.offsetLeft - 76, behavior: 'smooth' });
       });
       showDay(0);
+      try { this.tides(box, c, days, chart, dayIdx, H); } catch (e) {}
     };
     box.innerHTML = '<p class="hint">جارٍ تحميل الطقس…</p>';
     try {
@@ -6064,6 +6108,8 @@ const MapView = {
     this.map.on('zoomstart', () => { const z = this.zAuto; if (z && !z.busy) { z.manual = Date.now() + 60000; z.user = true; } });
     // the zoom you pick by hand becomes the zoom the map keeps
     this.map.on('zoomend', () => { if (this.zAuto) this.zAuto.busy = false; });
+    // after any zoom (buttons, pinch, auto) the position goes back to its spot on the screen (the quarter line)
+    this.map.on('zoomend', () => { try { if (S.follow && S.pos && S.view === 'map' && !View3D.on()) { const np = this.navPos || S.pos; this.followTo(L.latLng(np.lat, np.lon), false); } } catch (e) {} });
     // Long-press (iOS/Android) or right-click: drop a pin there.
     // Long-press anywhere (with or without a place there) → card with «الاتجاه إلى هنا»,
     // «حفظ النقطة», … Works on every device: our own timer, plus the browser's
