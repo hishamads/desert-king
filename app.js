@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.61.0';
+const APP_VERSION = '3.62.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -2865,6 +2865,12 @@ const LINE = {
 
 /** Track colours (shown only for the SELECTED track; the others are drawn off-white). */
 const TRK_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#84cc16'];
+/** The colour mixed with white (0 = the colour, 1 = white): the «off-white» of an unselected track keeps a hint of its own colour. */
+function tintWhite(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim()); if (!m) return '#ece9df';
+  const n = parseInt(m[1], 16), c = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => Math.round(v + (255 - v) * k));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
 function trkColor(t) {
   if (t.color) return t.color;
   let h = 0; for (const ch of String(t.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -3548,7 +3554,7 @@ const Heading = {
  * ===================================================================== */
 const Recorder = {
   blank() {
-    return { id: null, status: 'idle', segments: [], distance: 0, elapsedMs: 0, segStart: 0, startTime: 0, lastSaved: 0 };
+    return { id: null, status: 'idle', segments: [], gaps: [], distance: 0, elapsedMs: 0, segStart: 0, startTime: 0, lastSaved: 0 };
   },
 
   start() {
@@ -3615,7 +3621,8 @@ const Recorder = {
     const dt = (p.t - last[3]) / 1000;
     if (dt <= 0) return;
     if (d / dt > 70) return;                                  // GPS spike
-    if (dt > 60 && d > 200) {                                 // long gap (stopped, tunnel, app asleep…): never draw a straight line across it
+    if (dt > 60 && d > 200) {                                 // long gap (app in background, tunnel…): a new segment; the hole is bridged by a grey dashed
+      (r.gaps = r.gaps || []).push([last[0], last[1], Math.round(p.lat * 1e7) / 1e7, Math.round(p.lon * 1e7) / 1e7, last[3], p.t || Date.now()]);   // straight line, marked as «estimated», not counted in the distance
       seg.length && r.segments.push([]); this.addPoint(p); return;
     }
 
@@ -3667,7 +3674,7 @@ const Recorder = {
     }
     const track = {
       id: r.id, name: name || `مسار ${fmtDate(r.startTime)}`,
-      created: r.startTime, segments, distance: r.distance,
+      created: r.startTime, segments, gaps: (r.gaps || []).slice(), distance: r.distance,
       durationMs: r.elapsedMs, imported: false, visible: true, color: color || undefined
     };
     S.selTrack = track.id;
@@ -5723,6 +5730,7 @@ const MapView = {
     this.trkLayer = L.layerGroup().addTo(this.map);
     this.planLayer = L.layerGroup().addTo(this.map);
     this.recLine = L.polyline([], { color: LINE.rec.color, weight: LINE.rec.weight, opacity: .95 }).addTo(this.map);
+    this.recGap = L.polyline([], { color: '#8a94a0', weight: 4, opacity: .95, dashArray: '2 9', lineCap: 'round', interactive: false }).addTo(this.map);
     this.guideLine = L.polyline([], { color: '#ffd54f', weight: 3, dashArray: '10 8', interactive: false }).addTo(this.map);
     this.wpLayer = L.layerGroup().addTo(this.map);
 
@@ -6357,6 +6365,7 @@ const MapView = {
     if (!this.map) return;
     const segs = (S.rec && S.rec.segments) || [];
     this.recLine.setLatLngs(segs.filter(s => s.length).map(s => s.map(p => [p[0], p[1]])));
+    if (this.recGap) this.recGap.setLatLngs(((S.rec && S.rec.gaps) || []).map(g => [[g[0], g[1]], [g[2], g[3]]]));
   },
   addRecPoint(pt) {
     if (!this.map) return;
@@ -6379,8 +6388,9 @@ const MapView = {
         L.polyline(latlngs, { color: trkColor(t), weight: 6, opacity: 1, interactive: false }).addTo(this.trkLayer);
       } else {
         L.polyline(latlngs, { color: '#1f2933', weight: 5, opacity: .35, interactive: false }).addTo(this.trkLayer);
-        L.polyline(latlngs, { color: '#ece9df', weight: 3, opacity: .95, interactive: false }).addTo(this.trkLayer);
+        L.polyline(latlngs, { color: tintWhite(trkColor(t), .8), weight: 3, opacity: .95, interactive: false }).addTo(this.trkLayer);
       }
+      (t.gaps || []).forEach(g => L.polyline([[g[0], g[1]], [g[2], g[3]]], { color: '#8a94a0', weight: sel ? 4 : 3, opacity: sel ? .95 : .7, dashArray: '2 9', lineCap: 'round', interactive: false }).addTo(this.trkLayer));
       // Wide invisible line = easy to tap.
       L.polyline(latlngs, { color: '#000', weight: 22, opacity: 0, bubblingMouseEvents: false })
         .on('click', e => { L.DomEvent.stopPropagation(e); S.selTrack = t.id; this.renderTracks(); L.popup().setLatLng(e.latlng).setContent(this.trackPopup(t)).openOn(this.map); })
@@ -6396,7 +6406,7 @@ const MapView = {
   },
 
   trackPopup(t) {
-    return `<b><i class="trk-dot" style="background:${trkColor(t)}"></i>${escapeHtml(t.name)}</b><br><span class="ltr">${fmtDist(t.distance)}</span>
+    return `<b><i class="trk-dot" style="background:${trkColor(t)}"></i>${escapeHtml(t.name)}</b><br><span class="ltr">${fmtDist(t.distance)}</span>${(t.gaps || []).length ? `<br><small>⚠️ ${t.gaps.length} جزء تقديري (خط رمادي متقطع) — التطبيق كان في الخلفية</small>` : ''}
       <div class="pop-actions">
         <button class="btn btn-sm" data-act="trk-edit" data-id="${t.id}">✏️ تحرير</button>
         <button class="btn btn-sm" data-act="trk-follow" data-id="${t.id}">اتبع المسار</button>
