@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.71.0';
+const APP_VERSION = '3.72.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -647,7 +647,7 @@ const SpeedLimit = {
   },
   /** Every GPS fix. */
   onPos(p) {
-    if (!S.settings.speedLimit || !p) { this.show(null); return; }
+    if (!S.settings.speedLimit || !p) { this.show(null); LimAhead.hide(); return; }
     const kmh = p.speed != null ? p.speed * 3.6 : null;
     if (kmh == null || kmh < 5) { this.paint(kmh); return; }               // standing: keep the last sign
     const lim = this.lookup(p.lat, p.lon, MapView._lastHd != null ? MapView._lastHd : S.heading);
@@ -659,6 +659,7 @@ const SpeedLimit = {
       else { this.cand = lim; this.candN = 1; if (this.cur == null) this.cur = lim; }
     } else if (now - this.lastSeen > 15000) this.cur = null;                 // left the tagged road
     this.paint(kmh);
+    try { LimAhead.run(p); } catch (e) {}
   },
   paint(kmh) {
     this.show(this.cur);
@@ -693,6 +694,53 @@ const SpeedLimit = {
         o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + 0.18);
       });
     } catch (e) {}
+  }
+};
+
+/** Look-ahead on the planned route: "بعد 500 م: الحد ينخفض إلى 60" — a banner under the guidance bar and one spoken sentence. */
+const LimAhead = {
+  _t: 0, said: '',
+  hide() { const el = document.getElementById('lim-banner'); if (el) el.hidden = true; },
+  ptAt(t, s) {                                              // point s metres further along the route, with its bearing
+    const c = t.cum, n = c.length - 1; if (s >= c[n]) return null;
+    let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+    const f = (s - c[lo]) / ((c[lo + 1] - c[lo]) || 1), a = t.pts[lo], b = t.pts[lo + 1];
+    return { lat: a[0] + (b[0] - a[0]) * f, lon: a[1] + (b[1] - a[1]) * f, brg: bearing(a[0], a[1], b[0], b[1]) };
+  },
+  run(p) {
+    const t = S.target, cur = SpeedLimit.cur;
+    if (!t || t.mode !== 'track' || !t.cum || !p || cur == null || S.settings.limAhead === false || (p.speed || 0) * 3.6 < 15) { this.hide(); return; }
+    const now = Date.now(); if (now - this._t < 1500) return; this._t = now;
+    const win = Math.max(400, Math.min(800, (p.speed || 0) * 20));        // ≈ 20 s ahead: 500 m at 90 km/h
+    let hit = null;
+    for (let d = 60; d <= win && !hit; d += 40) {
+      const a = this.ptAt(t, (t.along || 0) + d); if (!a) break;
+      const l = SpeedLimit.lookup(a.lat, a.lon, a.brg); if (l == null || l === cur) continue;
+      const b = this.ptAt(t, (t.along || 0) + d + 40), l2 = b ? SpeedLimit.lookup(b.lat, b.lon, b.brg) : l;   // must hold on the next stretch too
+      if (l2 == null || l2 === l) hit = { d, l };
+    }
+    if (!hit) { this.hide(); return; }
+    const en = S.settings.voiceLang === 'en', down = hit.l < cur, dd = Math.max(50, Math.round(hit.d / 50) * 50);
+    let el = document.getElementById('lim-banner');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'lim-banner'; el.className = 'cam-banner lim-banner'; el.setAttribute('role', 'status');
+      el.innerHTML = '<i class="lim-sign"></i><div><b></b></div><strong class="ltr"></strong>';
+      (document.getElementById('stage') || document.body).appendChild(el);
+    }
+    el.querySelector('i').textContent = hit.l;
+    el.querySelector('b').textContent = en ? `Limit ${down ? 'drops' : 'rises'} to ${hit.l}` : `الحد ${down ? 'ينخفض' : 'يرتفع'} إلى ${hit.l}`;
+    el.querySelector('strong').textContent = dd + (en ? ' m' : ' م');
+    el.className = 'cam-banner lim-banner ' + (down ? (dd <= 200 ? 'red' : 'orange') : 'yellow');
+    el.hidden = false;
+    // under the guidance bar — and under the camera banner when that one is showing
+    const g = document.getElementById('guide'), cb = document.getElementById('cam-banner'), W = innerWidth, w = Math.min(340, W - 20);
+    const top = Math.max(g && !g.hidden ? g.getBoundingClientRect().bottom + 8 : 90, cb && !cb.hidden ? cb.getBoundingClientRect().bottom + 6 : 0);
+    el.style.cssText = `transform:none;width:${w}px;max-width:none;right:auto;bottom:auto;left:${Math.round((W - w) / 2)}px;top:${Math.round(top)}px`;
+    const key = hit.l + ':' + Math.round(((t.along || 0) + hit.d) / 200);
+    if (this.said !== key) {                                  // one sentence per change
+      this.said = key;
+      Voice.say(en ? `In ${dd} meters, the limit ${down ? 'drops' : 'rises'} to ${hit.l}.` : `بعد ${Voice.arMeters(dd)}، الحد ${down ? 'ينخفض' : 'يرتفع'} إلى ${hit.l}`, { alert: down });
+    }
   }
 };
 
@@ -10260,6 +10308,7 @@ function syncSettingsForm() {
   $('#set-guidemin').checked = S.settings.guideMin !== false; document.body.classList.toggle('ui-keep', S.settings.guideMin === false);
   $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
   $('#set-speedlimit').checked = !!S.settings.speedLimit;
+  $('#set-limahead').checked = S.settings.limAhead !== false;
   $('#set-snaproads').checked = S.settings.snapRoads !== false;
   $('#set-camalert').checked = S.settings.camAlert !== false;
   $('#set-camshow').checked = S.settings.camShow !== false; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
@@ -10875,6 +10924,7 @@ function bindUI() {
   $('#set-camalert').addEventListener('change', e => { S.settings.camAlert = e.target.checked; saveSettings(); });
   $('#set-camshow').addEventListener('change', e => { S.settings.camShow = e.target.checked; saveSettings(); Cams.draw(); });
   $('#set-snaproads').addEventListener('change', e => { S.settings.snapRoads = e.target.checked; saveSettings(); MapView.navFix && S.pos && MapView.navFix(); });
+  $('#set-limahead').addEventListener('change', e => { S.settings.limAhead = e.target.checked; saveSettings(); if (!e.target.checked) LimAhead.hide(); });
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
