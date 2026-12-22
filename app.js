@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.59.0';
+const APP_VERSION = '3.60.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4509,7 +4509,7 @@ const Voice = {
     if (!text || (!S.settings.voiceOn && !opt.force)) return false;
     if (S.settings.voiceMode === 'alerts' && !opt.alert && !opt.force) return false;   // «التنبيهات فقط» (Google)
     const lang = opt.lang || S.settings.voiceLang || 'ar';
-    this.lastText = text; this.lastLang = lang;
+    this.lastText = text; this.lastLang = lang; this.lastAt = Date.now();
     if (!opt.device && this.engine() === 'net' && (this.netFail || 0) < 3) return this.netSay(this.clean(text, lang), lang, opt.urgent);
     if (!this.supported()) return false;
     if (!opt.urgent && speechSynthesis.pending) return false;           // do not pile up stale messages
@@ -4555,7 +4555,13 @@ const Voice = {
     return half ? `${base} ونص` : base;
   },
   /** Arabic meters said naturally (مية، ميتين، ٣٠٠ متر). */
-  arMeters(r) { return r === 100 ? 'مية متر' : r === 200 ? 'ميتين متر' : r === 150 ? 'مية وخمسين متر' : `${r} متر`; },
+  arMeters(r) {
+    if (r < 100 || r >= 1000) return `${r} متر`;
+    const H = ['', 'مية', 'ميتين', 'ثلاثمية', 'أربعمية', 'خمسمية', 'ستمية', 'سبعمية', 'ثمانمية', 'تسعمية'], h = Math.floor(r / 100), rem = r % 100;
+    return `${H[h]}${rem === 50 ? ' وخمسين' : rem ? ' و' + rem : ''} متر`;
+  },
+  /** A small deterministic variety so the voice does not repeat itself word for word. */
+  pick(list, n) { return list[Math.abs(n | 0) % list.length]; },
 
   /** Clean an Arabic sentence for the speech engine: no emoji, symbols or dashes it would
    *  read aloud or stumble on; exit numbers as ordinals. */
@@ -4594,7 +4600,7 @@ const Voice = {
       txt = `Head ${dir}${road ? ' on ' + road : ''}.` + (first && first.along < 2000 ? ` Then ${stepLabel(first, lang, true).replace(/^./, c => c.toLowerCase())}.` : (ds ? ` ${ds} to ${nm || 'your destination'}.` : ''));
     } else {
       const AD = { 'شمال': 'الشمال', 'شمال شرق': 'الشمال الشرقي', 'شرق': 'الشرق', 'جنوب شرق': 'الجنوب الشرقي', 'جنوب': 'الجنوب', 'جنوب غرب': 'الجنوب الغربي', 'غرب': 'الغرب', 'شمال غرب': 'الشمال الغربي' };
-      txt = `توجّه ${dir ? 'نحو ' + (AD[dir] || dir) : ''}${road ? ' على ' + road : ''}` + (first && first.along < 2000 ? `، ثم ${stepLabel(first, lang, true)}.` : `.${ds ? ' المسافة إلى ' + (nm || 'وجهتك') + ' ' + ds + '.' : ''}`);
+      txt = this.pick(['على بركة الله، ', 'تمام، ', 'لنبدأ، '], Math.floor(Date.now() / 60000)) + `توجّه ${dir ? 'نحو ' + (AD[dir] || dir) : ''}${road ? ' على ' + road : ''}` + (first && first.along < 2000 ? `، ثم ${stepLabel(first, lang, true)}.` : `.${ds ? ' المسافة إلى ' + (nm || 'وجهتك') + ' ' + ds + '.' : ''}`);
     }
     this.say(txt, { urgent: true });
   },
@@ -4623,12 +4629,12 @@ const Voice = {
 
   onArrive(t) {
     const lang = S.settings.voiceLang, nm = this.nm(t.name, lang), side = this.arriveSide(t, lang);
-    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `لقد وصلت إلى ${nm}، ${side}.`, { urgent: true, alert: true });
+    this.say(lang === 'en' ? `You have arrived${nm ? ' at ' + nm : ''}. ${side.replace(/^./, c => c.toUpperCase())}.` : `وصلنا${nm ? ' إلى ' + nm : ''}، ${side}.`, { urgent: true, alert: true });
   },
 
   onUnpaved() {
     const lang = S.settings.voiceLang;
-    this.say(lang === 'en' ? 'Entering the unpaved section.' : 'دخلت الطريق غير المعبّد.');
+    this.say(lang === 'en' ? 'Entering the unpaved section.' : 'هنا يبدأ الطريق غير المعبّد، تمهّل وانتبه.');
   },
 
   /** Called on every GPS fix while guiding. */
@@ -4645,10 +4651,10 @@ const Voice = {
       if (v.offN >= 3 && !t.canReroute && (!v.offOn || now - v.offAt > 45000) && !Guide.arrived) {
         v.offOn = true; v.offAt = now;
         const d = this.dist(off, lang);
-        this.say(en ? `You are off route by ${d}.` : `ابتعدت عن المسار بمقدار ${d}.`, { urgent: true, alert: true });
+        this.say(en ? `You are off route by ${d}.` : `يبدو أنك خرجت عن المسار، أنت بعيد ${d}.`, { urgent: true, alert: true });
       } else if (v.offOn && off < 50) {
         v.offOn = false;
-        this.say(en ? 'Back on route.' : 'عدت إلى المسار.', { urgent: true, alert: true });
+        this.say(en ? 'Back on route.' : this.pick(['رجعت إلى المسار.', 'تمام، أنت على المسار.'], Math.floor(now / 1000)), { urgent: true, alert: true });
       }
     }
 
@@ -4674,7 +4680,7 @@ const Voice = {
           // like Google: two manoeuvres close together are said together («…، ثم انعطف يساراً»)
           const nx = t.steps[k + 1];
           if ((last === 'w' || last === 'n') && nx && nx.along - st.along < 150 && !(nx.sp === 'arrive')) {
-            instr += en ? `, then ${stepLabel(nx, lang, true).replace(/^./, c => c.toLowerCase())}` : `، ثم ${stepLabel(nx, lang, true)}`;
+            instr += en ? `, then ${stepLabel(nx, lang, true).replace(/^./, c => c.toLowerCase())}` : (nx.along - st.along < 70 ? '، وبعدها مباشرة ' : '، ثم ') + stepLabel(nx, lang, true);
             v.done[(k + 1) + 'n'] = 1; v.done[(k + 1) + 'f'] = 1;
           }
           if (st.sp === 'arrive') instr = this.arriveSide(t, lang);
@@ -4685,7 +4691,9 @@ const Voice = {
             UI.toast('📍 وصلت إلى «' + st.to + '» — المتابعة إلى «' + nn + '»', 5000);
             v.after = k;
           } else {
-            let msg = last === 'w' ? instr : (en ? `In ${this.dist(d, lang)}, ${instr}` : `بعد ${this.dist(d, lang)}، ${instr}`);
+            const seq = k + (last === 'f' ? 1 : last === 'n' ? 2 : 3);
+            let msg = last === 'w' ? (en ? instr : (/^(استمر|اخرج|في |ادخل)/.test(instr) ? instr : this.pick(['الآن، ', 'هنا، ', ''], seq) + instr))
+              : (en ? `In ${this.dist(d, lang)}, ${instr}` : (last === 'f' ? this.pick(['بعد حوالي ', 'بعد '], seq) : this.pick(['بعد ', 'بعد ', 'بعد قرابة '], seq)) + this.dist(d, lang) + '، ' + instr);
             const lp = last !== 'w' ? this.lanePhrase(st, en) : '';              // like Google: «التزم المسارين الأيمنين»
             if (lp) msg += en ? `. ${lp}` : `. ${lp}`;
             this.say(msg, { urgent: last === 'w' });
@@ -4698,9 +4706,20 @@ const Voice = {
           if (d > 3000) {
             const road = (t.steps[k - 1] && t.steps[k - 1].nm) || '';
             const rn = this.nm(road, lang);
-            this.say(en ? `Continue${rn ? ' on ' + rn : ''} for ${this.dist(d, lang)}.` : `استمر${rn ? ' على ' + rn : ''} لمسافة ${this.dist(d, lang)}.`);
+            const nxt = stepLabel(st, lang, true), thenS = nxt && !st.sp ? (en ? `, then ${nxt.replace(/^./, c => c.toLowerCase())}` : `، وبعدها ${nxt}`) : '';
+            this.say(en ? `Continue${rn ? ' on ' + rn : ''} for ${this.dist(d, lang)}${thenS}.` : `استمر${rn ? ' على ' + rn : ''} لمسافة ${this.dist(d, lang)}${thenS}.`);
           }
         }
+      }
+    }
+
+    // 2b. Long quiet stretch on a planned route: a co-driver would say «كل شيء تمام، باقي …»
+    if (t.isPlan && t.remaining != null && speed > 12 && !Guide.arrived && !v.first) {
+      const quiet = now - (this.lastAt || 0);
+      if (quiet > 240000 && now - (v.reassureAt || 0) > 240000 && t.remaining > 3000) {
+        v.reassureAt = now;
+        const stN = t.steps && t.steps.find(s => s.along > t.along + 10);
+        if (!stN || stN.along - t.along > 3000) this.say(en ? `You are on the right road. ${this.dist(t.remaining, lang)} to go.` : `أنت على الطريق الصحيح، باقي ${this.dist(t.remaining, lang)} على وجهتك.`);
       }
     }
 
@@ -4711,7 +4730,7 @@ const Voice = {
       for (const m of ms) if (t.remaining <= m && !v.remDone[m]) { v.remDone[m] = 1; say = m; }
       if (say && !v.first && !Guide.arrived) {
         const d = this.dist(t.remaining, lang);
-        this.say(en ? `${d} remaining.` : `المتبقي ${d}.`);
+        this.say(en ? `${d} remaining.` : `باقي ${d} على وجهتك.`);
       }
     }
 
