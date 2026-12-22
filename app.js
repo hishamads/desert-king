@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.58.0';
+const APP_VERSION = '3.59.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -895,29 +895,82 @@ const Overlays = {
       const nowH = (cur.time || '').slice(0, 13);
       let hi = d.hourly ? d.hourly.time.findIndex(t => t.slice(0, 13) >= nowH) : -1; if (hi < 0) hi = 0;
       const hrs = d.hourly ? d.hourly.time.slice(hi, hi + 12).map((t, k) => ({ t, temp: d.hourly.temperature_2m[hi + k], p: d.hourly.precipitation_probability ? d.hourly.precipitation_probability[hi + k] : null, c: d.hourly.weather_code[hi + k] })) : [];
-      const days = d.daily.time.map((t, i) => ({ t, mm: d.daily.precipitation_sum[i] || 0, p: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[i] : null,
+      const allDays = d.daily.time.map((t, i) => ({ t, mm: d.daily.precipitation_sum[i] || 0, p: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[i] : null,
         mx: d.daily.temperature_2m_max[i], mn: d.daily.temperature_2m_min[i], c: d.daily.weather_code[i], wind: d.daily.wind_speed_10m_max ? d.daily.wind_speed_10m_max[i] : null,
         gust: d.daily.wind_gusts_10m_max ? d.daily.wind_gusts_10m_max[i] : null, dir: d.daily.wind_direction_10m_dominant ? d.daily.wind_direction_10m_dominant[i] : null,
         rh: (() => { if (!d.hourly || !d.hourly.relative_humidity_2m) return null; const v = d.hourly.relative_humidity_2m.filter((_, k) => (d.hourly.time[k] || '').slice(0, 10) === t && _ != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; })() }));
+      const today = (cur.time || '').slice(0, 10) || (allDays[0] || {}).t;
+      const days = allDays.filter(x => x.t >= today), yday = allDays.find(x => x.t < today) || null;
       const arrow = deg => deg == null ? '' : `<i class="wx-ar" style="transform:rotate(${Math.round(deg + 180)}deg)">↑</i>`;      // points where the wind blows TO
       const dirName = deg => deg == null ? '' : ['شمالية', 'شمالية شرقية', 'شرقية', 'جنوبية شرقية', 'جنوبية', 'جنوبية غربية', 'غربية', 'شمالية غربية'][Math.round(deg / 45) % 8];
       const r = v => v == null ? '–' : Math.round(v);
-      box.innerHTML = (cached ? `<p class="hint">⚠️ بدون إنترنت — توقعات محفوظة من ${fmtDate(d._at)}</p>` : '') +
-        `<div class="wx-now"><span class="wx-ic">${w[0]}</span><div><b class="ltr">${r(cur.temperature_2m)}°</b><span>${w[1]}</span></div>
-          <ul><li>🌡️ الإحساس ${r(cur.apparent_temperature)}°</li><li>💨 الرياح ${r(cur.wind_speed_10m)} كم/س ${arrow(cur.wind_direction_10m)} ${dirName(cur.wind_direction_10m)}</li>${cur.wind_gusts_10m ? `<li>🌬️ هبّات حتى ${r(cur.wind_gusts_10m)} كم/س</li>` : ''}<li>💧 الرطوبة ${r(cur.relative_humidity_2m)}%</li>${cur.precipitation ? `<li>🌧️ ${cur.precipitation} مم الآن</li>` : ''}</ul></div>
-        <p class="hint">${d._at2 ? '📌 ' + escapeHtml(d._at2) : d._me ? '📍 عند موقعك' : '🗺️ عند مركز الخريطة'}</p>
-        <div class="wx-hours">${hrs.map(h => `<div><small>${new Date(h.t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric' })}</small><span>${this.wmo(h.c)[0]}</span><b class="ltr">${r(h.temp)}°</b>${h.p ? `<small class="wx-p">${h.p}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>` +
-        days.map(x => {
-          const dn = new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' });
-          return `<div class="fc-row"><span>${this.wmo(x.c)[0]}</span><b>${dn}</b><span class="fc-p">${x.p ? '💧' + x.p + '%' : ''}${x.mm >= 0.1 ? ' ' + x.mm.toFixed(1) + ' مم' : ''}</span><span class="fc-t ltr"><b>${r(x.mx)}°</b> / ${r(x.mn)}°</span></div><div class="fc-w"><span>💨 ${r(x.wind)}${x.gust ? '–' + r(x.gust) : ''} كم/س</span><span>${arrow(x.dir)} ${dirName(x.dir)}</span><span>💧 رطوبة ${r(x.rh)}%</span></div>`;
-        }).join('') + '<p class="srch-gby">Open-Meteo</p>';
+      const t0 = days[0] || {}, lo = Math.min(...days.map(x => x.mn)), hi2 = Math.max(...days.map(x => x.mx)), span = Math.max(1, hi2 - lo);
+      const tc = t => `hsl(${Math.max(12, Math.min(215, 215 - (t - 5) * 5.8))} 85% 55%)`;
+      const place = d._at2 ? escapeHtml(d._at2) : d._me ? 'موقعي' : 'مركز الخريطة';
+      const bits = [`الآن ${r(cur.temperature_2m)}° و${w[1]}.`];
+      if (cur.wind_speed_10m != null) bits.push(`الرياح ${r(cur.wind_speed_10m)} كم/س ${dirName(cur.wind_direction_10m)}${cur.wind_gusts_10m ? ` وهبّاتها حتى ${r(cur.wind_gusts_10m)}` : ''}.`);
+      bits.push(`المدى اليوم بين ${r(t0.mn)}° و${r(t0.mx)}°.`);
+      const rainDay = days.findIndex(x => (x.p || 0) >= 40 || x.mm >= 1);
+      if (rainDay === 0) bits.push(`احتمال مطر اليوم ${r(t0.p)}%.`); else if (rainDay > 0) bits.push(`أول مطر متوقع ${new Date(days[rainDay].t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' })}.`);
+      const tile = (ic, h, v, sub) => `<div class="wx-tile"><small>${ic} ${h}</small><b>${v}</b><span>${sub || ''}</span></div>`;
+      box.innerHTML = (cached ? `<p class="hint wx-off">⚠️ بدون إنترنت — توقعات محفوظة من ${fmtDate(d._at)}</p>` : '') +
+        `<div class="wx-hero"><small>${d._me ? '📍 ' : ''}${place}</small><b class="ltr">${r(cur.temperature_2m)}°</b><span>${w[0]} ${w[1]}</span><em class="ltr">أعلى ${r(t0.mx)}° · أدنى ${r(t0.mn)}°</em></div>
+        <div class="wx-card wx-sum">${bits.join(' ')}</div>
+        <div class="wx-card"><h4>🕐 الساعات القادمة</h4><div class="wx-hours">${hrs.map((h, k) => `<div><small>${k ? new Date(h.t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric' }) : 'الآن'}</small><span>${this.wmo(h.c)[0]}</span><b class="ltr">${r(h.temp)}°</b>${h.p >= 10 ? `<small class="wx-p">${h.p}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div></div>
+        <div class="wx-card"><h4>📅 توقعات 7 أيام</h4>` + days.map((x, k) => {
+          const dn = k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'long' }) : 'اليوم';
+          const a = (x.mn - lo) / span * 100, bw = Math.max(6, (x.mx - x.mn) / span * 100);
+          return `<div class="fc-row2"><b class="fc-d">${dn}</b><span class="fc-i">${this.wmo(x.c)[0]}${x.p >= 20 ? `<small>${x.p}%</small>` : ''}</span><span class="fc-lo ltr">${r(x.mn)}°</span>
+            <span class="fc-bar"><i style="inset-inline-start:${a.toFixed(1)}%;width:${bw.toFixed(1)}%;background:linear-gradient(270deg,${tc(x.mn)},${tc(x.mx)})"></i>${k === 0 && cur.temperature_2m != null ? `<u style="inset-inline-start:${Math.max(0, Math.min(100, (cur.temperature_2m - lo) / span * 100)).toFixed(1)}%"></u>` : ''}</span><span class="fc-hi ltr">${r(x.mx)}°</span>
+            <div class="fc-w"><span>💨 ${r(x.wind)}${x.gust ? '–' + r(x.gust) : ''} كم/س</span><span>${arrow(x.dir)} ${dirName(x.dir)}</span><span>💧 رطوبة ${r(x.rh)}%</span>${x.mm >= 0.1 ? `<span>🌧️ ${x.mm.toFixed(1)} مم</span>` : ''}</div></div>`;
+        }).join('') + `</div>
+        <div class="wx-tiles">${tile('🌡️', 'الإحساس', r(cur.apparent_temperature) + '°', cur.apparent_temperature < cur.temperature_2m - 1 ? 'أبرد بسبب الرياح' : cur.apparent_temperature > cur.temperature_2m + 1 ? 'أدفأ بسبب الرطوبة' : 'قريب من الفعلية')}
+          ${tile('💧', 'الرطوبة', r(cur.relative_humidity_2m) + '%', cur.relative_humidity_2m < 30 ? 'جو جاف' : cur.relative_humidity_2m > 70 ? 'رطب' : 'معتدلة')}
+          ${tile('💨', 'الرياح', `${r(cur.wind_speed_10m)}<small> كم/س</small>`, `${arrow(cur.wind_direction_10m)} ${dirName(cur.wind_direction_10m)}`)}
+          ${tile('🌬️', 'الهبّات', cur.wind_gusts_10m != null ? `${r(cur.wind_gusts_10m)}<small> كم/س</small>` : '–', cur.wind_gusts_10m >= 50 ? 'قوية — احذر الغبار' : cur.wind_gusts_10m >= 35 ? 'نشطة' : 'خفيفة')}</div>
+        <div class="wx-card" id="wx-detc"><h4>📈 تفاصيل اليوم</h4><div class="wx-chips">${days.map((x, k) => `<button type="button" class="wx-chip${k ? '' : ' on'}" data-k="${k}"><small>${k ? new Date(x.t + 'T12:00').toLocaleDateString('ar-SA', { weekday: 'short' }) : 'اليوم'}</small><b>${new Date(x.t + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric' })}</b></button>`).join('')}</div><div id="wx-det"></div></div>
+        ${yday ? `<div class="wx-card"><h4>↔️ مقارنة يومية</h4><p class="wx-cmp">${(() => { const df = Math.round(t0.mx - yday.mx); return df === 0 ? 'العظمى اليوم مثل أمس.' : `العظمى اليوم أ${df > 0 ? 'على' : 'برد'} من أمس بـ ${Math.abs(df)}°.`; })()}</p>${[['اليوم', t0], ['أمس', yday]].map(([n, x]) => `<div class="fc-row2 cmp"><b class="fc-d">${n}</b><span></span><span class="fc-lo ltr">${r(x.mn)}°</span><span class="fc-bar"><i style="inset-inline-start:${((x.mn - lo) / span * 100).toFixed(1)}%;width:${Math.max(6, (x.mx - x.mn) / span * 100).toFixed(1)}%;background:linear-gradient(270deg,${tc(x.mn)},${tc(x.mx)})"></i></span><span class="fc-hi ltr">${r(x.mx)}°</span></div>`).join('')}</div>` : ''}
+        <div class="wx-card"><h4>🌡️ عن درجة الحرارة المحسوسة</h4><p class="wx-cmp">المحسوسة هي ما يشعر به جسمك من دفء أو برودة، وتختلف عن الفعلية: الرطوبة تزيد الإحساس بالحرارة، والرياح والظل تُنقصه.</p></div>
+        <p class="srch-gby">Open-Meteo</p>`;
+      // day detail charts (temperature curve, rain chance, wind, humidity) for the chosen day
+      const H = d.hourly || {}, dayIdx = dt => (H.time || []).map((t, i) => t.slice(0, 10) === dt ? i : -1).filter(i => i >= 0);
+      const chart = (vals, o) => {
+        const W = 300, Hh = 84, n = vals.length; if (!n) return '';
+        const mn = o.min != null ? o.min : Math.min(...vals), mxv = o.max != null ? o.max : Math.max(...vals), sp = Math.max(1e-6, mxv - mn);
+        const X = i => 4 + i * (W - 8) / Math.max(1, n - 1), Y = v => 20 + (Hh - 30) * (1 - (v - mn) / sp);
+        const pts = vals.map((v, i) => [X(i), Y(v == null ? mn : v)]);
+        const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+        const body = o.bars ? vals.map((v, i) => `<rect x="${(X(i) - 4.5).toFixed(1)}" y="${Y(v)}" width="9" height="${Math.max(0, Hh - 8 - Y(v)).toFixed(1)}" rx="2" fill="${o.color}" opacity=".85"/>`).join('')
+          : `<path d="${line} L${pts[n - 1][0]} ${Hh - 8} L${pts[0][0]} ${Hh - 8} Z" fill="${o.color}" opacity=".18"/><path d="${line}" fill="none" stroke="${o.color}" stroke-width="2.4" stroke-linejoin="round"/>`;
+        const imax = vals.indexOf(Math.max(...vals)), imin = vals.indexOf(Math.min(...vals));
+        const mk = o.mark ? `<circle cx="${pts[imax][0]}" cy="${pts[imax][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imax][0]}" y="${pts[imax][1] - 7}" text-anchor="middle" font-size="11" fill="currentColor">${r(vals[imax])}${o.unit || ''}</text><circle cx="${pts[imin][0]}" cy="${pts[imin][1]}" r="3.5" fill="${o.color}"/><text x="${pts[imin][0]}" y="${pts[imin][1] + 14}" text-anchor="middle" font-size="11" fill="currentColor">${r(vals[imin])}${o.unit || ''}</text>` : '';
+        const ax = [0, 6, 12, 18].map(h => `<text x="${X(h)}" y="${Hh + 12}" text-anchor="${h === 0 ? 'start' : 'middle'}" font-size="10" fill="currentColor" opacity=".6">${h === 0 ? '12ص' : h === 12 ? '12م' : (h % 12) + (h < 12 ? 'ص' : 'م')}</text><line x1="${X(h)}" x2="${X(h)}" y1="4" y2="${Hh - 8}" stroke="currentColor" opacity=".12" stroke-dasharray="3 3"/>`).join('');
+        return `<svg class="wx-svg" viewBox="0 0 ${W} ${Hh + 16}" direction="ltr" role="img">${ax}${body}${mk}</svg>`;
+      };
+      const showDay = k => {
+        const x = days[k], ix = dayIdx(x.t), pick = key => ix.map(i => (H[key] || [])[i]);
+        const T = pick('temperature_2m'), P = pick('precipitation_probability'), WS = pick('wind_speed_10m'), RH = pick('relative_humidity_2m'), PR = pick('precipitation');
+        const ok = a => a.length >= 20 && a.every(v => v != null);
+        const sum = a => a.reduce((p, q) => p + (q || 0), 0);
+        const nowI = (H.time || []).findIndex(t => t.slice(0, 13) >= nowH), last24 = nowI > 0 ? sum((H.precipitation || []).slice(Math.max(0, nowI - 24), nowI)) : null, next24 = nowI >= 0 ? sum((H.precipitation || []).slice(nowI, nowI + 24)) : null;
+        const sec = (h, sub, svg) => svg ? `<div class="wx-sec"><h5>${h}</h5><p>${sub}</p>${svg}</div>` : '';
+        $('#wx-det', box).innerHTML =
+          sec('درجة الحرارة', `بين ${r(x.mn)}° و${r(x.mx)}°`, ok(T) ? chart(T, { color: '#f59e0b', mark: 1, unit: '°' }) : '') +
+          sec('احتمال الهطول', `الأعلى ${r(x.p || 0)}%`, ok(P) ? chart(P, { color: '#3b82f6', bars: 1, min: 0, max: 100 }) : '') +
+          (x.mm != null ? `<div class="wx-sec"><h5>إجمالي الهطول</h5><div class="wx-rows"><div><small>آخر 24 ساعة</small><b>${last24 == null ? '–' : last24.toFixed(1)} مم</b></div><div><small>الـ 24 ساعة القادمة</small><b>${next24 == null ? '–' : next24.toFixed(1)} مم</b></div><div><small>مجموع هذا اليوم</small><b>${x.mm.toFixed(1)} مم</b></div></div></div>` : '') +
+          sec('الرياح', `حتى ${r(x.wind)} كم/س ${arrow(x.dir)} ${dirName(x.dir)}`, ok(WS) ? chart(WS, { color: '#10b981', min: 0 }) : '') +
+          sec('الرطوبة', `المتوسط ${r(x.rh)}%`, ok(RH) ? chart(RH, { color: '#8b5cf6', min: 0, max: 100 }) : '');
+        box.querySelectorAll('.wx-chip').forEach(b => b.classList.toggle('on', +b.dataset.k === k));
+      };
+      box.querySelectorAll('.wx-chip').forEach(b => b.onclick = () => showDay(+b.dataset.k));
+      showDay(0);
     };
     box.innerHTML = '<p class="hint">جارٍ تحميل الطقس…</p>';
     try {
       const u = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(3)}&longitude=${c.lng.toFixed(3)}` +
         '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,precipitation' +
-        '&hourly=temperature_2m,precipitation_probability,weather_code,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant' +
-        '&forecast_days=7&timezone=auto&wind_speed_unit=kmh';
+        '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant' +
+        '&forecast_days=7&past_days=1&timezone=auto&wind_speed_unit=kmh';
       const r = await fetch(u); const d = await r.json(); if (!d.daily) throw new Error('bad');
       d._at = Date.now(); d._me = !!c.me;
       if (at) { d._at2 = c.name || 'المكان المحدد'; show(d, false); return; }   // a chosen place: not saved as «my» weather
