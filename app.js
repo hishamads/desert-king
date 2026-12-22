@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.74.0';
+const APP_VERSION = '3.75.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6547,6 +6547,12 @@ const MapView = {
       const t = g && !g.hidden ? Math.max(top, g.getBoundingClientRect().bottom) : top;
       const b = gb && !gb.hidden ? Math.min(bottom, gb.getBoundingClientRect().top) : bottom;
       if (b - t > 120) return { x, y: b - (b - t) * 0.25 };
+    }
+    // normal view (phone / tablet upright): the free map between the search bar and the bottom tabs — same quarter rule
+    if (!document.body.classList.contains('guiding') && !(innerWidth >= 640 && innerWidth > innerHeight)) {
+      const tb = document.getElementById('topbar'), nv = document.getElementById('toolbar');
+      const t = tb ? Math.max(top, tb.getBoundingClientRect().bottom) : top, b = nv ? Math.min(bottom, nv.getBoundingClientRect().top) : bottom;
+      if (b - t > 160) return { x, y: b - (b - t) * 0.25 };
     }
     return { x, y: top + (bottom - top) * frac };
   },
