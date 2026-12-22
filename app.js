@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.69.0';
+const APP_VERSION = '3.70.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -4010,6 +4010,42 @@ const Waypoints = {
  *   The user is projected onto the nearest SEGMENT; the steering point is
  *   60 m ahead along the path. Remaining = distance to it + path after it.
  * ===================================================================== */
+/** A destination that came as bare coordinates (a Google link without a place name, a pasted pair)
+ *  gets its real name: Google Places when a key is set, otherwise OpenStreetMap. Online only. */
+const PlaceName = {
+  isCoord(n) { n = String(n || '').trim(); return !n || /^[-+]?\d{1,3}(\.\d+)?\s*[,،]\s*[-+]?\d{1,3}(\.\d+)?$/.test(n) || /^موقع (من|على)/.test(n); },
+  async lookup(lat, lon) {
+    if (navigator.onLine === false) return '';
+    const en = LG.ui === 'en', key = (typeof Search !== 'undefined' && Search.gkey) ? Search.gkey() : '';
+    const to = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+    if (key) try {
+      const r = await fetch('https://places.googleapis.com/v1/places:searchNearby', { method: 'POST', signal: to(7000),
+        headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.displayName,places.formattedAddress' },
+        body: JSON.stringify({ maxResultCount: 1, rankPreference: 'DISTANCE', languageCode: en ? 'en' : 'ar', locationRestriction: { circle: { center: { latitude: lat, longitude: lon }, radius: 60 } } }) });
+      const j = await r.json(), p = j.places && j.places[0];
+      if (p && p.displayName && p.displayName.text) return p.displayName.text;
+    } catch (e) {}
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=${en ? 'en' : 'ar,en'}&lat=${lat}&lon=${lon}`, { signal: to(8000) });
+      const j = await r.json(), a = j.address || {};
+      const first = j.name || a.amenity || a.shop || a.tourism || a.building || a.road || a.neighbourhood || a.suburb || '';
+      const area = a.suburb || a.neighbourhood || a.city || a.town || a.village || a.county || a.state || '';
+      return [first, area && area !== first ? area : ''].filter(Boolean).join(' — ');
+    } catch (e) { return ''; }
+  },
+  /** Called when guidance starts: if the destination only has coordinates, find its name and put it in the bars. */
+  async fix() {
+    const t = S.target; if (!t) return;
+    const d = t.mode === 'point' ? t : (t.dest || null);
+    if (!d || d.lat == null || !this.isCoord(d.name)) return;
+    const nm = await this.lookup(d.lat, d.lon);
+    if (!nm || S.target !== t) return;
+    const old = t.name; d.name = nm;
+    if (t.mode === 'point' || this.isCoord(old) || /\d+\.\d{3,}/.test(String(old))) t.name = nm;
+    try { Guide.update(); Guide.render(); } catch (e) {}
+  }
+};
+
 const Guide = {
   arrived: false,
 
@@ -4063,6 +4099,7 @@ const Guide = {
     if (!S.target.t0) S.target.t0 = Date.now();
     try { OfflineRouter.warm(); } catch (e) {}
     if (!silent) { UI.toast('🧭 بدأ التوجيه إلى: ' + S.target.name); Voice.onStart(S.target); }
+    try { PlaceName.fix(); } catch (e) {}
   },
 
   stop() {
