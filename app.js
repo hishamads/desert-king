@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.65.0';
+const APP_VERSION = '3.66.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6249,12 +6249,16 @@ const MapView = {
         return { lat: q[0], lon: q[1], along: t.along };
       }
       const R = OfflineRouter;
-      if (!t && v > 3 && R.g && S.settings.snapRoads !== false) {
-        const sn = R.snap(lat, lon);
-        if (sn && sn.d < Math.min(15, Math.max(8, acc))) {
+      // Free driving (or a route that is not followed): put the marker on the road it is really on.
+      // The poorer the GPS, the wider we look (accuracy circle), but only roads that run your way count.
+      if ((!t || !t.isPlan) && v > 2.5 && S.settings.snapRoads !== false) {
+        if (!R.g) { R.warm(); return null; }
+        const lim = Math.min(70, Math.max(18, acc * 0.9)), hd = S.heading;
+        const sn = R.snap(lat, lon, v > 4 ? hd : null);
+        if (sn && sn.d < lim) {
           const pp = R.edgePts(sn.e), a = R.toLL(pp[sn.seg][0], pp[sn.seg][1]), b = R.toLL(pp[sn.seg + 1][0], pp[sn.seg + 1][1]);
-          const rb = bearing(a[0], a[1], b[0], b[1]), df = S.heading == null ? 0 : Math.abs(angleDiff(rb, S.heading));
-          if (df < 30 || df > 150) { const q = R.toLL(sn.px, sn.py); return { lat: q[0], lon: q[1] }; }
+          const rb = bearing(a[0], a[1], b[0], b[1]), df = hd == null ? 0 : Math.abs(angleDiff(rb, hd));
+          if (df < 35 || df > 145) { const q = R.toLL(sn.px, sn.py); return { lat: q[0], lon: q[1] }; }
         }
       }
     } catch (e) {}
@@ -10191,6 +10195,7 @@ function syncSettingsForm() {
   $('#set-jview').checked = S.settings.jview !== false;
   $('#set-jvstyle').value = S.settings.jvStyle === 'sygic' ? 'sygic' : 'garmin';
   $('#set-speedlimit').checked = !!S.settings.speedLimit;
+  $('#set-snaproads').checked = S.settings.snapRoads !== false;
   $('#set-camalert').checked = S.settings.camAlert !== false;
   $('#set-camshow').checked = S.settings.camShow !== false; $('#set-speedwarn').checked = S.settings.speedWarn !== false; $('#set-speedmargin').value = String(S.settings.speedMargin != null ? S.settings.speedMargin : 5);
   $('#set-mindist').value = S.settings.minDist;
@@ -10803,6 +10808,7 @@ function bindUI() {
   $('#set-jview').addEventListener('change', e => { S.settings.jview = e.target.checked; saveSettings(); Guide.render(); });
   $('#set-camalert').addEventListener('change', e => { S.settings.camAlert = e.target.checked; saveSettings(); });
   $('#set-camshow').addEventListener('change', e => { S.settings.camShow = e.target.checked; saveSettings(); Cams.draw(); });
+  $('#set-snaproads').addEventListener('change', e => { S.settings.snapRoads = e.target.checked; saveSettings(); MapView.navFix && S.pos && MapView.navFix(); });
   $('#set-speedlimit').addEventListener('change', e => { S.settings.speedLimit = e.target.checked; saveSettings(); SpeedLimit.onPos(S.pos); });
   $('#set-speedwarn').addEventListener('change', e => { S.settings.speedWarn = e.target.checked; saveSettings(); if (e.target.checked) SpeedLimit.beep(); });
   $('#set-speedmargin').addEventListener('change', e => { S.settings.speedMargin = +e.target.value; saveSettings(); });
