@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.64.0';
+const APP_VERSION = '3.65.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -7416,12 +7416,11 @@ window.addEventListener('resize', () => setTimeout(() => LeftFit.run(), 120));
  *  GitHub workflow; works offline). Icons on the map from zoom 14, and while driving a chime +
  *  voice for a camera ahead: «كاميرا ساهر للسرعة بعد 400 متر — السرعة المحددة 80».
  *  Only cameras mapped in OSM are known — mobile cameras and new ones are not. */
-/** While guiding, a driving alert sits right above the speed + road-limit widgets, on the same side — never in the middle of the map. */
+/** A driving alert sits right above the speed + road-limit widgets, on the same side — never in the middle of the map. */
 function placeAlert(el) {
   if (!el) return;
   const clear = () => { el.style.left = el.style.right = el.style.bottom = el.style.transform = el.style.maxWidth = el.style.width = ''; };
-  if (!document.body.classList.contains('guiding')) { clear(); return; }
-  const rs = ['nav-spd', 'sl-sign'].map(i => document.getElementById(i)).filter(e => e && !e.hidden && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
+  const rs = (document.body.classList.contains('guiding') ? ['nav-spd', 'sl-sign'] : ['tele', 'sl-sign']).map(i => document.getElementById(i)).filter(e => e && !e.hidden && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
   if (!rs.length) { clear(); return; }
   const top = Math.min(...rs.map(r => r.top)), l = Math.min(...rs.map(r => r.left)), r = Math.max(...rs.map(r => r.right)), W = innerWidth, left = (l + r) / 2 < W / 2;
   const w = Math.min(300, W - 20);
@@ -8654,6 +8653,9 @@ const Vector = {
       getKey: () => 'ksa-vector-web',
       async getBytes(offset, length) {
         if (!idx) idx = await (await fetch(base + 'index.json', { cache: 'no-cache' })).json();
+        // Everything already seen is kept on the device (cap ~150 MB): opening the app again costs no data.
+        const ckey = `https://vec.local/${idx.size}/${offset}-${length}`;
+        let vc = null; try { vc = await caches.open('dk-vec-web-v1'); const hit = await vc.match(ckey); if (hit) return { data: await hit.arrayBuffer() }; } catch (e) { vc = null; }
         const pieces = []; let o = offset, left = length;
         while (left > 0) {
           const p = Math.floor(o / PS), po = o - p * PS, n = Math.min(left, PS - po);
@@ -8661,7 +8663,16 @@ const Vector = {
           if (r.status !== 206) throw new Error('no range ' + r.status);
           pieces.push(await r.arrayBuffer()); o += n; left -= n;
         }
-        return { data: pieces.length === 1 ? pieces[0] : await new Blob(pieces).arrayBuffer() };
+        const data = pieces.length === 1 ? pieces[0] : await new Blob(pieces).arrayBuffer();
+        if (vc) try {
+          await vc.put(ckey, new Response(data.slice(0)));
+          let tot = (+localStorage.getItem('dk_vcb') || 0) + data.byteLength;
+          if (tot > 150 * 1048576) {                                   // over the cap: drop the oldest half
+            const ks = await vc.keys(); await Promise.all(ks.slice(0, Math.ceil(ks.length / 2)).map(k => vc.delete(k))); tot = Math.round(tot / 2);
+          }
+          localStorage.setItem('dk_vcb', String(tot));
+        } catch (e) {}
+        return { data };
       }
     };
     const layer = protomapsL.leafletLayer({
@@ -8743,6 +8754,7 @@ const Vector = {
   async refreshUI() {
     const m = await this.meta();
     this.hasData = !!m;
+    if (m && !this._vcClean) { this._vcClean = 1; try { caches.delete('dk-vec-web-v1'); localStorage.removeItem('dk_vcb'); } catch (e) {} }   // the full map is saved: the web copy is no longer needed
     const b = $('#vec-dl'), r = $('#vec-rm');
     const st = $('#vs-state'), vb = $('#vs-dl'), vr = $('#vs-rm');
     if (st) {

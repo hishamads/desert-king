@@ -1333,7 +1333,7 @@ body.guiding .acc-circle { display: none; }
 .cam-banner.red { background: #e53935; color: #fff; border-color: #fff; animation: cam-pulse 0.9s ease-in-out infinite; }
 @keyframes cam-pulse { 50% { transform: translateX(-50%) scale(1.04); } }
 @keyframes cam-pulse-side { 50% { transform: scale(1.04); } }
-body.guiding .cam-banner.red[style*="width"] { animation-name: cam-pulse-side; transform-origin: bottom left; }
+.cam-banner.red[style*="width"] { animation-name: cam-pulse-side; transform-origin: bottom center; }
 body.guiding .cam-banner { bottom: calc(var(--sab) + 190px); }
 @media (min-width: 900px) { .cam-banner { bottom: calc(var(--sab) + 120px); } body.guiding .cam-banner { bottom: calc(var(--sab) + 150px); } }
 
