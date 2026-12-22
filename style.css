@@ -1621,3 +1621,8 @@ body.guiding .nb-x, body.guiding .nb-ov { width: 50px; height: 50px; }
 .wx-subbed #wx-tide{border:0;padding:0;margin:0;box-shadow:none;background:none}
 .wx-subbed #wx-tide:not(.wxs-cur){display:none}
 .wx-subbed #wx-tide > h4{display:none}
+
+.wxm .wxm-tide td{font-size:12px;line-height:1.25}
+.wxm .tide-hi{background:#0284c7!important;color:#fff!important;border-radius:6px}
+.wxm .tide-lo{background:#f59e0b!important;color:#111!important;border-radius:6px}
+.wxm .tide-x small{opacity:.9}
