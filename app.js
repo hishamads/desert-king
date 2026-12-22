@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.77.0';
+const APP_VERSION = '3.78.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -937,21 +937,29 @@ const Overlays = {
    *  Hidden inland, where the marine model has no data. */
   async tides(box, c, days, chart, dayIdx, H) {
     const card = box.querySelector('#wx-tide'); if (!card) return;
-    const key = 'tide:' + c.lat.toFixed(1) + ',' + c.lng.toFixed(1);
+    const key = 'tide2:' + c.lat.toFixed(1) + ',' + c.lng.toFixed(1);
     this._tc = this._tc || {};
     let m = this._tc[key];
     if (!m) {
       try { m = await Store.kvGet(key); if (m && Date.now() - (m.at || 0) > 6 * 3600e3) m = null; } catch (e) { m = null; }
       if (!m) {
+        // the marine model is a coarse sea grid: look at the spot itself, then rings of points around it, and take the nearest one with sea data
+        const pts = [[0, 0]]; for (const rr of [0.1, 0.25, 0.5, 0.9]) for (let a = 0; a < 8; a++) pts.push([rr * Math.cos(a * Math.PI / 4), rr * Math.sin(a * Math.PI / 4)]);
+        const P = pts.map(p => [c.lat + p[0], c.lng + p[1] / Math.max(0.3, Math.cos(c.lat * Math.PI / 180))]);
         try {
-          const r = await fetch(`https://marine-api.open-meteo.com/v1/marine?latitude=${c.lat.toFixed(3)}&longitude=${c.lng.toFixed(3)}&hourly=sea_level_height_msl&timezone=auto&forecast_days=8`);
-          const j = await r.json();
-          if (j && j.hourly && j.hourly.time) { m = { at: Date.now(), t: j.hourly.time, v: j.hourly.sea_level_height_msl }; try { Store.kvSet(key, m); } catch (e) {} }
+          const r = await fetch(`https://marine-api.open-meteo.com/v1/marine?latitude=${P.map(p => p[0].toFixed(3)).join(',')}&longitude=${P.map(p => p[1].toFixed(3)).join(',')}&hourly=sea_level_height_msl&timezone=auto&forecast_days=8`);
+          let j = await r.json(); j = Array.isArray(j) ? j : [j];
+          for (let q = 0; q < j.length; q++) {
+            const h = j[q] && j[q].hourly; if (!h || !h.time || !h.sea_level_height_msl) continue;
+            if (h.sea_level_height_msl.filter(v => v != null).length < 100) continue;
+            const dk = Math.hypot((P[q][0] - c.lat) * 111, (P[q][1] - c.lng) * 111 * Math.cos(c.lat * Math.PI / 180));
+            m = { at: Date.now(), t: h.time, v: h.sea_level_height_msl, km: dk }; try { Store.kvSet(key, m); } catch (e) {} break;
+          }
         } catch (e) {}
       }
       if (m) this._tc[key] = m;
     }
-    if (!m || !m.v || m.v.filter(v => v != null).length < 48) { card.hidden = true; return; }
+    if (!m || !m.v) { card.innerHTML = '<p class="hint">🌊 لا تتوفر بيانات مد وجزر قريبة من هذا الموقع (أو لا يوجد اتصال).</p>'; card.hidden = false; return; }
     const fm = t => new Date(t).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
     const draw = k => {
       const dt = days[k].t, ix = m.t.map((t, i) => t.slice(0, 10) === dt ? i : -1).filter(i => i >= 0), V = ix.map(i => m.v[i]);
@@ -967,7 +975,15 @@ const Overlays = {
       const cm = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
       const rows = ext.map(e => `<div><small>${e.hi ? '🔼 مد (أعلى)' : '🔽 جزر (أدنى)'}</small><b class="ltr">${e.t.toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</b><small class="ltr">${cm(e.h)} م</small></div>`).join('');
       const rng = Math.max(...V) - Math.min(...V);
-      card.innerHTML = `<h4>🌊 المد والجزر</h4><p class="wx-cmp">المدى اليوم ${rng.toFixed(2)} م — ${rng < 0.5 ? 'ضعيف' : rng < 1.2 ? 'متوسط' : 'كبير'}.</p>
+      const nowT = Date.now(); let nowTxt = '';
+      { const q = m.t.findIndex(t => new Date(t).getTime() > nowT);
+        if (q > 0 && m.v[q] != null && m.v[q - 1] != null) {
+          const rising = m.v[q] > m.v[q - 1]; let n2 = null;
+          for (let u = q; u < m.v.length - 1; u++) { const aa = m.v[u - 1], bb = m.v[u], dd = m.v[u + 1]; if (aa == null || bb == null || dd == null) continue; if (rising ? (bb >= aa && bb > dd) : (bb <= aa && bb < dd)) { n2 = u; break; } }
+          const mins = n2 ? Math.round((new Date(m.t[n2]).getTime() - nowT) / 60000) : null;
+          nowTxt = `<div class="wx-sec"><h5>الآن</h5><p>${rising ? '🔼 المد يرتفع' : '🔽 الماء ينخفض (جزر)'}${mins != null ? ` — ${rising ? 'ذروة المد' : 'أدنى جزر'} بعد ${Math.floor(mins / 60)} س ${mins % 60} د` : ''}. المستوى الحالي ${cm(m.v[q])} م.</p></div>`;
+        } }
+      card.innerHTML = `<h4>🌊 المد والجزر</h4>${k === 0 ? nowTxt : ''}<p class="wx-cmp">المدى اليوم ${rng.toFixed(2)} م — ${rng < 0.5 ? 'ضعيف' : rng < 1.2 ? 'متوسط' : 'كبير'}.${m.km > 3 ? ` (أقرب نقطة بحرية على بُعد نحو ${Math.round(m.km)} كم)` : ''}</p>
         <div class="wx-rows">${rows || '<small>لا ذروة واضحة اليوم</small>'}</div>${chart(V, { color: '#0ea5e9', mark: 1, dec: 1, unit: ' م' })}
         <p class="hint">مستوى سطح البحر بالمتر عن المتوسط (نموذج تقديري بدقة نحو 8 كم، لا يغني عن جداول الموانئ الرسمية).</p>`;
       card.hidden = false;
