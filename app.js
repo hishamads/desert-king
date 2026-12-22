@@ -29,7 +29,7 @@
 /* =====================================================================
  * §1 CONSTANTS & CONFIGURATION
  * ===================================================================== */
-const APP_VERSION = '3.73.0';
+const APP_VERSION = '3.74.0';
 /** National Address (SPL) API key embedded by default — the one in Settings wins if set. */
 const DEFAULT_NAT_KEY = '';
 // Vector tiles on dense phone screens: drawn at 2× (sharp enough, ¼ less memory than 3× per tile → 2.25× less),
@@ -6539,6 +6539,14 @@ const MapView = {
     if (document.body.classList.contains('guiding') && innerWidth >= 640 && innerWidth > innerHeight) {
       const pw = Math.max(330, Math.min(520, innerWidth * 0.34)) + 24;
       x = left + pw + (right - left - pw) / 2;
+    }
+    // portrait guidance (phone / tablet): between the bottom card and the top card, the marker sits where the
+    // first quarter from the bottom ends — a long view of the road ahead, like Google
+    if (document.body.classList.contains('guiding') && !(innerWidth >= 640 && innerWidth > innerHeight)) {
+      const g = document.getElementById('guide'), gb = document.getElementById('guide-bottom');
+      const t = g && !g.hidden ? Math.max(top, g.getBoundingClientRect().bottom) : top;
+      const b = gb && !gb.hidden ? Math.min(bottom, gb.getBoundingClientRect().top) : bottom;
+      if (b - t > 120) return { x, y: b - (b - t) * 0.25 };
     }
     return { x, y: top + (bottom - top) * frac };
   },
