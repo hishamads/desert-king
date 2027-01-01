@@ -10,31 +10,31 @@
     56.4,
     26.1
    ],
-   "v": "1c5cdebe5ffe",
-   "size": 32414428,
+   "v": "7914c93a082f",
+   "size": 32483139,
    "files": [
     {
      "p": "map.pmtiles",
      "parts": [
       "map.pmtiles.part00"
      ],
-     "s": 23835188
+     "s": 23863275
     },
     {
      "p": "search.json",
-     "s": 796508
+     "s": 799362
     },
     {
      "p": "pois.json",
-     "s": 633008
+     "s": 643743
     },
     {
      "p": "roads.bin",
-     "s": 6947194
+     "s": 6973410
     },
     {
      "p": "roads-dir.bin",
-     "s": 202530
+     "s": 203349
     }
    ],
    "mapDefault": false
@@ -49,31 +49,31 @@
     48.5,
     30.1
    ],
-   "v": "56edbe084ebd",
-   "size": 7349790,
+   "v": "085ce33c3f7a",
+   "size": 7378401,
    "files": [
     {
      "p": "map.pmtiles",
      "parts": [
       "map.pmtiles.part00"
      ],
-     "s": 5415317
+     "s": 5434504
     },
     {
      "p": "search.json",
-     "s": 238585
+     "s": 242474
     },
     {
      "p": "pois.json",
-     "s": 99335
+     "s": 99627
     },
     {
      "p": "roads.bin",
-     "s": 1551180
+     "s": 1556329
     },
     {
      "p": "roads-dir.bin",
-     "s": 45373
+     "s": 45467
     }
    ],
    "mapDefault": false
@@ -88,31 +88,31 @@
     51.7,
     26.2
    ],
-   "v": "493904de2aec",
-   "size": 9008920,
+   "v": "1594e872e57b",
+   "size": 9010168,
    "files": [
     {
      "p": "map.pmtiles",
      "parts": [
       "map.pmtiles.part00"
      ],
-     "s": 6866176
+     "s": 6866951
     },
     {
      "p": "search.json",
-     "s": 158121
+     "s": 158073
     },
     {
      "p": "pois.json",
-     "s": 120500
+     "s": 120648
     },
     {
      "p": "roads.bin",
-     "s": 1809308
+     "s": 1809668
     },
     {
      "p": "roads-dir.bin",
-     "s": 54815
+     "s": 54828
     }
    ],
    "mapDefault": false
@@ -127,31 +127,31 @@
     59.9,
     26.4
    ],
-   "v": "8a9876fbcaee",
-   "size": 50097409,
+   "v": "f53454efd349",
+   "size": 50146461,
    "files": [
     {
      "p": "map.pmtiles",
      "parts": [
       "map.pmtiles.part00"
      ],
-     "s": 39180072
+     "s": 39181298
     },
     {
      "p": "search.json",
-     "s": 1257494
+     "s": 1261341
     },
     {
      "p": "pois.json",
-     "s": 253044
+     "s": 253884
     },
     {
      "p": "roads.bin",
-     "s": 9156915
+     "s": 9198865
     },
     {
      "p": "roads-dir.bin",
-     "s": 249884
+     "s": 251073
     }
    ],
    "mapDefault": false
@@ -166,24 +166,24 @@
     50.9,
     26.4
    ],
-   "v": "b9f4038c010f",
-   "size": 817546,
+   "v": "0cca5a270e68",
+   "size": 814087,
    "files": [
     {
      "p": "search.json",
-     "s": 68615
+     "s": 68476
     },
     {
      "p": "pois.json",
-     "s": 86122
+     "s": 86005
     },
     {
      "p": "roads.bin",
-     "s": 643193
+     "s": 640089
     },
     {
      "p": "roads-dir.bin",
-     "s": 19616
+     "s": 19517
     }
    ],
    "mapDefault": true
